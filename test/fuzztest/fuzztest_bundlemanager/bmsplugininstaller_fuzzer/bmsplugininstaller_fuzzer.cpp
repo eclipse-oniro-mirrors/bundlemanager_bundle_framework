@@ -73,15 +73,16 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     std::string moduleDir = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
     std::string moduleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
     std::string pluginBundleDir = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    hostBundleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
     InnerBundleInfo newInfo;
-    installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, hostBundleName, newInfo);
     moduleName = "entry";
     InnerModuleInfo innerModuleInfo;
     innerModuleInfo.moduleName = moduleName;
     innerModuleInfo.compressNativeLibs = false;
     innerModuleInfo.nativeLibraryPath = "x86";
     newInfo.innerModuleInfos_[moduleName] = innerModuleInfo;
-    installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, hostBundleName, newInfo);
     std::string cpuAbi = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
     bool isPreInstalledBundle = fdp.ConsumeBool();
     installer.VerifyCodeSignatureForNativeFiles(bundlePath, cpuAbi,

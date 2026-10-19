@@ -530,7 +530,7 @@ HWTEST_F(BmsPluginInstallerTest, ProcessNativeLibrary_0001, Function | SmallTest
     innerBundleInfo.innerModuleInfos_.emplace(TEST_MODULE_NAME, innerModuleInfo);
 
     ret = installer.ProcessNativeLibrary(PLUGIN_PATH1, moduleDir,
-        TEST_MODULE_NAME, pluginBundleDir, innerBundleInfo);
+        TEST_MODULE_NAME, pluginBundleDir, HOST_BUNDLE_NAME, innerBundleInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -553,7 +553,7 @@ HWTEST_F(BmsPluginInstallerTest, ProcessNativeLibrary_0002, Function | SmallTest
     innerBundleInfo.innerModuleInfos_.emplace(TEST_MODULE_NAME, innerModuleInfo);
 
     ret = installer.ProcessNativeLibrary(PLUGIN_PATH1, moduleDir,
-        TEST_MODULE_NAME, pluginBundleDir, innerBundleInfo);
+        TEST_MODULE_NAME, pluginBundleDir, HOST_BUNDLE_NAME, innerBundleInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -569,7 +569,7 @@ HWTEST_F(BmsPluginInstallerTest, ProcessNativeLibrary_0003, Function | SmallTest
     std::string pluginBundleDir = "/data/test";
 
     ErrCode ret = installer.ProcessNativeLibrary(PLUGIN_PATH1, moduleDir,
-        TEST_MODULE_NAME, pluginBundleDir, innerBundleInfo);
+        TEST_MODULE_NAME, pluginBundleDir, HOST_BUNDLE_NAME, innerBundleInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
