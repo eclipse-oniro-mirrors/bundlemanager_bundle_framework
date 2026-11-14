@@ -96,7 +96,7 @@ public:
      */
     const std::shared_ptr<BundleConnectAbilityMgr> GetConnectAbility(int32_t userId = Constants::UNSPECIFIED_USERID);
 
-    const std::shared_ptr<BundleDistributedManager> GetBundleDistributedManager() const;
+    std::shared_ptr<BundleDistributedManager> GetBundleDistributedManager();
 #endif
     /**
      * @brief Get a IBundleInstaller object for IPC
@@ -207,6 +207,7 @@ private:
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
     mutable std::mutex bundleConnectMutex_;
     std::shared_ptr<BundleAgingMgr> agingMgr_;
+    std::mutex distributedMgrMutex_;
     std::shared_ptr<BundleDistributedManager> bundleDistributedManager_;
     // key is userId
     std::map<int32_t, std::shared_ptr<BundleConnectAbilityMgr>> connectAbilityMgr_;

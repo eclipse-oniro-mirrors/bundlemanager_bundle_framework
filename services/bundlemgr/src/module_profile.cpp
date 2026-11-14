@@ -3185,8 +3185,6 @@ bool ToInnerBundleInfo(
         std::string key;
         key.append(moduleJson.app.bundleName).append(".")
             .append(moduleJson.module.name).append(".").append(abilityInfo.name);
-        innerModuleInfo.abilityKeys.emplace_back(key);
-        innerModuleInfo.skillKeys.emplace_back(key);
         abilityInfo.skills = ability.skills;
         if (abilityInfo.startWindow != Constants::EMPTY_STRING) {
             ToAbilityStartWindow(bundleExtractor, abilityInfo.startWindow, abilityInfo.startWindowResource);
@@ -3264,8 +3262,6 @@ bool ToInnerBundleInfo(
         std::string key;
         key.append(moduleJson.app.bundleName).append(".")
             .append(moduleJson.module.name).append(".").append(extension.name);
-        innerModuleInfo.extensionKeys.emplace_back(key);
-        innerModuleInfo.extensionSkillKeys.emplace_back(key);
         extensionInfo.skills = extension.skills;
         innerBundleInfo.InsertExtensionInfo(key, extensionInfo);
     }

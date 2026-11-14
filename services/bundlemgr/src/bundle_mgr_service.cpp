@@ -286,10 +286,6 @@ void BundleMgrService::InitFreeInstall()
         agingMgr_ = std::make_shared<BundleAgingMgr>();
         agingMgr_->InitAgingtTimer();
     }
-    if (bundleDistributedManager_ == nullptr) {
-        APP_LOGI("Create bundleDistributedManager");
-        bundleDistributedManager_ = std::make_shared<BundleDistributedManager>();
-    }
 #endif
 }
 
@@ -456,8 +452,13 @@ const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrService::GetConnectAbili
     return connectAbilityMgr_[userId];
 }
 
-const std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistributedManager() const
+std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistributedManager()
 {
+    std::lock_guard<std::mutex> lock(distributedMgrMutex_);
+    if (bundleDistributedManager_ == nullptr) {
+        APP_LOGI("Lazy create bundleDistributedManager");
+        bundleDistributedManager_ = std::make_shared<BundleDistributedManager>();
+    }
     return bundleDistributedManager_;
 }
 #endif
@@ -476,7 +477,10 @@ void BundleMgrService::SelfClean()
         std::lock_guard<std::mutex> connectLock(bundleConnectMutex_);
         connectAbilityMgr_.clear();
     }
-    bundleDistributedManager_.reset();
+    {
+        std::lock_guard<std::mutex> lock(distributedMgrMutex_);
+        bundleDistributedManager_.reset();
+    }
 #endif
 }
 

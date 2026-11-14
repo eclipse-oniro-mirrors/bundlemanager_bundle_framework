@@ -2556,15 +2556,15 @@ HWTEST_F(BmsBundleDataMgrTest2, RemoveModuleInfo_0300, Function | SmallTest | Le
     InnerModuleInfo moduleInfo;
     moduleInfo.modulePackage = PACKAGE_NAME;
     moduleInfo.name = MODULE_NAME1;
-    moduleInfo.abilityKeys.push_back("keys");;
     info.innerModuleInfos_.try_emplace(PACKAGE_NAME, moduleInfo);
 
     InnerAbilityInfo innerAbilityInfo;
+    innerAbilityInfo.package = PACKAGE_NAME;
     std::string key = "key";
     info.baseAbilityInfos_.try_emplace(key, innerAbilityInfo);
     info.RemoveModuleInfo(PACKAGE_NAME);
 
-    auto abilityItem = info.baseAbilityInfos_.find("keys");
+    auto abilityItem = info.baseAbilityInfos_.find(key);
     EXPECT_EQ(abilityItem, info.baseAbilityInfos_.end());
 }
 
@@ -2578,16 +2578,17 @@ HWTEST_F(BmsBundleDataMgrTest2, RemoveModuleInfo_0500, Function | SmallTest | Le
     InnerBundleInfo info;
     InnerModuleInfo moduleInfo;
     moduleInfo.modulePackage = PACKAGE_NAME;
+    moduleInfo.moduleName = MODULE_NAME1;
     moduleInfo.name = MODULE_NAME1;
-    moduleInfo.extensionKeys.push_back("keys");;
     info.innerModuleInfos_.try_emplace(PACKAGE_NAME, moduleInfo);
 
     InnerExtensionInfo innerExtensionInfo;
+    innerExtensionInfo.moduleName = MODULE_NAME1;
     std::string key = "key";
     info.baseExtensionInfos_.try_emplace(key, innerExtensionInfo);
     info.RemoveModuleInfo(PACKAGE_NAME);
 
-    auto extensionItem = info.baseExtensionInfos_.find("keys");
+    auto extensionItem = info.baseExtensionInfos_.find(key);
     EXPECT_EQ(extensionItem, info.baseExtensionInfos_.end());
 }
 
