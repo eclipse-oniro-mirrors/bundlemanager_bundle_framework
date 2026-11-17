@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+#include <atomic>
 #include <unordered_map>
 
 #include "installer.h"
@@ -62,7 +63,7 @@ constexpr int32_t SECOND_PARAM = 1;
 constexpr int32_t ILLEGAL_APP_INDEX = -1;
 } // namespace
 napi_ref thread_local g_classBundleInstaller;
-bool g_isSystemApp = false;
+std::atomic<bool> g_isSystemApp { false };
 
 AsyncInstallCallbackInfo::~AsyncInstallCallbackInfo()
 {
@@ -103,7 +104,7 @@ void GetBundleInstallerCompleted(napi_env env, napi_status status, void *data)
         APP_LOGE("can not get iBundleMgr");
         return;
     }
-    if (!g_isSystemApp && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
+    if (!g_isSystemApp.load() && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
         APP_LOGE("non-system app calling system api");
         result[0] = BusinessError::CreateCommonError(
             env, ERROR_NOT_SYSTEM_APP, RESOURCE_NAME_OF_GET_BUNDLE_INSTALLER, INSTALL_PERMISSION);
@@ -118,7 +119,7 @@ void GetBundleInstallerCompleted(napi_env env, napi_status status, void *data)
         }
         return;
     }
-    g_isSystemApp = true;
+    g_isSystemApp.store(true);
     NAPI_CALL_RETURN_VOID(env, napi_new_instance(env, m_classBundleInstaller, 0, nullptr, &result[SECOND_PARAM]));
 
     if (callbackPtr->deferred) {
@@ -192,14 +193,14 @@ napi_value GetBundleInstallerSync(napi_env env, napi_callback_info info)
         APP_LOGE("can not get iBundleMgr");
         return nullptr;
     }
-    if (!g_isSystemApp && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
+    if (!g_isSystemApp.load() && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
         APP_LOGE("non-system app calling system api");
         napi_value businessError = BusinessError::CreateCommonError(
             env, ERROR_NOT_SYSTEM_APP, RESOURCE_NAME_OF_GET_BUNDLE_INSTALLER_SYNC, INSTALL_PERMISSION);
         napi_throw(env, businessError);
         return nullptr;
     }
-    g_isSystemApp = true;
+    g_isSystemApp.store(true);
     napi_value nBundleInstaller = nullptr;
     NAPI_CALL(env, napi_new_instance(env, m_classBundleInstaller, 0, nullptr, &nBundleInstaller));
     APP_LOGD("call GetBundleInstallerSync done");

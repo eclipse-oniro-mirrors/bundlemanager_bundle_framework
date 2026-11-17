@@ -76,12 +76,13 @@ void ProcessCacheCallbackHost::OnGetAllBundleCacheFinished(uint64_t cacheStat)
 
 uint64_t ProcessCacheCallbackHost::GetCacheStat()
 {
-    if (getAllcomplete_) {
-        return cacheSize_;
+    {
+        std::lock_guard<std::mutex> lock(getAllMutex_);
+        if (getAllcomplete_) {
+            return cacheSize_;
+        }
     }
-    // wait for ready
-    cacheSize_ = getAllFuture_.get();
-    return cacheSize_;
+    return getAllFuture_.get();
 }
 
 void ProcessCacheCallbackHost::OnCleanAllBundleCacheFinished(int32_t result)
