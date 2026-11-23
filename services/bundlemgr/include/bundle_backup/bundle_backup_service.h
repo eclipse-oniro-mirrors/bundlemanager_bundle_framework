@@ -39,6 +39,10 @@ private:
     ErrCode RestoreEnterpriseCerts(const nlohmann::json &certs);
     // Keep only cert items belonging to currentUserId (per-user backup model).
     nlohmann::json FilterCertsByCurrentUser(const nlohmann::json &certsArray, int32_t currentUserId) const;
+    // Default app segment: per-user scoped JSON dump/restore against the RDB.
+    ErrCode BackupDefaultApps(nlohmann::json &defaultApps) const;
+    ErrCode RestoreDefaultApps(const nlohmann::json &defaultApps) const;
+    nlohmann::json FilterDefaultAppsByCurrentUser(const nlohmann::json &defaultAppsArray, int32_t currentUserId) const;
 
     std::shared_ptr<IShortcutDataStorage> shortcutStorage_;
     std::shared_ptr<BundleDataMgr> dataMgr_;

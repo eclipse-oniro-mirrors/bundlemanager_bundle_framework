@@ -122,6 +122,58 @@ void DefaultAppMgr::Init()
     defaultAppDb_->RegisterDeathListener();
 }
 
+ErrCode DefaultAppMgr::GetDefaultApplicationBackupData(
+    int32_t userId, std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    if (!defaultAppDb_->GetDefaultApplicationInfos(userId, infos)) {
+        // A user without any persisted default app is a normal state, not a failure.
+        // Kept at DEBUG (the backup segment logs the single operational INFO) so a real
+        // RDB read error still leaves a trace without raising a false warning.
+        LOG_D(BMS_TAG_DEFAULT, "no default app data for userId:%{public}d", userId);
+        infos.clear();
+    }
+    return ERR_OK;
+}
+
+ErrCode DefaultAppMgr::SetDefaultApplicationRestoreData(
+    int32_t userId, const std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    // Full validation mirroring the normal SetDefaultApplication path: only entries
+    // whose bundle is installed, exposes a matching skill and (for BROWSER) holds the
+    // DEFAULT_WEB_BROWSER permission are written back, so a restore never creates a
+    // dangling default. Invalid entries are dropped, not fatal to the whole segment.
+    std::map<std::string, Element> validInfos;
+    for (const auto& item : infos) {
+        if (IsElementValid(userId, item.first, item.second) != ERR_OK) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element not valid for type:%{public}s", item.first.c_str());
+            continue;
+        }
+        validInfos.emplace(item.first, item.second);
+    }
+    if (validInfos.empty()) {
+        // Nothing valid to restore for this user; do not overwrite the current
+        // defaults with an empty set (mirrors BackupDefaultApps skipping empty data).
+        LOG_W(BMS_TAG_DEFAULT, "no valid default app element to restore, skip writing for userId:%{public}d", userId);
+        return ERR_OK;
+    }
+    if (!defaultAppDb_->SetDefaultApplicationInfos(userId, validInfos)) {
+        LOG_E(BMS_TAG_DEFAULT, "restore default app data failed, userId:%{public}d", userId);
+        return ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    LOG_I(BMS_TAG_DEFAULT, "restore default app data success, userId:%{public}d", userId);
+    return ERR_OK;
+}
+
 ErrCode DefaultAppMgr::IsDefaultApplication(int32_t userId, const std::string& type, bool& isDefaultApp) const
 {
     LOG_I(BMS_TAG_DEFAULT, "IsDefault,userId:%{public}d,type:%{private}s", userId, type.c_str());
