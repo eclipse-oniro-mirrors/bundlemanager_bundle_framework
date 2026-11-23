@@ -298,17 +298,19 @@ nlohmann::json BundleBackupService::FilterDefaultAppsByCurrentUser(
             APP_LOGW("skip default app item without userId");
             continue;
         }
-        if (!item.at(ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY).is_number_integer()) {
+        const nlohmann::json& userIdJson = item.at(ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY);
+        if (!userIdJson.is_number_integer() && !userIdJson.is_number_unsigned()) {
             APP_LOGW("skip default app item with non-integer userId");
             continue;
         }
-        // A real user is >= START_USERID (special sentinels 0/1/-1~-4 are not
-        // restore targets), and the value must fit int32 to avoid get<> throwing.
-        int64_t userIdValue = item.at(ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY).get<int64_t>();
-        if (userIdValue < Constants::START_USERID ||
-            userIdValue > std::numeric_limits<int32_t>::max()) {
-            APP_LOGW("skip default app item with invalid userId %{public}lld",
-                static_cast<long long>(userIdValue));
+        // get<uint64_t> is a plain static_cast (never throws), unlike get<int64_t> which can
+        // throw on a uint64 above INT64_MAX; the START_USERID/INT32_MAX range check below
+        // rejects every special sentinel (0/1/-1~-4) and any value that cannot fit int32.
+        uint64_t userIdValue = userIdJson.get<uint64_t>();
+        if (userIdValue < static_cast<uint64_t>(Constants::START_USERID) ||
+            userIdValue > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+            APP_LOGW("skip default app item with invalid userId %{public}llu",
+                static_cast<unsigned long long>(userIdValue));
             continue;
         }
         int32_t userId = static_cast<int32_t>(userIdValue);
