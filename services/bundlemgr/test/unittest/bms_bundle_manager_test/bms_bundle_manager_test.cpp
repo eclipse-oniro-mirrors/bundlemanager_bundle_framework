@@ -3507,6 +3507,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
  * @tc.name: test restore rejects a non-array defaultApps segment
  * @tc.desc: 1.defaultApps with a non-array value returns INVALID_JSON_STRUCTURE before any user lookup
  */
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0200, Function | MediumTest | Level1)
 {
     const std::string tmpFile = "/data/local/tmp/bms_backup_defaultapp_nonarray.conf";
@@ -3523,6 +3524,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0200, Function | MediumTest |
     EXPECT_EQ(ret, ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE);
     (void)remove(tmpFile.c_str());
 }
+#endif
 
 /**
  * @tc.number: BundleBackupService_0201

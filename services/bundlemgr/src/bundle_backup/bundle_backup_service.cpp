@@ -81,12 +81,16 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
     }
     jsonObject[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = certs;
     // Default app segment: same per-user session model as the cert segment, so it
-    // degrades independently without blocking the other segments.
+    // degrades independently without blocking the other segments. The segment is
+    // compiled out when the default-app module is disabled.
     nlohmann::json defaultApps = nlohmann::json::array();
-    ErrCode defaultAppRet = BackupDefaultApps(defaultApps);
+    ErrCode defaultAppRet = ERR_OK;
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+    defaultAppRet = BackupDefaultApps(defaultApps);
     if (defaultAppRet != ERR_OK) {
         APP_LOGE("Backup default apps failed, err is %{public}d", defaultAppRet);
     }
+#endif
     jsonObject[ServiceConstants::BACKUP_DEFAULT_APPS_KEY] = defaultApps;
     // Total-size pre-check against the CAPACITY_SIZE limit enforced by LoadFromFile on
     // restore; fail fast to avoid a backup that can never be restored.
@@ -145,9 +149,11 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
         certRet = RestoreEnterpriseCerts(jsonObject.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
     }
     ErrCode defaultAppRet = ERR_OK;
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
     if (jsonObject.contains(ServiceConstants::BACKUP_DEFAULT_APPS_KEY)) {
         defaultAppRet = RestoreDefaultApps(jsonObject.at(ServiceConstants::BACKUP_DEFAULT_APPS_KEY));
     }
+#endif
     ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : defaultAppRet);
     APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, defaultApp: %{public}d, ret: %{public}d",
         shortcutRet, certRet, defaultAppRet, restoreRet);
@@ -217,6 +223,7 @@ nlohmann::json BundleBackupService::FilterCertsByCurrentUser(
     return filtered;
 }
 
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
 ErrCode BundleBackupService::BackupDefaultApps(nlohmann::json &defaultApps) const
 {
     int32_t activeUserId = AccountHelper::GetCurrentActiveUserId();
@@ -325,5 +332,6 @@ nlohmann::json BundleBackupService::FilterDefaultAppsByCurrentUser(
     }
     return filtered;
 }
+#endif  // BUNDLE_FRAMEWORK_DEFAULT_APP
 }  // namespace AppExecFwk
 }  // namespace OHOS
