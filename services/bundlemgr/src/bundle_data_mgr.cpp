@@ -6836,8 +6836,9 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
         APP_LOGE("userId %{public}d not exist.", userId);
         return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
     }
-    // Check cached stats for shared-uid apps; cached entries are served
-    // directly, the rest fall through to the Installd scan path.
+    // Skip Installd only when cache hits emptied the list; placeholder-only
+    // or originally-empty input still goes through for error compatibility.
+    bool anyCacheHit = false;
     if (BundleStatsCacheMgr::IsCacheEnabled()) {
         for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
             BundleStatsCacheData cacheData;
@@ -6853,6 +6854,7 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
                 bundleStatsList.push_back(stats);
                 BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
                 bundleName = bundleNameList.erase(bundleName);
+                anyCacheHit = true;
                 continue;
             }
             ++bundleName;
@@ -6890,10 +6892,9 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
             ++bundleName;
         }
     }
-    // Skip the Installd call when the list was emptied by filtering;
-    // an originally-empty input still goes through (empty-batch rejection).
+    // Skip Installd only when cache hits emptied the list.
     ErrCode ret = ERR_OK;
-    if (!bundleNameList.empty() || bundleNames.empty()) {
+    if (!bundleNameList.empty() || bundleNames.empty() || !anyCacheHit) {
         ret = BatchGetBundleStats(bundleNameList, userId, uidMap, bundleStats);
         if (ret != ERR_OK) {
             APP_LOGE("getStats failed ret: %{public}d", ret);

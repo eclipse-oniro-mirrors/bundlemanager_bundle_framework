@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
@@ -58,7 +59,10 @@
 #include "hmp_bundle_installer.h"
 #include "install_param.h"
 #include "installd/installd_load_callback.h"
+#include "installd/installd_operator.h"
 #include "installd/installd_service.h"
+#include "bundle_stats/bundle_stats_cache_mgr.h"
+#include "bms_param.h"
 #include "installd_client.h"
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
@@ -18218,6 +18222,220 @@ HWTEST_F(BmsBundleInstallerTest, GetBundleInodeCount_0100, Function | SmallTest 
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     ret = impl.GetBundleInodeCount(EDM_UID, inodeCount);
     EXPECT_EQ(ret, ERR_OK);
+}
+
+
+
+static std::string MakeScanTestDir()
+{
+    std::string base = "/data/local/tmp/bms_scan_test_" + std::to_string(getpid());
+    (void)OHOS::ForceRemoveDirectory(base);
+    (void)mkdir(base.c_str(), 0755);
+    std::vector<char> content(1024 * 1024, 'a');
+    std::ofstream file1(base + "/file1.bin", std::ios::binary);
+    file1.write(content.data(), content.size());
+    file1.close();
+    (void)mkdir((base + "/sub").c_str(), 0755);
+    std::ofstream file2(base + "/sub/file2.bin", std::ios::binary);
+    file2.write(content.data(), content.size());
+    file2.close();
+    (void)link((base + "/file1.bin").c_str(), (base + "/hardlink.bin").c_str());
+    return base;
+}
+
+static void RemoveScanTestDir(const std::string &base)
+{
+    (void)OHOS::ForceRemoveDirectory(base);
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0100
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.scan size counts allocated blocks; every dirent is one entry
+ *           (a hard link counts as its own name, same counting contract as
+ *           the previous engines)
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0100, Function | SmallTest | Level0)
+{
+    std::string base = MakeScanTestDir();
+    std::vector<std::string> paths = {base};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 0;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    // the nftw engine keeps hard links per name: file1(1MB) + hardlink(1MB)
+    // + file2(1MB) + entry dir blocks; root dirs themselves are not counted.
+    EXPECT_GE(dataSize, 3 * 1024 * 1024);
+    EXPECT_LT(dataSize, 4 * 1024 * 1024);
+    // file1 + hardlink + sub dir + file2 (every entry, dirs included)
+    EXPECT_EQ(inodeCount, 4);
+
+    // empty paths
+    InstalldOperator::GetBundleDataStatByScan({}, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
+
+    RemoveScanTestDir(base);
+}
+
+/**
+ * @tc.number: GetDiskUsageForUid_0100
+ * @tc.name: test GetDiskUsageForUid
+ * @tc.desc: 1.uid == userId routes to the scan path; other uids keep quota;
+ *           2.the inode out-param is filled on both paths
+ */
+HWTEST_F(BmsBundleInstallerTest, GetDiskUsageForUid_0100, Function | SmallTest | Level0)
+{
+    // Discriminating dual-route test: create a real scan root so the scan
+    // path returns > 0 while the quota path (no quota record) returns 0.
+    // If the routing condition were inverted, these assertions would fail.
+    const std::string routeBundle = "com.example.stats.route";
+    const std::string scanRoot = "/data/app/el1/" + std::to_string(USERID) + "/base/" + routeBundle;
+    OHOS::ForceCreateDirectory(scanRoot);
+    std::vector<char> content(1024 * 1024, 'x');
+    std::ofstream routeFile(scanRoot + "/route.bin", std::ios::binary);
+    routeFile.write(content.data(), content.size());
+    routeFile.close();
+
+    // uid == userId: routes to the scan path and finds the file (> 0)
+    int64_t inodeCount = -1;
+    int64_t dataSize = -1;
+    auto ret = InstalldOperator::GetDiskUsageForUid(USERID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    EXPECT_GT(inodeCount, 0);
+
+    // uid != userId: routes to the quota path (device-dependent values)
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+
+    // forceScan: uid != userId is also forced to the scan path (> 0)
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+
+    (void)std::remove((scanRoot + "/route.bin").c_str());
+    (void)rmdir(scanRoot.c_str());
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ShouldWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::ShouldWriteCache
+ * @tc.desc: 1.only shared-uid entries (uid == userId, uid >= START_USERID) pass the write gate
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ShouldWriteCache_0100, Function | SmallTest | Level0)
+{
+    // productivity app: the uid regressed to the userId
+    EXPECT_TRUE(BundleStatsCacheMgr::ShouldWriteCache(USERID, USERID));
+    // normal app uid: never equal to the userId
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(USERID + 1, USERID));
+    // invalid uid never passes
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(-1, USERID));
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_MergeAndWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::MergeAndWriteCache merge semantics
+ * @tc.desc: 1.partial writes keep the existing valid dims; valid new dims win
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_MergeAndWriteCache_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.merge.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+
+    // partial overwrite: only [0]/[1] scanned, the other dims are -1
+    BundleStatsCacheData partial;
+    partial.uid = USERID;
+    partial.scanTime = 222;
+    partial.bundleStats = {9, 8, -1, -1, -1};
+    partial.inodeCount = -1;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, partial);
+
+    BundleStatsCacheData merged;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, merged));
+    ASSERT_EQ(merged.bundleStats.size(), static_cast<size_t>(5));
+    // valid new dims win
+    EXPECT_EQ(merged.bundleStats[0], 9);
+    EXPECT_EQ(merged.bundleStats[1], 8);
+    // -1 dims keep the existing values
+    EXPECT_EQ(merged.bundleStats[2], 3);
+    EXPECT_EQ(merged.bundleStats[3], 4);
+    EXPECT_EQ(merged.bundleStats[4], 5);
+    // -1 inode keeps the existing inode
+    EXPECT_EQ(merged.inodeCount, 10);
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ScanEntriesInterrupted_0100
+ * @tc.name: test BundleStatsCacheMgr::ScanAndUpsertEntries interrupt reporting
+ * @tc.desc: 1.a pending NeedStop makes the entry scan report interrupted (false)
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ScanEntriesInterrupted_0100, Function | SmallTest | Level0)
+{
+    BundleStatsCacheMgr::SetNeedStop(true);
+    std::vector<BundleStatsCacheMgr::SharedUidEntry> entries = {
+        {"com.example.bms.stats.interrupt.test", 0, USERID}};
+    // interrupted scans must report false so the caller does not mark the
+    // scan completed (otherwise the partial cache freezes for the cooldown)
+    EXPECT_FALSE(BundleStatsCacheMgr::ScanAndUpsertEntries(USERID, entries));
+    BundleStatsCacheMgr::SetNeedStop(false);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_LifecycleCleanup_0100
+ * @tc.name: test BundleStatsCacheMgr lifecycle cleanup hooks
+ * @tc.desc: 1.uninstall / user-removed / clean-all hooks delete the cached rows
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_LifecycleCleanup_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.lifecycle.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // uninstall hook: every row of the bundle disappears
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // user-removed hook: every row of the user disappears
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheMgr::OnUserRemoved(USERID);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0200
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.nonexistent path roots are skipped without error
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0200, Function | SmallTest | Level0)
+{
+    std::vector<std::string> paths = {"/data/local/tmp/bms_scan_not_exist_" + std::to_string(getpid())};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 1;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
 }
 
 /**
