@@ -174,7 +174,6 @@ std::unordered_map<int32_t, std::vector<QueryEventInfo>> g_queryEventList;
 bool InsertQueryEventInfo(int32_t errCode, const QueryEventInfo& info)
 {
     std::vector<QueryEventInfo> infos;
-    std::unique_lock<std::shared_mutex> lock(g_queryEventMutex);
     if (g_queryEventList.find(errCode) == g_queryEventList.end()) {
         g_queryEventList[errCode].push_back(info);
         g_queryEventList[errCode][0].lastReportEventTime = BundleUtil::GetCurrentTime();
@@ -220,14 +219,12 @@ void ClearGlobalQueryEventInfo()
 
 void EraseQueryEventInfo(ErrCode error)
 {
-    std::unique_lock<std::shared_mutex> queryEventMutex(g_queryEventMutex);
     g_queryEventList.erase(error);
 }
 
 std::vector<QueryEventInfo> GetQueryEventInfo(ErrCode error)
 {
     std::vector<QueryEventInfo> infos;
-    std::unique_lock<std::shared_mutex> queryEventMutex(g_queryEventMutex);
     if (g_queryEventList.find(error) != g_queryEventList.end()) {
         return g_queryEventList[error];
     }
@@ -9115,6 +9112,7 @@ bool BundleMgrHostImpl::SendQueryBundleInfoEvent(
     query.callingBundleName = callingBundleName;
     query.callingAppId = callingAppId;
 
+    std::unique_lock<std::shared_mutex> lock(g_queryEventMutex);
     InsertQueryEventInfo(errCode, query);
     auto infos = GetQueryEventInfo(errCode);
     // check report now
@@ -9122,8 +9120,9 @@ bool BundleMgrHostImpl::SendQueryBundleInfoEvent(
         EventInfo report;
         TransQueryEventInfo(infos, report);
         APP_LOGD("SendSystemEvent now");
-        EventReport::SendSystemEvent(BMSEventType::QUERY_BUNDLE_INFO, report);
         EraseQueryEventInfo(errCode);
+        lock.unlock();
+        EventReport::SendSystemEvent(BMSEventType::QUERY_BUNDLE_INFO, report);
         return true;
     }
 
@@ -9137,8 +9136,9 @@ bool BundleMgrHostImpl::SendQueryBundleInfoEvent(
         APP_LOGD("SendSystemEvent for :%{public}d", errCode);
         EventInfo report;
         TransQueryEventInfo(infos, report);
-        EventReport::SendSystemEvent(BMSEventType::QUERY_BUNDLE_INFO, report);
         EraseQueryEventInfo(errCode);
+        lock.unlock();
+        EventReport::SendSystemEvent(BMSEventType::QUERY_BUNDLE_INFO, report);
         return true;
     }
     return false;

@@ -19,6 +19,7 @@
 #include <chrono>
 #include <fstream>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -73,6 +74,7 @@ namespace AppExecFwk {
     void ClearGlobalQueryEventInfo();
     bool InsertQueryEventInfo(int32_t errCode, const QueryEventInfo& info);
     bool TransQueryEventInfo(const std::vector<QueryEventInfo> &infos, EventInfo &report);
+    std::vector<QueryEventInfo> GetQueryEventInfo(ErrCode error);
     void SetCleanBundleDataDirResult(bool cleanResult);
     // test-only helpers implemented in test/mock/src/installd_client.cpp
     void ResetSetEncryptionPolicyState();
@@ -95,6 +97,11 @@ const int32_t TEST_QUERY_EVENT_BUNDLE_ID = 13998;
 const int32_t TEST_QUERY_EVENT_UID2 = 20013999;
 const int32_t TEST_QUERY_EVENT_BUNDLE_ID2 = 13999;
 const int32_t MAX_QUERY_EVENT_REPORT_ONCE = 101;
+const int32_t QUERY_EVENT_REPORT_THRESHOLD = 100; // MAX_QUERY_EVENT_REPORT_ONCE in bundle_mgr_host_impl.cpp
+const int32_t QUERY_EVENT_CONCURRENT_THREADS = 8;
+const int32_t QUERY_EVENT_CONCURRENT_TIMES = 200;
+const int64_t QUERY_EVENT_INTERVAL_ONE_DAY = 86400;
+const int32_t QUERY_EVENT_TEST_FUNC_ID = 3;
 const std::string BUNDLE_NAME_TEST = "com.example.bundlekit.test";
 const std::string MODULE_NAME_TEST = "com.example.bundlekit.test.entry";
 const std::string MODULE_NAME_TEST1 = "com.example.bundlekit.test.entry1";
@@ -455,6 +462,7 @@ public:
     ShortcutInfo InitShortcutInfo();
     bool CheckBmsExtensionProfile();
     bool CheckPreInstallBundleInfo(const std::vector<PreInstallBundleInfo> &preInfos, const std::string &bundleName);
+    QueryEventInfo MakeConcurrentQueryEventInfo(int32_t threadIndex, int32_t seq);
 
 public:
     static std::shared_ptr<InstalldService> installdService_;
@@ -1025,6 +1033,20 @@ bool BmsBundleDataMgrTest::CheckPreInstallBundleInfo(const std::vector<PreInstal
         }
     }
     return false;
+}
+
+QueryEventInfo BmsBundleDataMgrTest::MakeConcurrentQueryEventInfo(int32_t threadIndex, int32_t seq)
+{
+    QueryEventInfo info;
+    info.errCode = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    info.funcId = QUERY_EVENT_TEST_FUNC_ID;
+    info.userId = Constants::START_USERID;
+    info.uid = TEST_QUERY_EVENT_UID;
+    info.appIndex = 0;
+    info.flag = BundleFlag::GET_BUNDLE_DEFAULT;
+    info.bundleName = "test.SendQueryBundleInfoEvent_concurrent_" + std::to_string(threadIndex)
+        + "_" + std::to_string(seq);
+    return info;
 }
 
 class IBundleStatusCallbackTest : public IBundleStatusCallback {
@@ -4995,6 +5017,46 @@ HWTEST_F(BmsBundleDataMgrTest, SendQueryBundleInfoEvent_0100, Function | SmallTe
     test.bundleName = "test.SendQueryBundleInfoEvent_0100";
     ret = bundleMgrHostImpl_->SendQueryBundleInfoEvent(test, oneDay, false);
     EXPECT_EQ(ret, false);
+}
+
+/**
+ * @tc.number: SendQueryBundleInfoEvent_0200
+ * @tc.name: test SendQueryBundleInfoEvent with concurrent threads
+ * @tc.desc: 1.concurrent same errCode events cross the report threshold
+ *           2.after the fix each report batch is exactly MAX_QUERY_EVENT_REPORT_ONCE events,
+ *             so reportCount * threshold + bucket leftover must equal total inserted events,
+ *             a lost or duplicated batch breaks the equation
+ */
+HWTEST_F(BmsBundleDataMgrTest, SendQueryBundleInfoEvent_0200, Function | MediumTest | Level1)
+{
+    ASSERT_NE(bundleMgrHostImpl_, nullptr);
+    auto dataMgr = bundleMgrHostImpl_->GetDataMgrFromService();
+    ASSERT_NE(dataMgr, nullptr);
+    ClearGlobalQueryEventInfo();
+    std::vector<int32_t> reportCounts(QUERY_EVENT_CONCURRENT_THREADS, 0);
+    std::vector<std::thread> threads;
+    for (int32_t threadIndex = 0; threadIndex < QUERY_EVENT_CONCURRENT_THREADS; threadIndex++) {
+        threads.emplace_back([this, threadIndex, &reportCounts] {
+            for (int32_t i = 0; i < QUERY_EVENT_CONCURRENT_TIMES; i++) {
+                QueryEventInfo info = MakeConcurrentQueryEventInfo(threadIndex, i);
+                bool ret = bundleMgrHostImpl_->SendQueryBundleInfoEvent(info, QUERY_EVENT_INTERVAL_ONE_DAY, false);
+                if (ret) {
+                    reportCounts[threadIndex]++;
+                }
+            }
+        });
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+
+    int32_t reportCount = 0;
+    for (const auto &count : reportCounts) {
+        reportCount += count;
+    }
+    int32_t leftover = static_cast<int32_t>(GetQueryEventInfo(ERR_BUNDLE_MANAGER_INTERNAL_ERROR).size());
+    const int32_t totalEventNum = QUERY_EVENT_CONCURRENT_THREADS * QUERY_EVENT_CONCURRENT_TIMES;
+    EXPECT_EQ(reportCount * QUERY_EVENT_REPORT_THRESHOLD + leftover, totalEventNum);
 }
 
 /**

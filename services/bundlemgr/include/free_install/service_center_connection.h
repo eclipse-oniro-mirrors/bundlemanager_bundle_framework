@@ -19,6 +19,9 @@
 #include <condition_variable>
 #include <mutex>
 
+#include <atomic>
+#include <memory>
+
 #include "ability_connect_callback_stub.h"
 #include "bundle_connect_ability_mgr.h"
 #include "service_center_death_recipient.h"
@@ -53,6 +56,7 @@ public:
     void OnAbilityDisconnectDone(const AppExecFwk::ElementName &element, int32_t resultCode) override;
 
     sptr<IRemoteObject> GetRemoteObject();
+    void Retire() { active_->store(false); }
 
 private:
     // Transition connectState_ and notify waiters under mutex_. The state change must be
@@ -60,7 +64,10 @@ private:
     // otherwise a notify fired before the waiter parks is lost and the waiter blocks forever.
     void UpdateConnectState(int32_t state);
 
+    std::shared_ptr<std::atomic<bool>> active_ = std::make_shared<std::atomic<bool>>(true);
     int32_t &connectState_;
+    std::mutex callbackMutex_;
+    std::mutex remoteObjectMutex_;
     sptr<IRemoteObject> serviceCenterRemoteObject_;
     sptr<ServiceCenterDeathRecipient> deathRecipient_;
     std::condition_variable &cv_;

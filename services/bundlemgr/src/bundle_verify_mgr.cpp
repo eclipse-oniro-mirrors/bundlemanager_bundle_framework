@@ -134,10 +134,12 @@ ErrCode BundleVerifyMgr::ConvertHapVerifyResultCode(int32_t verifyResultCode, in
     }
 }
 
+std::mutex BundleVerifyMgr::debugMutex_;
 bool BundleVerifyMgr::isDebug_ = false;
 
 void BundleVerifyMgr::EnableDebug()
 {
+    std::lock_guard<std::mutex> lock(debugMutex_);
     if (isDebug_) {
         APP_LOGD("verify mode is already debug mode");
         return;
@@ -151,6 +153,7 @@ void BundleVerifyMgr::EnableDebug()
 
 void BundleVerifyMgr::DisableDebug()
 {
+    std::lock_guard<std::mutex> lock(debugMutex_);
     if (!isDebug_) {
         APP_LOGD("verify mode is already signature mode");
         return;

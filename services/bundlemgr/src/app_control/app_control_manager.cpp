@@ -209,12 +209,15 @@ AppControlManager::RunningRuleSettingStatus AppControlManager::GetRunningRuleSet
 void AppControlManager::SetRunningRuleSettingStatusByUserId(
     int32_t userId, RunningRuleSettingStatus runningRuleSettingStatus)
 {
-    std::lock_guard<std::mutex> lock(runningRuleSettingStatusMutex_);
-    auto it = runningRuleSettingStatusMap_.find(userId);
-    if (it != runningRuleSettingStatusMap_.end()) {
-        runningRuleSettingStatusMap_.erase(it);
+    {
+        std::lock_guard<std::mutex> lock(runningRuleSettingStatusMutex_);
+        auto it = runningRuleSettingStatusMap_.find(userId);
+        if (it != runningRuleSettingStatusMap_.end()) {
+            runningRuleSettingStatusMap_.erase(it);
+        }
+        runningRuleSettingStatusMap_.emplace(userId, runningRuleSettingStatus);
     }
-    runningRuleSettingStatusMap_.emplace(userId, runningRuleSettingStatus);
+    DeleteAppRunningControlRuleCacheForUserId(userId);
 }
 
 ErrCode AppControlManager::DeleteAppRunningControlRule(const std::string &callingName,
@@ -349,11 +352,7 @@ ErrCode AppControlManager::SetDisposedStatus(const std::string &appId, const Wan
         return ret;
     }
     std::string key = appId + std::string("_") + std::to_string(userId);
-    std::lock_guard<std::mutex> lock(appRunningControlMutex_);
-    auto iter = appRunningControlRuleResult_.find(key);
-    if (iter != appRunningControlRuleResult_.end()) {
-        appRunningControlRuleResult_.erase(iter);
-    }
+    DeleteAppRunningControlRuleCache(key);
 
     commonEventMgr_->NotifySetDisposedRule(appId, userId, want.ToString(), Constants::MAIN_APP_INDEX);
     return ERR_OK;
@@ -367,11 +366,7 @@ ErrCode AppControlManager::DeleteDisposedStatus(const std::string &appId, int32_
         return ret;
     }
     std::string key = appId + std::string("_") + std::to_string(userId);
-    std::lock_guard<std::mutex> lock(appRunningControlMutex_);
-    auto iter = appRunningControlRuleResult_.find(key);
-    if (iter != appRunningControlRuleResult_.end()) {
-        appRunningControlRuleResult_.erase(iter);
-    }
+    DeleteAppRunningControlRuleCache(key);
     return ERR_OK;
 }
 
@@ -402,6 +397,7 @@ ErrCode AppControlManager::GetAppRunningControlRule(
         return ret;
     }
     std::string key = appId + std::string("_") + std::to_string(userId);
+    uint64_t cacheGeneration = appRunningControlRuleCacheGeneration_.load();
     auto statusRet = GetAppRunningControlRuleCache(key, controlRuleResult);
     if (statusRet) {
         if (controlRuleResult.controlMessage == INVALID_MESSAGE) {
@@ -417,7 +413,12 @@ ErrCode AppControlManager::GetAppRunningControlRule(
     }
     bool findRule = (ret == ERR_OK);
     ret = CheckAppControlRuleIntercept(bundleName, userId, findRule, controlRuleResult);
-    SetAppRunningControlRuleCache(key, controlRuleResult);
+    {
+        std::lock_guard<std::mutex> lock(appRunningControlMutex_);
+        if (cacheGeneration == appRunningControlRuleCacheGeneration_.load()) {
+            appRunningControlRuleResult_.emplace(key, controlRuleResult);
+        }
+    }
     return ret;
 }
 
@@ -459,13 +460,6 @@ ErrCode AppControlManager::CheckAppControlRuleIntercept(const std::string &bundl
     return ERR_BUNDLE_MANAGER_BUNDLE_NOT_SET_CONTROL;
 }
 
-void AppControlManager::SetAppRunningControlRuleCache(
-    const std::string &key, AppRunningControlRuleResult controlRuleResult)
-{
-    std::lock_guard<std::mutex> lock(appRunningControlMutex_);
-    appRunningControlRuleResult_.emplace(key, controlRuleResult);
-}
-
 bool AppControlManager::GetAppRunningControlRuleCache(
     const std::string &key, AppRunningControlRuleResult &controlRuleResult)
 {
@@ -490,6 +484,7 @@ bool AppControlManager::GetAppRunningControlRuleCache(
 void AppControlManager::DeleteAppRunningControlRuleCache(const std::string &key)
 {
     std::lock_guard<std::mutex> lock(appRunningControlMutex_);
+    appRunningControlRuleCacheGeneration_++;
     auto iter = appRunningControlRuleResult_.find(key);
     if (iter != appRunningControlRuleResult_.end()) {
         appRunningControlRuleResult_.erase(iter);
@@ -499,6 +494,7 @@ void AppControlManager::DeleteAppRunningControlRuleCache(const std::string &key)
 void AppControlManager::DeleteAppRunningControlRuleCacheForUserId(int32_t userId)
 {
     std::lock_guard<std::mutex> lock(appRunningControlMutex_);
+    appRunningControlRuleCacheGeneration_++;
     for (auto it = appRunningControlRuleResult_.begin(); it != appRunningControlRuleResult_.end();) {
         std::string key = it->first;
         std::string targetUserId = std::to_string(userId);
@@ -738,6 +734,7 @@ ErrCode AppControlManager::DeleteAllDisposedRulesForUser(int32_t userId)
         LOG_E(BMS_TAG_DEFAULT, "rdb delete failed userId:%{public}d", userId);
         return ret;
     }
+    DeleteAppRunningControlRuleCacheForUserId(userId);
     return ERR_OK;
 }
 
@@ -819,6 +816,7 @@ void AppControlManager::DeleteRuleCacheByAppId(const std::vector<std::string> &a
     }
     {
         std::lock_guard<std::mutex> lock(appRunningControlMutex_);
+        appRunningControlRuleCacheGeneration_++;
         for (const auto &appId : appIdList) {
             std::string prefix = appId + std::string("_");
             for (auto iter = appRunningControlRuleResult_.begin();
@@ -836,6 +834,7 @@ void AppControlManager::DeleteRuleCacheByAppId(const std::vector<std::string> &a
 void AppControlManager::DeleteAppRunningRuleCacheExcludeEdm(const std::string &key)
 {
     std::lock_guard<std::mutex> lock(appRunningControlMutex_);
+    appRunningControlRuleCacheGeneration_++;
     auto iter = appRunningControlRuleResult_.find(key);
     if (iter != appRunningControlRuleResult_.end()) {
         if (!iter->second.isEdm) {

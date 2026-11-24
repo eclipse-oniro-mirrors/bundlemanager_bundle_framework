@@ -327,6 +327,12 @@ ErrCode DefaultAppMgr::SetDefaultApplicationInternal(
     int32_t userId, const std::string& normalizedType, const Element& element) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    return SetDefaultApplicationInternalNoLock(userId, normalizedType, element);
+}
+
+ErrCode DefaultAppMgr::SetDefaultApplicationInternalNoLock(
+    int32_t userId, const std::string& normalizedType, const Element& element) const
+{
     // clear default app
     bool ret = IsElementEmpty(element);
     if (ret) {
@@ -486,6 +492,7 @@ void DefaultAppMgr::HandleUninstallBundle(int32_t userId, const std::string& bun
 void DefaultAppMgr::HandleInstallBundle(int32_t userId, const std::string& bundleName) const
 {
     LOG_NOFUNC_D(BMS_TAG_DEFAULT, "HandleInstallBundle begin, -u %{public}d -n %{public}s", userId, bundleName.c_str());
+    std::vector<std::string> changedTypes;
     std::map<std::string, Element> customInfos;
     std::map<std::string, Element> currentUserInfos;
     std::map<std::string, Element> systemPresetInfos;
@@ -507,29 +514,42 @@ void DefaultAppMgr::HandleInstallBundle(int32_t userId, const std::string& bundl
             LOG_NOFUNC_W(BMS_TAG_DEFAULT, "GetDefaultApplicationInfos failed for userId: %{public}d", INITIAL_USER_ID);
             return;
         }
-    }
-    for (const auto& item : customInfos) {
-        const std::string& type = item.first;
-        const Element& customElement = item.second;
-        if (customElement.bundleName != bundleName) {
-            continue;
-        }
-        auto currentUserIt = currentUserInfos.find(type);
-        auto systemPresetIt = systemPresetInfos.find(type);
-        bool userConfigExists = (currentUserIt != currentUserInfos.end());
-        bool systemPresetExists = (systemPresetIt != systemPresetInfos.end());
-        if (userConfigExists && systemPresetExists) {
-            if (currentUserIt->second == systemPresetIt->second) {
-                LOG_NOFUNC_D(
-                    BMS_TAG_DEFAULT, "user config same as system preset, update to enterprise custom -t:%{public}s",
-                    type.c_str());
-                (void)SetDefaultApplication(userId, type, customElement);
+        for (const auto& item : customInfos) {
+            const std::string& type = item.first;
+            const Element& customElement = item.second;
+            if (customElement.bundleName != bundleName) {
+                continue;
             }
-        } else if (!userConfigExists && !systemPresetExists) {
-            LOG_NOFUNC_D(BMS_TAG_DEFAULT,
-                "both do not exist, update to enterprise custom, type:%{public}s", type.c_str());
-            (void)SetDefaultApplication(userId, type, customElement);
+            auto currentUserIt = currentUserInfos.find(type);
+            auto systemPresetIt = systemPresetInfos.find(type);
+            bool userConfigExists = (currentUserIt != currentUserInfos.end());
+            bool systemPresetExists = (systemPresetIt != systemPresetInfos.end());
+            bool isSet = false;
+            if (userConfigExists && systemPresetExists) {
+                if (currentUserIt->second == systemPresetIt->second) {
+                    LOG_NOFUNC_D(
+                        BMS_TAG_DEFAULT, "user config same as system preset, update to enterprise custom -t:%{public}s",
+                        type.c_str());
+                    isSet = SetDefaultApplicationInternalNoLock(userId, type, customElement) == ERR_OK;
+                }
+            } else if (!userConfigExists && !systemPresetExists) {
+                LOG_NOFUNC_D(BMS_TAG_DEFAULT,
+                    "both do not exist, update to enterprise custom, type:%{public}s", type.c_str());
+                isSet = SetDefaultApplicationInternalNoLock(userId, type, customElement) == ERR_OK;
+            }
+            if (!isSet) {
+                continue;
+            }
+            Element originalElement = userConfigExists ? currentUserIt->second : Element {};
+            Element currentElement;
+            bool currentResult = defaultAppDb_->GetDefaultApplicationInfo(userId, type, currentElement);
+            if (ShouldSendEvent(userConfigExists, originalElement, currentResult, currentElement)) {
+                changedTypes.emplace_back(type);
+            }
         }
+    }
+    for (const auto &type : changedTypes) {
+        (void)SendDefaultAppChangeEvent(userId, {type});
     }
     LOG_NOFUNC_D(BMS_TAG_DEFAULT, "HandleInstallBundle success");
 }

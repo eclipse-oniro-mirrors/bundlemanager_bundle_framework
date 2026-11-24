@@ -89,6 +89,8 @@ private:
         int32_t userId, const std::string& normalizedType, BundleInfo& bundleInfo, bool backup = false) const;
     ErrCode SetDefaultApplicationInternal(
         int32_t userId, const std::string& normalizedType, const Element& element) const;
+    ErrCode SetDefaultApplicationInternalNoLock(
+        int32_t userId, const std::string& normalizedType, const Element& element) const;
     ErrCode SetDefaultApplicationInternalForCustom(
         int32_t userId, const std::string& normalizedType, const Element& element) const;
     ErrCode ResetDefaultApplicationInternal(int32_t userId, const std::string& normalizedType) const;

@@ -15,8 +15,11 @@
 
 #define private public
 
+#include <atomic>
 #include <cstdlib>
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
 #include <unistd.h>
 
 #include "bundle_clone_installer.h"
@@ -51,6 +54,8 @@ constexpr int32_t  CLONE_NUM = 4;
 constexpr int32_t TEST_SPM_SESSION_ID = 4242;
 constexpr uint64_t TEST_SPM_TOKEN_ID = 101;
 constexpr int32_t TEST_SPM_UID = 100 * Constants::BASE_USER_RANGE + 102;
+constexpr int32_t TEST_HOLD_LOCK_MS = 300;
+constexpr int32_t TEST_USER_ID = 1;
 }
 
 namespace OHOS {
@@ -904,5 +909,94 @@ HWTEST_F(BmsBundleCloneInstallerTest, ResetInstallProperties_ClearOldAppIds_001,
     bundleCloneInstall_->oldAppIds_ = {"staleOldAppId"};
     bundleCloneInstall_->ResetInstallProperties();
     EXPECT_TRUE(bundleCloneInstall_->oldAppIds_.empty());
+}
+
+/**
+ * @tc.number: CloneInstall_SerializedWithBundleLock_0100
+ * @tc.name: CloneInstall_SerializedWithBundleLock
+ * @tc.desc: While a thread holds the per-bundle lock like the regular install
+ *           commit section does, InstallCloneApp must not complete before the
+ *           lock is released after the bug11 fix.
+ */
+HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_SerializedWithBundleLock_0100,
+    Function | SmallTest | Level1)
+{
+    SetInnerBundleInfo(BUNDLE_NAME);
+    ScopeGuard deleteGuard([this] { DeleteBundle(BUNDLE_NAME); });
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Refresh installer's dataMgr_ member: the createCloneDataDirGuard callback
+    // references it; after the per-case fixture rebuild the member is empty and
+    // the install flow would crash on return without this refresh
+    EXPECT_EQ(bundleCloneInstall_->GetDataMgr(), ERR_OK);
+ 
+    std::atomic<bool> lockHeld { false };
+    const auto start = std::chrono::steady_clock::now();
+ 
+    // Child thread: hold the per-bundle lock for the hold duration, simulating
+    // the regular install commit section (the same lock as base_bundle_installer)
+    std::thread lockHolder([&dataMgr, &lockHeld] {
+        std::lock_guard<std::mutex> lock(dataMgr->GetBundleMutex(BUNDLE_NAME));
+        lockHeld.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(TEST_HOLD_LOCK_MS));
+    });
+    // Wait for lock acquisition (bounded, to avoid blocking forever)
+    for (int i = 0; i < 50 && !lockHeld.load(); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(lockHeld.load());
+ 
+    // With the fix, the clone flow takes the per-bundle lock first and cannot
+    // complete until it is released
+    int32_t appIndex = 1;
+    ErrCode ret = bundleCloneInstall_->InstallCloneApp(BUNDLE_NAME, TEST_USER_ID, appIndex);
+    // Take the completion time before join: join itself waits for the holder to
+    // sleep the full 300ms, which would inflate the elapsed time and mask the
+    // failure on an unfixed build
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    lockHolder.join();
+ 
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_GET_PROXY_ERROR);
+    EXPECT_GE(elapsedMs, static_cast<int64_t>(TEST_HOLD_LOCK_MS));
+}
+ 
+/**
+ * @tc.number: UninstallAllCloneApps_NoSelfDeadlock_UnderBundleLock_0100
+ * @tc.name: UninstallAllCloneApps_NoSelfDeadlock_UnderBundleLock
+ * @tc.desc: Base uninstall calls UninstallAllCloneApps while holding the
+ *           per-bundle lock; the internal entry must not re-enter the same
+ *           mutex after the bug11 fix. Watchdog timeout means self-deadlock.
+ */
+HWTEST_F(BmsBundleCloneInstallerTest, UninstallAllCloneApps_NoSelfDeadlock_UnderBundleLock_0100,
+    Function | SmallTest | Level1)
+{
+    SetInnerBundleInfo(BUNDLE_NAME);
+    ScopeGuard deleteGuard([this] { DeleteBundle(BUNDLE_NAME); });
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Same as case 1: refresh dataMgr_ to avoid null deref in uninstall guard callbacks
+    EXPECT_EQ(bundleCloneInstall_->GetDataMgr(), ERR_OK);
+ 
+    int32_t appIndex = 1;
+    bundleCloneInstall_->InstallCloneApp(BUNDLE_NAME, TEST_USER_ID, appIndex);
+ 
+    std::atomic<bool> finished { false };
+    ErrCode result = ERR_OK;
+    std::thread worker([this, &dataMgr, &result, &finished] {
+        // Simulate base uninstall: cascade-uninstall all clones while holding the per-bundle lock
+        std::lock_guard<std::mutex> lock(dataMgr->GetBundleMutex(BUNDLE_NAME));
+        result = bundleCloneInstall_->UninstallAllCloneApps(BUNDLE_NAME, true, false, TEST_USER_ID);
+        finished.store(true);
+    });
+    for (int i = 0; i < 100 && !finished.load(); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_TRUE(finished.load());
+    worker.join();
+    // The preceding InstallCloneApp writes no clone entry due to missing installd,
+    // so cloneInfos is empty and the cascade loop returns ERR_OK without iterating;
+    // the core check is no self-deadlock (watchdog)
+    EXPECT_EQ(result, ERR_OK);
 }
 }

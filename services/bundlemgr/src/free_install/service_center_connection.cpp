@@ -27,6 +27,7 @@ ServiceCenterConnection::~ServiceCenterConnection()
 void ServiceCenterConnection::OnAbilityConnectDone(
     const AppExecFwk::ElementName &element, const sptr<IRemoteObject> &remoteObject, int32_t resultCode)
 {
+    std::lock_guard<std::mutex> callbackLock(callbackMutex_);
     LOG_I(BMS_TAG_DEFAULT, "OnAbilityConnectDone start");
     if (resultCode != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "OnAbilityConnectDone resultCode = %{public}d", resultCode);
@@ -39,17 +40,17 @@ void ServiceCenterConnection::OnAbilityConnectDone(
         UpdateConnectState(ServiceCenterConnectState::DISCONNECTED);
         return;
     }
-    serviceCenterRemoteObject_ = remoteObject;
-
-    deathRecipient_ = new (std::nothrow) ServiceCenterDeathRecipient(connectAbilityMgr_);
-    if (deathRecipient_ == nullptr) {
+    sptr<ServiceCenterDeathRecipient> deathRecipient =
+        new (std::nothrow) ServiceCenterDeathRecipient(connectAbilityMgr_, active_);
+    if (deathRecipient == nullptr) {
         LOG_E(BMS_TAG_DEFAULT, "Failed to create ServiceCenterDeathRecipient");
-        UpdateConnectState(ServiceCenterConnectState::CONNECTED);
-        return;
-    }
-
-    if (!serviceCenterRemoteObject_->AddDeathRecipient(deathRecipient_)) {
+    } else if (!remoteObject->AddDeathRecipient(deathRecipient)) {
         LOG_E(BMS_TAG_DEFAULT, "Failed to add AbilityManagerDeathRecipient");
+    }
+    {
+        std::lock_guard<std::mutex> lock(remoteObjectMutex_);
+        serviceCenterRemoteObject_ = remoteObject;
+        deathRecipient_ = deathRecipient;
     }
     UpdateConnectState(ServiceCenterConnectState::CONNECTED);
     LOG_I(BMS_TAG_DEFAULT, "OnAbilityConnectDone end");
@@ -57,12 +58,22 @@ void ServiceCenterConnection::OnAbilityConnectDone(
 
 void ServiceCenterConnection::OnAbilityDisconnectDone(const AppExecFwk::ElementName &element, int32_t resultCode)
 {
+    std::lock_guard<std::mutex> callbackLock(callbackMutex_);
     LOG_I(BMS_TAG_DEFAULT, "OnAbilityDisconnectDone start");
-    if (serviceCenterRemoteObject_ != nullptr && deathRecipient_ != nullptr) {
-        serviceCenterRemoteObject_->RemoveDeathRecipient(deathRecipient_);
+    sptr<IRemoteObject> remoteObject;
+    sptr<ServiceCenterDeathRecipient> deathRecipient;
+    {
+        std::lock_guard<std::mutex> lock(remoteObjectMutex_);
+        remoteObject = serviceCenterRemoteObject_;
+        deathRecipient = deathRecipient_;
     }
-
-    serviceCenterRemoteObject_ = nullptr;
+    if (remoteObject != nullptr && deathRecipient != nullptr) {
+        remoteObject->RemoveDeathRecipient(deathRecipient);
+    }
+    {
+        std::lock_guard<std::mutex> lock(remoteObjectMutex_);
+        serviceCenterRemoteObject_ = nullptr;
+    }
     UpdateConnectState(ServiceCenterConnectState::DISCONNECTED);
     LOG_I(BMS_TAG_DEFAULT, "OnAbilityDisconnectDone end");
 }
@@ -70,13 +81,17 @@ void ServiceCenterConnection::OnAbilityDisconnectDone(const AppExecFwk::ElementN
 void ServiceCenterConnection::UpdateConnectState(int32_t state)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_->load()) {
+        return;
+    }
     connectState_ = state;
     cv_.notify_all();
 }
 
 sptr<IRemoteObject> ServiceCenterConnection::GetRemoteObject()
 {
-    return serviceCenterRemoteObject_;
+    std::lock_guard<std::mutex> lock(remoteObjectMutex_);
+    return active_->load() ? serviceCenterRemoteObject_ : nullptr;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

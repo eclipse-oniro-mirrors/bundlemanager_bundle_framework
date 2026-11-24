@@ -10341,8 +10341,9 @@ std::mutex &BundleDataMgr::GetBundleMutex(const std::string &bundleName)
         std::unique_lock lock {bundleMutex_};
         return bundleMutexMap_[bundleName];
     }
+    auto &bundleMutex = it->second;
     bundleMutex_.unlock_shared();
-    return it->second;
+    return bundleMutex;
 }
 
 bool BundleDataMgr::GetProvisionId(const std::string &bundleName, std::string &provisionId) const
@@ -13225,22 +13226,6 @@ bool BundleDataMgr::QueryOverlayInnerBundleInfo(const std::string &bundleName, I
 
     APP_LOGW("can not find bundle %{public}s", bundleName.c_str());
     return false;
-}
-
-void BundleDataMgr::SaveOverlayInfo(const std::string &bundleName, InnerBundleInfo &innerBundleInfo)
-{
-    std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-    auto infoItem = bundleInfos_.find(bundleName);
-    if (infoItem == bundleInfos_.end()) {
-        APP_LOGW("bundle:%{public}s info is not existed", bundleName.c_str());
-        return;
-    }
-    innerBundleInfo.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
-    if (!dataStorage_->SaveStorageBundleInfo(innerBundleInfo)) {
-        APP_LOGE("update storage failed bundle:%{public}s", bundleName.c_str());
-        return;
-    }
-    infoItem->second = innerBundleInfo;
 }
 
 BundleDataMgr::BootReconcilePriority BundleDataMgr::GetBootReconcilePriority(const std::string &name,
