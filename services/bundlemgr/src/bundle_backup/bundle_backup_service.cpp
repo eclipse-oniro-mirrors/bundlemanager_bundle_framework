@@ -41,9 +41,6 @@ BundleBackupService::~BundleBackupService() {}
 
 ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
 {
-    // Segments run independently under one snapshot; the first failure in
-    // shortcut -> cert -> size order is returned as-is (the caller only checks OK/fail).
-    // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
     jsonObject = nlohmann::json::object();
     jsonObject[ServiceConstants::BACKUP_VERSION_KEY] = ServiceConstants::BACKUP_FORMAT_VERSION;
