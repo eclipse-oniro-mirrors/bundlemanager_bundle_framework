@@ -142,7 +142,7 @@ static void ProcessResult(ani_env* env, InstallResult& result, const InstallOpti
                 break;
             case InstallOption::RECOVER:
                 BusinessErrorAni::ThrowInstallError(env, result.resultCode, result.innerCode,
-                    RESOURCE_NAME_OF_RECOVER, RECOVER_PERMISSION);
+                    RESOURCE_NAME_OF_RECOVER, RECOVER_PERMISSION, true, result.resultMsg);
                 break;
             case InstallOption::UNINSTALL:
                 BusinessErrorAni::ThrowCommonError(env, result.resultCode,
