@@ -131,9 +131,6 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
         APP_LOGE("Unsupported backup version: %{public}d", version);
         return ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE;
     }
-    // Segment-independent restore: a shortcut failure does not block the cert segment
-    // (certs are a hard dependency of enterprise app install). The first failure in
-    // shortcut -> cert order is returned as-is; the caller only checks OK/fail.
     ErrCode shortcutRet = ERR_OK;
     if (jsonObject.contains(ServiceConstants::BACKUP_SHORTCUTS_KEY) &&
         jsonObject.at(ServiceConstants::BACKUP_SHORTCUTS_KEY).is_array()) {
