@@ -1243,20 +1243,8 @@ ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::s
     CHECK_RESULT(result, "update MDM app failed %{public}d");
 
     if (isAppExist_ && !newInfos.empty()) {
-        const auto &newInfo = newInfos.begin()->second;
-        const auto &oldDistType = oldInfo.GetAppDistributionType();
-        const auto &newDistType = newInfo.GetAppDistributionType();
-        bool oldIsSideload = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
-            (oldInfo.GetApplicationBundleType() == BundleType::APP);
-        bool newIsSideload = (newDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
-            (newInfo.GetApplicationBundleType() == BundleType::APP);
-        if (oldDistType != newDistType && (oldIsSideload || newIsSideload)) {
-            LOG_E(BMS_TAG_INSTALLER,
-                "distribution type transition not allowed, need uninstall first, "
-                "oldType: %{public}s, newType: %{public}s",
-                oldDistType.c_str(), newDistType.c_str());
-            return ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED;
-        }
+        result = CheckDistributionTypeTransition(oldInfo, newInfos.begin()->second);
+        CHECK_RESULT(result, "distribution type transition not allowed %{public}d");
     }
 
     GetExtensionDirsChange(newInfos, oldInfo);
@@ -1902,6 +1890,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     std::vector<Security::Verify::HapVerifyResult> hapVerifyResults;
     result = CheckMultipleHapsSignInfo(bundlePaths, installParam, hapVerifyResults);
     CHECK_RESULT(result, "hap files check signature info failed %{public}d");
+
+    result = CheckSideloadSignTimeValidity(bundlePaths, hapVerifyResults);
+    CHECK_RESULT(result, "check sideload sign time validity failed %{public}d");
+
     UpdateInstallerState(InstallerState::INSTALL_SIGNATURE_CHECKED);               // ---- 15%
 
     result = CheckShellInstall(hapVerifyResults);
@@ -6547,6 +6539,40 @@ ErrCode BaseBundleInstaller::CheckMultipleHapsSignInfo(
     return ERR_OK;
 }
 
+ErrCode BaseBundleInstaller::CheckSideloadSignTimeValidity(
+    const std::vector<std::string> &bundlePaths,
+    std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes)
+{
+    // For sideload (developer_id) distribution apps, verify the HAP signing time
+    // falls within the provision validity period [notBefore, notAfter]. A package
+    // signed outside its profile validity window must be rejected; reuse the
+    // signature-verification failure error code for the violation.
+    for (size_t i = 0; i < hapVerifyRes.size() && i < bundlePaths.size(); i++) {
+        Security::Verify::ProvisionInfo provisionInfo = hapVerifyRes[i].GetProvisionInfo();
+        if (provisionInfo.distributionType != Security::Verify::AppDistType::DEVELOPER) {
+            continue;
+        }
+        int64_t signTime = 0;
+        ErrCode signTimeRet = BundleVerifyMgr::GetHapSignTime(bundlePaths[i], signTime);
+        if (signTimeRet != ERR_OK) {
+            LOG_E(BMS_TAG_INSTALLER,
+                "get sideload hap sign time failed, bundlePath: %{public}s, ret: %{public}d",
+                bundlePaths[i].c_str(), signTimeRet);
+            return ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE;
+        }
+        const Security::Verify::Validity &validity = provisionInfo.validity;
+        if (signTime < validity.notBefore || signTime > validity.notAfter) {
+            LOG_E(BMS_TAG_INSTALLER,
+                "sideload hap sign time not in validity period, signTime: %{public}lld, "
+                "notBefore: %{public}lld, notAfter: %{public}lld, bundlePath: %{public}s",
+                static_cast<long long>(signTime), static_cast<long long>(validity.notBefore),
+                static_cast<long long>(validity.notAfter), bundlePaths[i].c_str());
+            return ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE;
+        }
+    }
+    return ERR_OK;
+}
+
 ErrCode BaseBundleInstaller::CheckShellInstall(std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes)
 {
 #ifdef X86_EMULATOR_MODE
@@ -7846,6 +7872,30 @@ ErrCode BaseBundleInstaller::CheckMDMUpdateBundleForSelf(const InstallParam &ins
                 bundleName.c_str(), info.second.GetBundleName().c_str());
             return ERR_APPEXECFWK_INSTALL_SELF_UPDATE_BUNDLENAME_NOT_SAME;
         }
+    }
+    return ERR_OK;
+}
+
+ErrCode BaseBundleInstaller::CheckDistributionTypeTransition(
+    const InnerBundleInfo &oldInfo, const InnerBundleInfo &newInfo)
+{
+    const auto &oldDistType = oldInfo.GetAppDistributionType();
+    const auto &newDistType = newInfo.GetAppDistributionType();
+    bool oldIsSideload = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
+        (oldInfo.GetApplicationBundleType() == BundleType::APP);
+    bool newIsSideload = (newDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
+        (newInfo.GetApplicationBundleType() == BundleType::APP);
+    bool oldIsAppGallery = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    bool newIsAppGallery = (newDistType == Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    bool isSideloadAppGalleryTransition = (oldIsSideload && newIsAppGallery) ||
+        (newIsSideload && oldIsAppGallery);
+    if (oldDistType != newDistType && (oldIsSideload || newIsSideload) &&
+        !isSideloadAppGalleryTransition) {
+        LOG_E(BMS_TAG_INSTALLER,
+            "distribution type transition not allowed, need uninstall first, "
+            "oldType: %{public}s, newType: %{public}s",
+            oldDistType.c_str(), newDistType.c_str());
+        return ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED;
     }
     return ERR_OK;
 }
