@@ -74,7 +74,7 @@ InstallHnpParam *InstallHnpParam::Unmarshalling(Parcel &parcel)
 {
     InstallHnpParam *info = new (std::nothrow) InstallHnpParam();
     if (info != nullptr && !info->ReadFromParcel(parcel)) {
-        APP_LOGE("read from parcel failed");
+        LOG_E(BMS_TAG_INSTALLD, "read from parcel failed");
         delete info;
         info = nullptr;
     }

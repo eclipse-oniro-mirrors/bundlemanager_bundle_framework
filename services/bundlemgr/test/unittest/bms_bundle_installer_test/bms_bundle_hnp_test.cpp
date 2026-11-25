@@ -65,9 +65,89 @@ namespace AppExecFwk {
 void SetInodeCountValue(uint64_t count, uint32_t value);
 void ResetProcessBundleInstallNativeParamForTest();
 bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam);
+int32_t GetProcessBundleInstallNativeCallCountForTest();
 }
 namespace {
 const int32_t USERID = 100;
+
+// Build one InnerModuleInfo carrying the named request permissions.
+InnerModuleInfo MakeModule(const std::string &name, std::initializer_list<std::string> perms)
+{
+    InnerModuleInfo module;
+    module.moduleName = name;
+    for (const auto &perm : perms) {
+        RequestPermission request;
+        request.name = perm;
+        module.bundlePermissions.AddPermission(request);
+    }
+    return module;
+}
+
+// Build one hnp module: one "public/example.hnp" package plus the named
+// request permissions.
+InnerModuleInfo MakeHnpModule(const std::string &name, std::initializer_list<std::string> perms)
+{
+    InnerModuleInfo module = MakeModule(name, perms);
+    HnpPackage hnp;
+    hnp.package = "example.hnp";
+    hnp.type = "public";
+    module.hnpPackages.push_back(hnp);
+    module.moduleHnpsPath = "/tmp/" + name + "/hnps";
+    return module;
+}
+
+// Register test opcode mappings in one call.
+void SetOpcodes(std::initializer_list<std::pair<std::string, uint32_t>> mappings)
+{
+    for (const auto &mapping : mappings) {
+        OHOS::Security::AccessToken::SetPermissionOpcodeForTest(mapping.first, mapping.second);
+    }
+}
+
+// Assert bitmap words: the given (word, value) pairs must match and every
+// unlisted word must be zero.
+void ExpectBitmap(const uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM],
+    std::initializer_list<std::pair<size_t, uint32_t>> expected)
+{
+    bool listed[BMS_PERMISSION_BITMAP_WORD_NUM] = {false};
+    for (const auto &word : expected) {
+        if (word.first < BMS_PERMISSION_BITMAP_WORD_NUM) {
+            listed[word.first] = true;
+            EXPECT_EQ(bitmap[word.first], word.second);
+        } else {
+            ADD_FAILURE() << "word index out of range: " << word.first;
+        }
+    }
+    for (size_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        if (!listed[i]) {
+            EXPECT_EQ(bitmap[i], 0u);
+        }
+    }
+}
+
+// Reset the capture, install the batch and return the captured
+// InstallHnpParam; opcodes are reset before asserting on the captured
+// value copy.
+InstallHnpParam RunInstallNative(BaseBundleInstaller &installer, const InnerBundleInfo &info)
+{
+    ResetProcessBundleInstallNativeParamForTest();
+    EXPECT_EQ(installer.ProcessBundleInstallNative(info, USERID, true), ERR_OK);
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    InstallHnpParam installHnpParam;
+    EXPECT_TRUE(GetProcessBundleInstallNativeParamForTest(installHnpParam));
+    return installHnpParam;
+}
+
+// Write the pre-bitmap InstallHnpParam fields (the sequence ReadFromParcel
+// consumes before permissionBitmapLen) with empty hnpPaths, sessionId 0 and
+// isSideloadApp false.
+bool WriteBaseParcelFields(Parcel &parcel)
+{
+    return parcel.WriteString16(u"100") && parcel.WriteString16(u"/tmp/hnps") &&
+        parcel.WriteString16(u"/tmp/module/module.hap") && parcel.WriteString16(u"arm64-v8a") &&
+        parcel.WriteString16(u"com.example.hnp") && parcel.WriteString16(u"appIdentifier") &&
+        parcel.WriteInt32(0) && parcel.WriteInt32(0) && parcel.WriteBool(false);
+}
 }  // namespace
 
 class BmsBundleHnpTest : public testing::Test {
@@ -220,27 +300,15 @@ HWTEST_F(BmsBundleHnpTest, ProcessBundleInstallNative_0002, Function | SmallTest
  */
 HWTEST_F(BmsBundleHnpTest, FillHnpPermissionBitmap_0001, Function | SmallTest | Level3)
 {
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.OUT_OF_RANGE", 2048);
+    SetOpcodes({{"ohos.permission.INTERNET", 5}, {"ohos.permission.CAMERA", 40},
+        {"ohos.permission.OUT_OF_RANGE", 2048}});
 
     BaseBundleInstaller installer;
     InnerBundleInfo info;
-    InnerModuleInfo moduleInfo;
-    moduleInfo.moduleName = "entry";
-    RequestPermission knownLow;
-    knownLow.name = "ohos.permission.INTERNET";
-    RequestPermission knownHigh;
-    knownHigh.name = "ohos.permission.CAMERA";
-    RequestPermission outOfRange;
-    outOfRange.name = "ohos.permission.OUT_OF_RANGE";
-    RequestPermission unknown;
-    unknown.name = "com.example.self.defined";
-    moduleInfo.bundlePermissions.AddPermission(knownLow);
-    moduleInfo.bundlePermissions.AddPermission(knownHigh);
-    moduleInfo.bundlePermissions.AddPermission(outOfRange);
-    moduleInfo.bundlePermissions.AddPermission(unknown);
-    info.innerModuleInfos_.try_emplace("entry", moduleInfo);
+    info.innerModuleInfos_.try_emplace("entry", MakeModule("entry",
+        {"ohos.permission.INTERNET", "ohos.permission.CAMERA",
+        "ohos.permission.OUT_OF_RANGE", "com.example.self.defined"}));
+    info.SetCurrentModulePackage("entry");
 
     InstallHnpParam installHnpParam;
     installer.FillHnpPermissionBitmap(info, installHnpParam);
@@ -248,110 +316,61 @@ HWTEST_F(BmsBundleHnpTest, FillHnpPermissionBitmap_0001, Function | SmallTest | 
     // state is no longer needed even if an ASSERT below aborts the case.
     OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
     // opcode 5 -> word0 bit5; opcode 40 -> word1 bit8
-    EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u << 5);
-    EXPECT_EQ(installHnpParam.permissionBitmap[1], 1u << 8);
-    for (uint32_t i = 2; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
-        EXPECT_EQ(installHnpParam.permissionBitmap[i], 0u);
-    }
+    ExpectBitmap(installHnpParam.permissionBitmap, {{0, 1u << 5}, {1, 1u << 8}});
     EXPECT_EQ(installHnpParam.permissionBitmapLen, 2u);
 }
 
 /**
  * @tc.number: FillHnpPermissionBitmap_0002
- * @tc.name: test FillHnpPermissionBitmap boundary opcodes and oldInfo union
+ * @tc.name: test FillHnpPermissionBitmap boundary opcodes
  * @tc.desc: 1. register the first (0) and last (2047) encodable opcodes
- *           2. oldInfo carries the retained module's permission, the batch
- *              info carries the updating module's
- *           3. verify the union bitmap holds both extremes and the right len
+ *           2. verify both extremes are encoded and the right len
  */
 HWTEST_F(BmsBundleHnpTest, FillHnpPermissionBitmap_0002, Function | SmallTest | Level3)
 {
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.FIRST", 0);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.LAST", 2047);
+    SetOpcodes({{"ohos.permission.FIRST", 0}, {"ohos.permission.LAST", 2047}});
     BaseBundleInstaller installer;
 
-    InnerModuleInfo oldModule;
-    oldModule.moduleName = "feature";
-    RequestPermission oldPerm;
-    oldPerm.name = "ohos.permission.FIRST";
-    oldModule.bundlePermissions.AddPermission(oldPerm);
-    InnerBundleInfo oldInfo;
-    oldInfo.innerModuleInfos_.try_emplace("feature", oldModule);
-
-    InnerModuleInfo newModule;
-    newModule.moduleName = "entry";
-    RequestPermission newPerm;
-    newPerm.name = "ohos.permission.LAST";
-    newModule.bundlePermissions.AddPermission(newPerm);
     InnerBundleInfo info;
-    info.innerModuleInfos_.try_emplace("entry", newModule);
+    info.innerModuleInfos_.try_emplace("entry",
+        MakeModule("entry", {"ohos.permission.FIRST", "ohos.permission.LAST"}));
+    info.SetCurrentModulePackage("entry");
 
     InstallHnpParam installHnpParam;
-    installer.FillHnpPermissionBitmap(info, installHnpParam, &oldInfo);
+    installer.FillHnpPermissionBitmap(info, installHnpParam);
     // Reset before asserting: the bitmap is already a value copy.
     OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
     // opcode 0 -> word0 bit0; opcode 2047 -> word63 bit31
-    EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u);
-    EXPECT_EQ(installHnpParam.permissionBitmap[63], 1u << 31);
-    for (uint32_t i = 1; i < BMS_PERMISSION_BITMAP_WORD_NUM - 1; ++i) {
-        EXPECT_EQ(installHnpParam.permissionBitmap[i], 0u);
-    }
+    ExpectBitmap(installHnpParam.permissionBitmap, {{0, 1u}, {63, 1u << 31}});
     EXPECT_EQ(installHnpParam.permissionBitmapLen, BMS_PERMISSION_BITMAP_WORD_NUM);
 }
 
 /**
  * @tc.number: FillHnpPermissionBitmap_0003
- * @tc.name: test FillHnpPermissionBitmap terminal state on shrinking update
- * @tc.desc: 1. oldInfo (app-level) has entry{INTERNET, CAMERA} and
- *              feature{LOCATION}; the batch updates entry keeping only
- *              INTERNET
- *           2. verify the bitmap is the app's terminal state: CAMERA (removed
- *              by the update) is excluded while feature's LOCATION is kept
+ * @tc.name: test FillHnpPermissionBitmap excludes feature module permissions
+ * @tc.desc: 1. register opcode mappings for the entry and feature permissions
+ *           2. info carries entry{INTERNET} and feature{LOCATION} modules
+ *           3. verify the bitmap only holds the installing entry module's
+ *              permission: the feature's LOCATION bit stays clear
  */
 HWTEST_F(BmsBundleHnpTest, FillHnpPermissionBitmap_0003, Function | SmallTest | Level3)
 {
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.LOCATION", 64);
+    SetOpcodes({{"ohos.permission.INTERNET", 5}, {"ohos.permission.LOCATION", 64}});
     BaseBundleInstaller installer;
 
-    InnerModuleInfo oldEntry;
-    oldEntry.moduleName = "entry";
-    RequestPermission internet;
-    internet.name = "ohos.permission.INTERNET";
-    oldEntry.bundlePermissions.AddPermission(internet);
-    RequestPermission camera;
-    camera.name = "ohos.permission.CAMERA";
-    oldEntry.bundlePermissions.AddPermission(camera);
-    InnerModuleInfo oldFeature;
-    oldFeature.moduleName = "feature";
-    RequestPermission location;
-    location.name = "ohos.permission.LOCATION";
-    oldFeature.bundlePermissions.AddPermission(location);
-    InnerBundleInfo oldInfo;
-    oldInfo.innerModuleInfos_.try_emplace("entry", oldEntry);
-    oldInfo.innerModuleInfos_.try_emplace("feature", oldFeature);
-
-    InnerModuleInfo newEntry;
-    newEntry.moduleName = "entry";
-    newEntry.bundlePermissions.AddPermission(internet);
     InnerBundleInfo info;
-    info.innerModuleInfos_.try_emplace("entry", newEntry);
+    info.innerModuleInfos_.try_emplace("entry", MakeModule("entry", {"ohos.permission.INTERNET"}));
+    info.innerModuleInfos_.try_emplace("feature", MakeModule("feature", {"ohos.permission.LOCATION"}));
+    info.SetCurrentModulePackage("entry");
 
     InstallHnpParam installHnpParam;
-    installer.FillHnpPermissionBitmap(info, installHnpParam, &oldInfo);
+    installer.FillHnpPermissionBitmap(info, installHnpParam);
     // Reset before asserting: the bitmap is already a value copy.
     OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
-    // terminal state: entry keeps INTERNET (word0 bit5), drops CAMERA
-    // (word1 bit8, removed by the update); feature keeps LOCATION
-    // (word2 bit0)
-    EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u << 5);
-    EXPECT_EQ(installHnpParam.permissionBitmap[1], 0u);
-    EXPECT_EQ(installHnpParam.permissionBitmap[2], 1u);
-    for (uint32_t i = 3; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
-        EXPECT_EQ(installHnpParam.permissionBitmap[i], 0u);
-    }
-    EXPECT_EQ(installHnpParam.permissionBitmapLen, 3u);
+    // The fill is current-module scoped: entry keeps INTERNET (word0 bit5)
+    // while feature's LOCATION (word2 bit0) never leaks into the bitmap.
+    ExpectBitmap(installHnpParam.permissionBitmap, {{0, 1u << 5}});
+    EXPECT_EQ(installHnpParam.permissionBitmapLen, 1u);
 }
 
 /**
@@ -363,132 +382,46 @@ HWTEST_F(BmsBundleHnpTest, FillHnpPermissionBitmap_0003, Function | SmallTest | 
  */
 HWTEST_F(BmsBundleHnpTest, ProcessBundleInstallNative_0003, Function | SmallTest | Level3)
 {
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
+    SetOpcodes({{"ohos.permission.INTERNET", 5}});
     BaseBundleInstaller installer;
     InnerBundleInfo info;
-
-    InnerModuleInfo moduleInfo;
-    moduleInfo.moduleName = "entry";
-    HnpPackage pkg;
-    pkg.package = "example.hnp";
-    pkg.type = "public";
-    moduleInfo.hnpPackages.push_back(pkg);
-    moduleInfo.moduleHnpsPath = "/tmp/entry/hnps";
-    RequestPermission perm;
-    perm.name = "ohos.permission.INTERNET";
-    moduleInfo.bundlePermissions.AddPermission(perm);
-    info.innerModuleInfos_.try_emplace("entry", moduleInfo);
+    info.innerModuleInfos_.try_emplace("entry", MakeHnpModule("entry", {"ohos.permission.INTERNET"}));
     info.SetCurrentModulePackage("entry");
 
-    ResetProcessBundleInstallNativeParamForTest();
-    EXPECT_EQ(installer.ProcessBundleInstallNative(info, USERID, true), ERR_OK);
-    // Reset before asserting: the captured param is a value copy, so opcode
-    // state is no longer needed even if an ASSERT below aborts the case.
-    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
-    InstallHnpParam installHnpParam;
-    ASSERT_TRUE(GetProcessBundleInstallNativeParamForTest(installHnpParam));
+    InstallHnpParam installHnpParam = RunInstallNative(installer, info);
     EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u << 5);
     EXPECT_EQ(installHnpParam.permissionBitmapLen, 1u);
 }
 
 /**
  * @tc.number: ProcessBundleInstallNative_0004
- * @tc.name: test install native bitmap unions retained modules' permissions
- * @tc.desc: 1. oldInfo (app-level) carries a retained module's permission,
- *              the batch info only carries the updating module's
- *           2. verify the captured InstallHnpParam unions both bits, so a
- *              module update does not drop the retained modules' permissions
+ * @tc.name: test install native fans the entry bitmap out to all users
+ * @tc.desc: 1. register an opcode mapping and build a hnp entry module
+ *           2. install for two users via the multi-user overload
+ *           3. verify the captured InstallHnpParam serves one of the users
+ *              and still carries the same entry-only bitmap
  */
 HWTEST_F(BmsBundleHnpTest, ProcessBundleInstallNative_0004, Function | SmallTest | Level3)
 {
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
+    SetOpcodes({{"ohos.permission.INTERNET", 5}});
     BaseBundleInstaller installer;
 
-    InnerBundleInfo oldInfo;
-    InnerModuleInfo oldModule;
-    oldModule.moduleName = "feature";
-    RequestPermission oldPerm;
-    oldPerm.name = "ohos.permission.INTERNET";
-    oldModule.bundlePermissions.AddPermission(oldPerm);
-    oldInfo.innerModuleInfos_.try_emplace("feature", oldModule);
-
     InnerBundleInfo info;
-    InnerModuleInfo moduleInfo;
-    moduleInfo.moduleName = "entry";
-    HnpPackage pkg;
-    pkg.package = "example.hnp";
-    pkg.type = "public";
-    moduleInfo.hnpPackages.push_back(pkg);
-    moduleInfo.moduleHnpsPath = "/tmp/entry/hnps";
-    RequestPermission perm;
-    perm.name = "ohos.permission.CAMERA";
-    moduleInfo.bundlePermissions.AddPermission(perm);
-    info.innerModuleInfos_.try_emplace("entry", moduleInfo);
+    info.innerModuleInfos_.try_emplace("entry", MakeHnpModule("entry", {"ohos.permission.INTERNET"}));
     info.SetCurrentModulePackage("entry");
 
     ResetProcessBundleInstallNativeParamForTest();
-    EXPECT_EQ(installer.ProcessBundleInstallNative(info, USERID, true, &oldInfo), ERR_OK);
-    // Reset before asserting: the captured param is a value copy.
+    std::unordered_set<int32_t> userIds = { 100, 101 };
+    ErrCode ret = installer.ProcessBundleInstallNative(info, userIds);
     OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetProcessBundleInstallNativeCallCountForTest(), 2);
     InstallHnpParam installHnpParam;
-    ASSERT_TRUE(GetProcessBundleInstallNativeParamForTest(installHnpParam));
-    // retained module -> word0 bit5; batch module -> word1 bit8
+    EXPECT_TRUE(GetProcessBundleInstallNativeParamForTest(installHnpParam));
+    // unordered_set iteration order is unspecified, so the captured call may
+    // serve either user; the bitmap must be the same entry-only bits.
+    EXPECT_TRUE(installHnpParam.userId == "100" || installHnpParam.userId == "101");
     EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u << 5);
-    EXPECT_EQ(installHnpParam.permissionBitmap[1], 1u << 8);
-    EXPECT_EQ(installHnpParam.permissionBitmapLen, 2u);
-}
-
-/**
- * @tc.number: ProcessBundleInstallNative_0005
- * @tc.name: test install native bitmap drops permissions removed by update
- * @tc.desc: 1. oldInfo (app-level) has entry{INTERNET, CAMERA}; the batch
- *              updates entry keeping only INTERNET
- *           2. verify the captured InstallHnpParam is the app's terminal
- *              state: the removed CAMERA bit is not kept as a stale bit
- */
-HWTEST_F(BmsBundleHnpTest, ProcessBundleInstallNative_0005, Function | SmallTest | Level3)
-{
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
-    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
-    BaseBundleInstaller installer;
-
-    InnerModuleInfo oldEntry;
-    oldEntry.moduleName = "entry";
-    RequestPermission internet;
-    internet.name = "ohos.permission.INTERNET";
-    oldEntry.bundlePermissions.AddPermission(internet);
-    RequestPermission camera;
-    camera.name = "ohos.permission.CAMERA";
-    oldEntry.bundlePermissions.AddPermission(camera);
-    InnerBundleInfo oldInfo;
-    oldInfo.innerModuleInfos_.try_emplace("entry", oldEntry);
-
-    InnerBundleInfo info;
-    InnerModuleInfo moduleInfo;
-    moduleInfo.moduleName = "entry";
-    HnpPackage pkg;
-    pkg.package = "example.hnp";
-    pkg.type = "public";
-    moduleInfo.hnpPackages.push_back(pkg);
-    moduleInfo.moduleHnpsPath = "/tmp/entry/hnps";
-    moduleInfo.bundlePermissions.AddPermission(internet);
-    info.innerModuleInfos_.try_emplace("entry", moduleInfo);
-    info.SetCurrentModulePackage("entry");
-
-    ResetProcessBundleInstallNativeParamForTest();
-    EXPECT_EQ(installer.ProcessBundleInstallNative(info, USERID, true, &oldInfo), ERR_OK);
-    // Reset before asserting: the captured param is a value copy.
-    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
-    InstallHnpParam installHnpParam;
-    ASSERT_TRUE(GetProcessBundleInstallNativeParamForTest(installHnpParam));
-    // terminal state: INTERNET kept (word0 bit5), CAMERA dropped by the
-    // update (word1 bit8 must stay clear)
-    EXPECT_EQ(installHnpParam.permissionBitmap[0], 1u << 5);
-    EXPECT_EQ(installHnpParam.permissionBitmap[1], 0u);
-    for (uint32_t i = 2; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
-        EXPECT_EQ(installHnpParam.permissionBitmap[i], 0u);
-    }
     EXPECT_EQ(installHnpParam.permissionBitmapLen, 1u);
 }
 
@@ -529,9 +462,7 @@ HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0001, Function | SmallTest | Le
     EXPECT_EQ(read->hnpPaths[0], param.hnpPaths[0]);
     EXPECT_EQ(read->sessionId, param.sessionId);
     EXPECT_EQ(read->isSideloadApp, param.isSideloadApp);
-    EXPECT_EQ(read->permissionBitmap[0], 0x21u);
-    EXPECT_EQ(read->permissionBitmap[1], 0u);
-    EXPECT_EQ(read->permissionBitmap[63], 0x80000000u);
+    ExpectBitmap(read->permissionBitmap, {{0, 0x21u}, {63, 0x80000000u}});
     EXPECT_EQ(read->permissionBitmapLen, 64u);
     delete read;
 }
@@ -545,15 +476,7 @@ HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0001, Function | SmallTest | Le
 HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0002, Function | SmallTest | Level3)
 {
     Parcel parcel;
-    ASSERT_TRUE(parcel.WriteString16(u"100"));
-    ASSERT_TRUE(parcel.WriteString16(u"/tmp/hnps"));
-    ASSERT_TRUE(parcel.WriteString16(u"/tmp/module/module.hap"));
-    ASSERT_TRUE(parcel.WriteString16(u"arm64-v8a"));
-    ASSERT_TRUE(parcel.WriteString16(u"com.example.hnp"));
-    ASSERT_TRUE(parcel.WriteString16(u"appIdentifier"));
-    ASSERT_TRUE(parcel.WriteInt32(0)); // hnpPaths size
-    ASSERT_TRUE(parcel.WriteInt32(0)); // sessionId
-    ASSERT_TRUE(parcel.WriteBool(false)); // isSideloadApp
+    ASSERT_TRUE(WriteBaseParcelFields(parcel));
     ASSERT_TRUE(parcel.WriteUint32(BMS_PERMISSION_BITMAP_WORD_NUM + 1)); // invalid len
     EXPECT_EQ(InstallHnpParam::Unmarshalling(parcel), nullptr);
 }
@@ -585,9 +508,7 @@ HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0003, Function | SmallTest | Le
     EXPECT_EQ(read->userId, param.userId);
     EXPECT_EQ(read->packageName, param.packageName);
     EXPECT_EQ(read->permissionBitmapLen, 0u);
-    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
-        EXPECT_EQ(read->permissionBitmap[i], 0u);
-    }
+    ExpectBitmap(read->permissionBitmap, {});
     delete read;
 }
 
@@ -601,15 +522,7 @@ HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0003, Function | SmallTest | Le
 HWTEST_F(BmsBundleHnpTest, InstallHnpParamParcel_0004, Function | SmallTest | Level3)
 {
     Parcel parcel;
-    ASSERT_TRUE(parcel.WriteString16(u"100"));
-    ASSERT_TRUE(parcel.WriteString16(u"/tmp/hnps"));
-    ASSERT_TRUE(parcel.WriteString16(u"/tmp/module/module.hap"));
-    ASSERT_TRUE(parcel.WriteString16(u"arm64-v8a"));
-    ASSERT_TRUE(parcel.WriteString16(u"com.example.hnp"));
-    ASSERT_TRUE(parcel.WriteString16(u"appIdentifier"));
-    ASSERT_TRUE(parcel.WriteInt32(0)); // hnpPaths size
-    ASSERT_TRUE(parcel.WriteInt32(0)); // sessionId
-    ASSERT_TRUE(parcel.WriteBool(false)); // isSideloadApp
+    ASSERT_TRUE(WriteBaseParcelFields(parcel));
     // a legacy writer stops here: no permissionBitmapLen / bitmap words
     EXPECT_EQ(InstallHnpParam::Unmarshalling(parcel), nullptr);
 }

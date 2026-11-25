@@ -27,6 +27,7 @@ ohos_unittest("BmsEnterpriseCertBackupTest") {
   sources = [
     "${services_path}/bundlemgr/src/bundle_backup/enterprise_cert_backup_helper.cpp",
     "${services_path}/bundlemgr/src/ipc/create_dir_param.cpp",
+    "${services_path}/bundlemgr/src/ipc/install_hnp_param.cpp",
     "${services_path}/bundlemgr/test/mock/src/mock_install_client.cpp",
   ]
 

@@ -1152,7 +1152,8 @@ bool InstalldOperator::ProcessBundleInstallNative(const InstallHnpParam &param)
     hapInfo.independentSignHnpPaths = independentSignHnps.data();
     hapInfo.isSideloadApp = param.isSideloadApp;
     if (param.permissionBitmapLen > HNP_PERMISSION_BITMAP_WORD_NUM) {
-        LOG_E(BMS_TAG_INSTALLD, "invalid permissionBitmapLen: %{public}u", param.permissionBitmapLen);
+        LOG_E(BMS_TAG_INSTALLD, "invalid permissionBitmapLen: %{public}u -n %{public}s -u %{public}s",
+            param.permissionBitmapLen, param.packageName.c_str(), param.userId.c_str());
         return false;
     }
     // Copy the whole fixed-width array, not just the [0, len) prefix: HapInfo
@@ -1163,7 +1164,8 @@ bool InstalldOperator::ProcessBundleInstallNative(const InstallHnpParam &param)
     errno_t memcpyRet = memcpy_s(hapInfo.permissionBitmap, sizeof(hapInfo.permissionBitmap),
         param.permissionBitmap, sizeof(param.permissionBitmap));
     if (memcpyRet != ERR_OK) {
-        LOG_E(BMS_TAG_INSTALLD, "memcpy_s permissionBitmap failed: %{public}d", memcpyRet);
+        LOG_E(BMS_TAG_INSTALLD, "memcpy_s permissionBitmap failed: %{public}d -n %{public}s -u %{public}s",
+            memcpyRet, param.packageName.c_str(), param.userId.c_str());
         return false;
     }
     hapInfo.permissionBitmapLen = param.permissionBitmapLen;

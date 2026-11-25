@@ -25,7 +25,9 @@ namespace AppExecFwk {
 // count of HapBinInstallParam in libsps_binary_security_sdk (BSS).
 // 64 words = 32 bits each = 2048 opcode bits in total.
 constexpr uint32_t BMS_PERMISSION_BITMAP_WORD_NUM = 64;
-constexpr uint32_t BMS_PERMISSION_BITMAP_MAX_OPCODE = BMS_PERMISSION_BITMAP_WORD_NUM * 32;
+constexpr uint32_t BMS_PERMISSION_BITMAP_WORD_BITS = 32;
+constexpr uint32_t BMS_PERMISSION_BITMAP_MAX_OPCODE =
+    BMS_PERMISSION_BITMAP_WORD_NUM * BMS_PERMISSION_BITMAP_WORD_BITS;
 
 // Bit layout agreed with the hnp/bss teams: word w carries opcodes
 // [w * 32, w * 32 + 32); inside a word bit b is opcode w * 32 + b, i.e. the
@@ -36,7 +38,7 @@ inline bool AddPermissionToBitmap(uint32_t opcode, uint32_t (&bitmap)[BMS_PERMIS
     if (opcode >= BMS_PERMISSION_BITMAP_MAX_OPCODE) {
         return false;
     }
-    bitmap[opcode / 32] |= 1u << (opcode % 32);
+    bitmap[opcode / BMS_PERMISSION_BITMAP_WORD_BITS] |= 1u << (opcode % BMS_PERMISSION_BITMAP_WORD_BITS);
     return true;
 }
 

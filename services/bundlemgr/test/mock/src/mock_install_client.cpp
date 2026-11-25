@@ -220,12 +220,14 @@ namespace {
 // used by other suites defines the same names; tests reach this state
 // exclusively through the *ForTest accessors below.
 bool g_processBundleInstallNativeCalled = false;
+int32_t g_processBundleInstallNativeCallCount = 0;
 InstallHnpParam g_lastInstallHnpParam;
 }
 
 void ResetProcessBundleInstallNativeParamForTest()
 {
     g_processBundleInstallNativeCalled = false;
+    g_processBundleInstallNativeCallCount = 0;
     g_lastInstallHnpParam = InstallHnpParam();
 }
 
@@ -238,9 +240,15 @@ bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam)
     return true;
 }
 
+int32_t GetProcessBundleInstallNativeCallCountForTest()
+{
+    return g_processBundleInstallNativeCallCount;
+}
+
 ErrCode InstalldClient::ProcessBundleInstallNative(const InstallHnpParam &installHnpParam)
 {
     g_processBundleInstallNativeCalled = true;
+    ++g_processBundleInstallNativeCallCount;
     g_lastInstallHnpParam = installHnpParam;
     return 0;
 }

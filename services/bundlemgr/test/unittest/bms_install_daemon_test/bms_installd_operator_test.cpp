@@ -4913,6 +4913,21 @@ HWTEST_F(BmsInstalldOperatorTest, VerifyCodeSignatureScene_0100, Function | Smal
         hspPath));
 }
 
+namespace {
+// The identity fields shared by the ProcessBundleInstallNative test params.
+InstallHnpParam MakeNativeParam()
+{
+    InstallHnpParam param;
+    param.userId = "100";
+    param.hnpRootPath = "/tmp/hnps";
+    param.hapPath = "/tmp/module/module.hap";
+    param.cpuAbi = "arm64-v8a";
+    param.packageName = "com.example.hnp";
+    param.appIdentifier = "appIdentifier";
+    return param;
+}
+} // namespace
+
 /**
  * @tc.number: ProcessBundleInstallNativeOperator_0100
  * @tc.name: test InstalldOperator ProcessBundleInstallNative bitmap copy
@@ -4922,13 +4937,7 @@ HWTEST_F(BmsInstalldOperatorTest, VerifyCodeSignatureScene_0100, Function | Smal
  */
 HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0100, Function | SmallTest | Level0)
 {
-    InstallHnpParam param;
-    param.userId = "100";
-    param.hnpRootPath = "/tmp/hnps";
-    param.hapPath = "/tmp/module/module.hap";
-    param.cpuAbi = "arm64-v8a";
-    param.packageName = "com.example.hnp";
-    param.appIdentifier = "appIdentifier";
+    InstallHnpParam param = MakeNativeParam();
     param.sessionId = 7;
     param.permissionBitmap[0] = 0x21;
     param.permissionBitmap[1] = 0x2;
@@ -4954,13 +4963,7 @@ HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0100, Funct
  */
 HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0200, Function | SmallTest | Level0)
 {
-    InstallHnpParam param;
-    param.userId = "100";
-    param.hnpRootPath = "/tmp/hnps";
-    param.hapPath = "/tmp/module/module.hap";
-    param.cpuAbi = "arm64-v8a";
-    param.packageName = "com.example.hnp";
-    param.appIdentifier = "appIdentifier";
+    InstallHnpParam param = MakeNativeParam();
     param.permissionBitmap[0] = 1u;
     param.permissionBitmapLen = HNP_PERMISSION_BITMAP_WORD_NUM + 1;
 
@@ -4977,13 +4980,7 @@ HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0200, Funct
  */
 HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0300, Function | SmallTest | Level0)
 {
-    InstallHnpParam param;
-    param.userId = "100";
-    param.hnpRootPath = "/tmp/hnps";
-    param.hapPath = "/tmp/module/module.hap";
-    param.cpuAbi = "arm64-v8a";
-    param.packageName = "com.example.hnp";
-    param.appIdentifier = "appIdentifier";
+    InstallHnpParam param = MakeNativeParam();
     param.permissionBitmapLen = 0;
 
     g_nativeInstallHnpCalled = false;

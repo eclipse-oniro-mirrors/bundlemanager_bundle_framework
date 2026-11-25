@@ -138,37 +138,63 @@ bool GetPathRelativeToRoot(
     return true;
 }
 
+// Aggregated counters for one bitmap fill pass: permission names fed in
+// total, how many of them could not be encoded, and the first such name
+// for the aggregated warning.
+struct BitmapFillStats {
+    size_t total = 0;
+    uint32_t skipped = 0;
+    std::string firstSkippedPermission;
+};
+
+// Count one more permission that could not be encoded and remember the
+// first such name so the aggregated warning can cite it.
+void RecordSkippedPermission(BitmapFillStats &stats, const std::string &name)
+{
+    ++stats.skipped;
+    if (stats.firstSkippedPermission.empty()) {
+        stats.firstSkippedPermission = name;
+    }
+}
+
 // Encode the permission names into the fixed-size opcode bitmap shared with
 // the hnp installer and BSS. Permissions that cannot be transferred to an
 // opcode (e.g. app-defined permissions unknown to the access token service)
 // and opcodes beyond the bitmap capacity are skipped without failing the
 // install; the bitmap is idempotent per permission, so callers may feed the
-// permissions of several modules in sequence. Skip reasons are aggregated into
-// one log per call: each unknown permission also costs a binder IPC to the
-// access token service, so multi-unknown-permission apps would otherwise
-// flood the log.
-void FillPermissionBitmap(const std::string &bundleName,
-    const std::vector<RequestPermission> &permissions,
-    uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM])
+// permissions of several modules in sequence. Skips are counted in stats so
+// the caller can log them once per install instead of once per module.
+void FillPermissionBitmap(const std::vector<RequestPermission> &permissions,
+    uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM], BitmapFillStats &stats)
 {
-    uint32_t skippedCount = 0;
     for (const auto &permission : permissions) {
         uint32_t opcode = 0;
         if (!Security::AccessToken::AccessTokenKit::TransferPermissionToOpcode(permission.name, opcode)) {
-            ++skippedCount;
+            RecordSkippedPermission(stats, permission.name);
             continue;
         }
         if (!AddPermissionToBitmap(opcode, bitmap)) {
-            ++skippedCount;
+            RecordSkippedPermission(stats, permission.name);
         }
+    }
+    stats.total += permissions.size();
+}
+
+// Emit one aggregated log line for a whole fill pass. Logging per module
+// instead would flood the installer log for apps with many modules.
+void LogPermissionBitmapFill(const std::string &bundleName, const BitmapFillStats &stats,
+    const uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM])
+{
+    if (stats.total == 0) {
+        return;
     }
     LOG_I(BMS_TAG_INSTALLER, "fill permission bitmap -n %{public}s: %{public}zu permissions, "
         "%{public}u skipped, %{public}u valid words",
-        bundleName.c_str(), permissions.size(), skippedCount, GetPermissionBitmapValidWords(bitmap));
-    if (skippedCount != 0) {
-        LOG_W(BMS_TAG_INSTALLER, "permissions skipped in bitmap -n %{public}s: %{public}u of %{public}zu "
-            "(unknown to access token service or opcode beyond bitmap capacity)",
-            bundleName.c_str(), skippedCount, permissions.size());
+        bundleName.c_str(), stats.total, stats.skipped, GetPermissionBitmapValidWords(bitmap));
+    if (stats.skipped != 0) {
+        LOG_W(BMS_TAG_INSTALLER, "permissions skipped in bitmap -n %{public}s: %{public}u of %{public}zu, "
+            "first skipped: %{public}s (unknown to access token service or opcode beyond bitmap capacity)",
+            bundleName.c_str(), stats.skipped, stats.total, stats.firstSkippedPermission.c_str());
     }
 }
 
@@ -186,8 +212,9 @@ void CollectCoveredModuleNames(const InnerBundleInfo &info, std::set<std::string
 // marked needDelete, mirroring GetAllRequestPermissions). Keeping only the
 // retained modules makes the bitmap the app's terminal state, so a module
 // update that drops permissions does not leave them behind as stale bits.
-void FillRetainedPermissionBitmap(const std::string &bundleName, const InnerBundleInfo &oldInfo,
-    const std::set<std::string> &coveredModules, uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM])
+void FillRetainedPermissionBitmap(const InnerBundleInfo &oldInfo,
+    const std::set<std::string> &coveredModules, uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM],
+    BitmapFillStats &stats)
 {
     for (const auto &infoPair : oldInfo.GetInnerModuleInfos()) {
         if (infoPair.second.needDelete ||
@@ -196,7 +223,7 @@ void FillRetainedPermissionBitmap(const std::string &bundleName, const InnerBund
         }
         auto modulePermissions = ToRequestPermissions(
             infoPair.second.bundlePermissions, infoPair.second.moduleName);
-        FillPermissionBitmap(bundleName, modulePermissions, bitmap);
+        FillPermissionBitmap(modulePermissions, bitmap, stats);
     }
 }
 
@@ -3717,27 +3744,24 @@ ErrCode BaseBundleInstaller::RemoveBundle(InnerBundleInfo &info, const InstallPa
 }
 
 void BaseBundleInstaller::FillHnpPermissionBitmap(const InnerBundleInfo &info,
-    InstallHnpParam &installHnpParam, const InnerBundleInfo *oldInfo) const
+    InstallHnpParam &installHnpParam) const
 {
-    // On module add/update, info only carries the install batch's modules.
-    // The bitmap must reflect the app's terminal state: union the retained
-    // modules' requested permissions (oldInfo minus the modules replaced by
-    // this batch), so a shrinking module update does not keep its removed
-    // permissions as stale bits and the hnp installer sees exactly what the
-    // app still requests.
-    if (oldInfo != nullptr) {
-        std::set<std::string> coveredModules;
-        CollectCoveredModuleNames(info, coveredModules);
-        FillRetainedPermissionBitmap(info.GetBundleName(), *oldInfo, coveredModules,
-            installHnpParam.permissionBitmap);
-    }
-    FillPermissionBitmap(info.GetBundleName(), info.GetAllRequestPermissions(), installHnpParam.permissionBitmap);
+    // HNP is entry-only: the parser drops hnpPackages of non-entry modules
+    // and ProcessBundleInstallNative is a no-op for feature modules. The fill
+    // is current-module scoped (GetRequestPermissions only reads the module
+    // named by currentPackage_), so the bitmap carries exactly the installing
+    // entry module's requested permissions: nothing is merged across modules
+    // even if a caller ever passes an app-level info — a permission dropped
+    // by the update disappears from the bitmap in the same batch, and
+    // feature modules' permissions never leak into the HNP channel.
+    BitmapFillStats stats;
+    FillPermissionBitmap(info.GetRequestPermissions(), installHnpParam.permissionBitmap, stats);
+    LogPermissionBitmapFill(info.GetBundleName(), stats, installHnpParam.permissionBitmap);
     installHnpParam.permissionBitmapLen =
         GetPermissionBitmapValidWords(installHnpParam.permissionBitmap);
 }
 
-ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir,
-    const InnerBundleInfo *oldInfo)
+ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir)
 {
     auto hnpPackages = info.GetInnerModuleInfoHnpInfo(info.GetCurModuleName()).value_or(std::vector<HnpPackage>{});
     if (!hnpPackages.empty()) {
@@ -3767,7 +3791,7 @@ ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &i
         spmSession_.FillInstallHnpParam(installHnpParam);
         installHnpParam.isSideloadApp = info.GetApplicationBundleType() == BundleType::APP &&
             info.GetAppDistributionType() == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER;
-        FillHnpPermissionBitmap(info, installHnpParam, oldInfo);
+        FillHnpPermissionBitmap(info, installHnpParam);
         ErrCode ret = InstalldClient::GetInstance()->ProcessBundleInstallNative(installHnpParam);
         isHnpInstalled_ = true;
         if (ret != ERR_OK) {
@@ -3785,10 +3809,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &i
 }
 
 ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &info,
-    const std::unordered_set<int32_t> &userIds, const InnerBundleInfo *oldInfo)
+    const std::unordered_set<int32_t> &userIds)
 {
     for (int32_t userId : userIds) {
-        ErrCode ret = ProcessBundleInstallNative(info, userId, false, oldInfo);
+        ErrCode ret = ProcessBundleInstallNative(info, userId, false);
         if (ret != ERR_OK) {
             return ret;
         }
@@ -4127,9 +4151,9 @@ ErrCode BaseBundleInstaller::ProcessNewModuleInstall(InnerBundleInfo &newInfo, I
         return result;
     }
 
-    // Union the retained modules' permissions (oldInfo) into the bitmap;
-    // newInfo only carries the modules of this install batch.
-    result = ProcessBundleInstallNative(newInfo, userId_, true, &oldInfo);
+    // HNP is entry-only: the bitmap carries the installing entry module's own
+    // requested permissions, so no old-module state is merged in here.
+    result = ProcessBundleInstallNative(newInfo, userId_);
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "Install Native failed");
         return result;
@@ -4236,9 +4260,9 @@ ErrCode BaseBundleInstaller::ProcessModuleUpdate(InnerBundleInfo &newInfo,
         isFeatureNeedUninstall_, true);
     CHECK_RESULT(result, "extract module and rename failed %{public}d");
 
-    // Union the retained modules' permissions (oldInfo) into the bitmap;
-    // newInfo only carries the modules of this install batch.
-    result = ProcessBundleInstallNative(newInfo, oldInfo.GetUsers(), &oldInfo);
+    // HNP is entry-only: the bitmap carries the installing entry module's own
+    // requested permissions, so no old-module state is merged in here.
+    result = ProcessBundleInstallNative(newInfo, oldInfo.GetUsers());
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "Install Native failed");
         return result;
@@ -7767,17 +7791,24 @@ ErrCode BaseBundleInstaller::ProcessBinFiles(
     // infos only covers the install batch, so union in the retained
     // modules' requested permissions from oldInfo first — excluding the
     // modules this batch replaces, so a shrinking module update does not
-    // keep its removed permission bits.
-    if (oldInfo != nullptr) {
+    // keep its removed permission bits. When the batch uninstalls old
+    // feature modules (uninstallModuleVec_ is not empty),
+    // UninstallLowerVersionFeature removes every old module not in the
+    // batch, so the terminal state only holds the batch and the retained
+    // union must stay empty: the pre-uninstall oldInfo snapshot would
+    // otherwise resurrect the removed modules' permission bits.
+    BitmapFillStats stats;
+    if (oldInfo != nullptr && uninstallModuleVec_.empty()) {
         std::set<std::string> coveredModules;
         for (const auto &infoPair : infos) {
             CollectCoveredModuleNames(infoPair.second, coveredModules);
         }
-        FillRetainedPermissionBitmap(bundleName, *oldInfo, coveredModules, verifyBinParam.permMap);
+        FillRetainedPermissionBitmap(*oldInfo, coveredModules, verifyBinParam.permMap, stats);
     }
     for (const auto &infoPair : infos) {
-        FillPermissionBitmap(bundleName, infoPair.second.GetAllRequestPermissions(), verifyBinParam.permMap);
+        FillPermissionBitmap(infoPair.second.GetAllRequestPermissions(), verifyBinParam.permMap, stats);
     }
+    LogPermissionBitmapFill(bundleName, stats, verifyBinParam.permMap);
 
     return InstalldClient::GetInstance()->ProcessBinFiles(verifyBinParam);
 }

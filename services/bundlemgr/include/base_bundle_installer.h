@@ -307,31 +307,23 @@ private:
     /**
      * @brief The process of installing a native bundle.
      * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
-     * @param uid Indicates the uid of the application.
+     * @param userId Indicates the user id the native bundle installs for.
+     * @param removeDir Indicates whether to remove the module hnps dir after install.
      * @return Returns ERR_OK if the native bundle install successfully; returns error code otherwise.
-     * @param oldInfo Indicates the app-level InnerBundleInfo before the update; the
-     *        retained modules' requested permissions (those not replaced by this
-     *        install batch) are unioned into the bitmap so it reflects the app's
-     *        terminal state — retained modules are not lost and a shrinking
-     *        module update does not keep its removed permissions; nullptr for
-     *        fresh installs.
      */
-    ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir = true,
-        const InnerBundleInfo *oldInfo = nullptr);
-    ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, const std::unordered_set<int32_t> &userIds,
-        const InnerBundleInfo *oldInfo = nullptr);
+    ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir = true);
+    ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, const std::unordered_set<int32_t> &userIds);
     /**
-     * @brief Encode the info's requested permissions into the install param's
-     *        permission bitmap (name -> opcode via AccessTokenKit).
+     * @brief Encode the installing module's requested permissions into the
+     *        install param's permission bitmap (name -> opcode via
+     *        AccessTokenKit). HNP is entry-only (the parser drops hnpPackages
+     *        of non-entry modules) and the fill is current-module scoped, so
+     *        the bitmap carries exactly the installing entry module's
+     *        requested permissions; no cross-module state is merged in.
      * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
      * @param installHnpParam Indicates the install param whose bitmap is filled.
-     * @param oldInfo Indicates the app-level InnerBundleInfo before the update; when
-     *        non-null, the retained modules' requested permissions (oldInfo minus
-     *        the modules this batch replaces) are unioned in first so the bitmap
-     *        is the app's terminal state, nullptr for fresh installs.
      */
-    void FillHnpPermissionBitmap(const InnerBundleInfo &info, InstallHnpParam &installHnpParam,
-        const InnerBundleInfo *oldInfo = nullptr) const;
+    void FillHnpPermissionBitmap(const InnerBundleInfo &info, InstallHnpParam &installHnpParam) const;
     /**
      * @brief The process of uninstalling a native bundle.
      * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
