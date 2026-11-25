@@ -87,6 +87,8 @@ public:
     static int GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes);
     static int32_t ResetDatabaseRecoveryStatus();
     static bool IsCliToolToken(uint64_t tokenId);
+    static bool TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode);
+    static bool TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName);
 };
 
 // Test hooks for BMS unit tests only.
@@ -141,6 +143,12 @@ std::string MakeSpmReleaseProvisionRawForTest(const std::string& bundleName,
     const std::string& appFeature = "hos_normal_app", const std::string& apl = "normal",
     const std::string& appIdentifier = "test-app-identifier");
 void SetPermissionDeniedForTest(const std::string& permissionName, bool denied);
+// Permission-opcode registry for the permission bitmap transfer stubs: the
+// real TransferPermissionToOpcode consults the access token service's static
+// opcode table; tests register the mappings they need and get everything else
+// answered as "unknown" (bitmap bit not set, install not blocked).
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode);
+void ResetPermissionOpcodesForTest();
 } // namespace AccessToken
 } // namespace Security
 } // namespace OHOS

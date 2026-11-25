@@ -44,6 +44,9 @@ bool VerifyBinParam::ReadFromParcel(Parcel &parcel)
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isDebug);
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, sessionId);
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isUninstall);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permMap[i]);
+    }
     return true;
 }
 
@@ -63,6 +66,9 @@ bool VerifyBinParam::Marshalling(Parcel &parcel) const
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isDebug);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, sessionId);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isUninstall);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permMap[i]);
+    }
     return true;
 }
 

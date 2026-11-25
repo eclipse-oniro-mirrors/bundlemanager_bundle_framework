@@ -32,14 +32,41 @@
 #include "bundle_service_constants.h"
 #include "directory_ex.h"
 #include "file_ex.h"
+#include "hnp_api.h"
 #define private public
 #include "installd/installd_operator.h"
 #undef private
 #include "ipc/extract_hnp_files_param.h"
+#include "ipc/install_hnp_param.h"
 #include "parameters.h"
 
 using namespace testing::ext;
 using namespace OHOS::AppExecFwk;
+
+namespace {
+// Capture sink for the NativeInstallHnp stub below; the stub definition in
+// this TU shadows the real libhnpapi symbol at link time, keeping the
+// ProcessBundleInstallNative tests hermetic (the real entry would touch
+// /data and the appspawn runtime).
+HapInfo g_lastNativeInstallHapInfo = {};
+bool g_nativeInstallHnpCalled = false;
+}
+
+extern "C" int NativeInstallHnp(const char *userId, const char *hnpRootPath, const HapInfo *hapInfo,
+    int installOptions, int32_t sessionId)
+{
+    (void)userId;
+    (void)hnpRootPath;
+    (void)installOptions;
+    (void)sessionId;
+    if (hapInfo == nullptr) {
+        return -1;
+    }
+    g_lastNativeInstallHapInfo = *hapInfo;
+    g_nativeInstallHnpCalled = true;
+    return 0;
+}
+
 namespace OHOS {
 namespace {
 const std::string TEST_STRING = "testString";
@@ -4884,5 +4911,86 @@ HWTEST_F(BmsInstalldOperatorTest, VerifyCodeSignatureScene_0100, Function | Smal
     EXPECT_FALSE(InstalldOperator::IsValidPathByBundleDirScene(
         BundleDirScene::VERIFY_CODE_SIGNATURE, std::string(ServiceConstants::LEGACY_SKILL_BASE_DIR) + "/public" +
         hspPath));
+}
+
+/**
+ * @tc.number: ProcessBundleInstallNativeOperator_0100
+ * @tc.name: test InstalldOperator ProcessBundleInstallNative bitmap copy
+ * @tc.desc: 1. fill an InstallHnpParam with a valid bitmap len
+ *           2. verify the whole bitmap, the len and the identity fields
+ *              reach the hnp installer entry by value
+ */
+HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0100, Function | SmallTest | Level0)
+{
+    InstallHnpParam param;
+    param.userId = "100";
+    param.hnpRootPath = "/tmp/hnps";
+    param.hapPath = "/tmp/module/module.hap";
+    param.cpuAbi = "arm64-v8a";
+    param.packageName = "com.example.hnp";
+    param.appIdentifier = "appIdentifier";
+    param.sessionId = 7;
+    param.permissionBitmap[0] = 0x21;
+    param.permissionBitmap[1] = 0x2;
+    param.permissionBitmap[63] = 0x80000000;
+    param.permissionBitmapLen = HNP_PERMISSION_BITMAP_WORD_NUM;
+
+    g_nativeInstallHnpCalled = false;
+    EXPECT_TRUE(InstalldOperator::ProcessBundleInstallNative(param));
+    EXPECT_TRUE(g_nativeInstallHnpCalled);
+    EXPECT_STREQ(g_lastNativeInstallHapInfo.packageName, "com.example.hnp");
+    EXPECT_STREQ(g_lastNativeInstallHapInfo.abi, "arm64-v8a");
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[0], 0x21u);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[1], 0x2u);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[63], 0x80000000u);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmapLen, HNP_PERMISSION_BITMAP_WORD_NUM);
+}
+
+/**
+ * @tc.number: ProcessBundleInstallNativeOperator_0200
+ * @tc.name: test InstalldOperator ProcessBundleInstallNative rejects oversized len
+ * @tc.desc: 1. fill a permissionBitmapLen beyond the word num
+ *           2. verify the call fails closed before reaching the hnp installer
+ */
+HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0200, Function | SmallTest | Level0)
+{
+    InstallHnpParam param;
+    param.userId = "100";
+    param.hnpRootPath = "/tmp/hnps";
+    param.hapPath = "/tmp/module/module.hap";
+    param.cpuAbi = "arm64-v8a";
+    param.packageName = "com.example.hnp";
+    param.appIdentifier = "appIdentifier";
+    param.permissionBitmap[0] = 1u;
+    param.permissionBitmapLen = HNP_PERMISSION_BITMAP_WORD_NUM + 1;
+
+    g_nativeInstallHnpCalled = false;
+    EXPECT_FALSE(InstalldOperator::ProcessBundleInstallNative(param));
+    EXPECT_FALSE(g_nativeInstallHnpCalled);
+}
+
+/**
+ * @tc.number: ProcessBundleInstallNativeOperator_0300
+ * @tc.name: test InstalldOperator ProcessBundleInstallNative len zero pass-through
+ * @tc.desc: 1. carry no permission (len 0, the "nothing carried" contract)
+ *           2. verify the hnp installer still receives len 0 and zeroed words
+ */
+HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0300, Function | SmallTest | Level0)
+{
+    InstallHnpParam param;
+    param.userId = "100";
+    param.hnpRootPath = "/tmp/hnps";
+    param.hapPath = "/tmp/module/module.hap";
+    param.cpuAbi = "arm64-v8a";
+    param.packageName = "com.example.hnp";
+    param.appIdentifier = "appIdentifier";
+    param.permissionBitmapLen = 0;
+
+    g_nativeInstallHnpCalled = false;
+    EXPECT_TRUE(InstalldOperator::ProcessBundleInstallNative(param));
+    EXPECT_TRUE(g_nativeInstallHnpCalled);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmapLen, 0u);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[0], 0u);
+    EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[63], 0u);
 }
 } // OHOS

@@ -22,6 +22,7 @@
 
 #include "appexecfwk_errors.h"
 #include "interfaces/hap_verify.h"
+#include "permission_bitmap_helper.h"
 #include "single_delayed_task_mgr.h"
 
 namespace OHOS {
@@ -32,13 +33,28 @@ struct BinFileInfo {
     int32_t permissionControlMode = 0;
 };
 
+// Layout-compatible mirror of HapBinInstallParam defined in
+// libsps_binary_security_sdk (the library is loaded via dlopen/dlsym, so the
+// SDK header is not visible at compile time; keep field order and types in
+// sync with the SDK definition). The SDK declares some members const, which
+// are mirrored without const so the caller can assemble the struct field by
+// field without changing the memory layout.
+struct HapBinInstallParam {
+    std::string bundleName;
+    std::string appIdentifier;
+    int32_t userId = 0;
+    int32_t appIndex = 0;
+    int32_t sessionId = 0;
+    std::vector<BinFileInfo> binFileInfos;
+    // opcode bitmap of the bundle's requested permissions (all-zero = none)
+    uint32_t permMap[BMS_PERMISSION_BITMAP_WORD_NUM] = {0};
+};
+
 class BinarySecurityWrapper {
 public:
     static BinarySecurityWrapper& GetInstance();
 
-    ErrCode ProcessHapBinInstall(const std::string &bundleName,
-        const std::string &appIdentifier, int32_t userId,
-        const std::vector<BinFileInfo> &binFileInfos, int32_t appIndex, int32_t sessionId);
+    ErrCode ProcessHapBinInstall(const HapBinInstallParam &hapBinInstallParam);
 
     ErrCode ProcessHapBinUninstall(const std::string &bundleName,
         const std::string &appIdentifier, int32_t userId, int32_t appIndex);
@@ -70,8 +86,7 @@ private:
     void UnloadLibrary();
     void ScheduleUnload();
 
-    using ProcessHapBinInstallFunc = int32_t(*)(const std::string&, const std::string&,
-        int32_t, int32_t, int32_t, const std::vector<BinFileInfo>&);
+    using ProcessHapBinInstallFunc = int32_t(*)(const HapBinInstallParam &);
     using ProcessHapBinUninstallFunc = int32_t(*)(const std::string&, const std::string&,
         int32_t, int32_t);
     using RequestIndependentBinarySwitchAsyncFunc = int32_t(*)(int32_t &);

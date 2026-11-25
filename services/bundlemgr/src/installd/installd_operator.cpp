@@ -67,6 +67,7 @@
 #include "ffrt.h"
 #include "ipc/critical_manager.h"
 #include "parameters.h"
+#include "permission_bitmap_helper.h"
 #include "provision/provision_verify.h"
 #include "securec.h"
 #include "hnp_api.h"
@@ -81,6 +82,14 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+
+// The hnp installer's HapInfo and BMS's InstallHnpParam/VerifyBinParam must
+// agree on the permission bitmap width. Both constants are visible in this
+// TU (permission_bitmap_helper.h and hnp_api.h), so a drift between the two
+// ends breaks here at compile time instead of surfacing as a runtime
+// memcpy_s mismatch inside the installs process.
+static_assert(BMS_PERMISSION_BITMAP_WORD_NUM == HNP_PERMISSION_BITMAP_WORD_NUM,
+    "bms and hnp disagree on the permission bitmap word count");
 
 struct SoFileInfo {
     std::string filename;
@@ -1142,6 +1151,22 @@ bool InstalldOperator::ProcessBundleInstallNative(const InstallHnpParam &param)
     hapInfo.count = static_cast<int32_t>(count);
     hapInfo.independentSignHnpPaths = independentSignHnps.data();
     hapInfo.isSideloadApp = param.isSideloadApp;
+    if (param.permissionBitmapLen > HNP_PERMISSION_BITMAP_WORD_NUM) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid permissionBitmapLen: %{public}u", param.permissionBitmapLen);
+        return false;
+    }
+    // Copy the whole fixed-width array, not just the [0, len) prefix: HapInfo
+    // is zero-initialized above and appspawn only consumes
+    // [0, permissionBitmapLen), so a full copy keeps every unconsumed word
+    // deterministic without a len-driven partial copy that could tear the
+    // struct across the FFI boundary.
+    errno_t memcpyRet = memcpy_s(hapInfo.permissionBitmap, sizeof(hapInfo.permissionBitmap),
+        param.permissionBitmap, sizeof(param.permissionBitmap));
+    if (memcpyRet != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "memcpy_s permissionBitmap failed: %{public}d", memcpyRet);
+        return false;
+    }
+    hapInfo.permissionBitmapLen = param.permissionBitmapLen;
 
     int ret = NativeInstallHnp(param.userId.c_str(), param.hnpRootPath.c_str(), &hapInfo, 1, param.sessionId);
     LOG_I(BMS_TAG_INSTALLD, "NativeInstallHnp ret: %{public}d", ret);

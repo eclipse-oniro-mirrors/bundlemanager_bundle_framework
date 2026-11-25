@@ -64,6 +64,8 @@ std::vector<std::string> GetIsExistDirPathsForTest()
 namespace {
 bool g_processBinFilesCalled = false;
 VerifyBinParam g_lastVerifyBinParam;
+bool g_processBundleInstallNativeCalled = false;
+InstallHnpParam g_lastInstallHnpParam;
 CreateDirParam g_lastMigrateBundleDirsOwnerParam;
 std::string g_lastLinkDedupedSoBundleName;
 std::string g_lastLinkDedupedSoLibraryPath;
@@ -74,6 +76,17 @@ void ResetProcessBinFilesParamForTest()
 {
     g_processBinFilesCalled = false;
     g_lastVerifyBinParam = VerifyBinParam();
+    g_processBundleInstallNativeCalled = false;
+    g_lastInstallHnpParam = InstallHnpParam();
+}
+
+bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam)
+{
+    if (!g_processBundleInstallNativeCalled) {
+        return false;
+    }
+    installHnpParam = g_lastInstallHnpParam;
+    return true;
 }
 
 void ResetClearSessionProvisionCacheCountForTest()
@@ -370,6 +383,8 @@ ErrCode InstalldClient::ExtractHnpFilesByScene(const ExtractHnpFilesParam &extra
 
 ErrCode InstalldClient::ProcessBundleInstallNative(const InstallHnpParam &installHnpParam)
 {
+    g_processBundleInstallNativeCalled = true;
+    g_lastInstallHnpParam = installHnpParam;
     return CallService(&IInstalld::ProcessBundleInstallNative, installHnpParam);
 }
 

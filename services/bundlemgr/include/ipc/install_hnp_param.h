@@ -19,6 +19,7 @@
 #include <string>
 
 #include "message_parcel.h"
+#include "permission_bitmap_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -37,6 +38,10 @@ struct InstallHnpParam : public Parcelable {
     // SPM session id allocated by access token service; 0 means legacy mode (SPM OFF)
     int32_t sessionId = 0;
     bool isSideloadApp = false;
+    // opcode bitmap of the app's requested permissions; permissionBitmapLen
+    // is the number of valid words (0 means no permission carried)
+    uint32_t permissionBitmap[BMS_PERMISSION_BITMAP_WORD_NUM] = {0};
+    uint32_t permissionBitmapLen = 0;
 
     bool ReadFromParcel(Parcel &parcel);
     virtual bool Marshalling(Parcel &parcel) const override;

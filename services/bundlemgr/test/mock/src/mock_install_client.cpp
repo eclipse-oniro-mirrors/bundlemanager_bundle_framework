@@ -214,8 +214,34 @@ ErrCode InstalldClient::ExtractHnpFilesByScene(const ExtractHnpFilesParam &extra
     return 0;
 }
 
+namespace {
+// Capture knobs for ProcessBundleInstallNative (HNP install param
+// assertions). Internal linkage only: the sibling mock installd_client.cpp
+// used by other suites defines the same names; tests reach this state
+// exclusively through the *ForTest accessors below.
+bool g_processBundleInstallNativeCalled = false;
+InstallHnpParam g_lastInstallHnpParam;
+}
+
+void ResetProcessBundleInstallNativeParamForTest()
+{
+    g_processBundleInstallNativeCalled = false;
+    g_lastInstallHnpParam = InstallHnpParam();
+}
+
+bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam)
+{
+    if (!g_processBundleInstallNativeCalled) {
+        return false;
+    }
+    installHnpParam = g_lastInstallHnpParam;
+    return true;
+}
+
 ErrCode InstalldClient::ProcessBundleInstallNative(const InstallHnpParam &installHnpParam)
 {
+    g_processBundleInstallNativeCalled = true;
+    g_lastInstallHnpParam = installHnpParam;
     return 0;
 }
 

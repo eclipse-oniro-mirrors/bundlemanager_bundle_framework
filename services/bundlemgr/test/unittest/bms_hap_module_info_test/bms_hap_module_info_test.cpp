@@ -1417,6 +1417,8 @@ HWTEST_F(BmsHapModuleInfoTest, VerifyBinParam_ReadFromParcel_001, Function | Sma
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS)};
     originalParam.isDebug = false;
     originalParam.isUninstall = true;
+    originalParam.permMap[0] = 0x21;
+    originalParam.permMap[63] = 0x80000000;
  
     Parcel parcel;
     ASSERT_TRUE(originalParam.Marshalling(parcel));
@@ -1435,6 +1437,9 @@ HWTEST_F(BmsHapModuleInfoTest, VerifyBinParam_ReadFromParcel_001, Function | Sma
     EXPECT_EQ(resultParam.permissionControlModes[1], originalParam.permissionControlModes[1]);
     EXPECT_EQ(resultParam.isDebug, originalParam.isDebug);
     EXPECT_EQ(resultParam.isUninstall, originalParam.isUninstall);
+    EXPECT_EQ(resultParam.permMap[0], 0x21u);
+    EXPECT_EQ(resultParam.permMap[1], 0u);
+    EXPECT_EQ(resultParam.permMap[63], 0x80000000u);
 }
 
 /**
@@ -1454,6 +1459,7 @@ HWTEST_F(BmsHapModuleInfoTest, VerifyBinParam_Unmarshalling_001, Function | Smal
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS)};
     originalParam.isDebug = true;
     originalParam.isUninstall = true;
+    originalParam.permMap[2] = 0x80000001;
 
     Parcel parcel;
     ASSERT_TRUE(originalParam.Marshalling(parcel));
@@ -1471,6 +1477,8 @@ HWTEST_F(BmsHapModuleInfoTest, VerifyBinParam_Unmarshalling_001, Function | Smal
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS));
     EXPECT_EQ(unmarshalledParam->isDebug, originalParam.isDebug);
     EXPECT_EQ(unmarshalledParam->isUninstall, originalParam.isUninstall);
+    EXPECT_EQ(unmarshalledParam->permMap[0], 0u);
+    EXPECT_EQ(unmarshalledParam->permMap[2], 0x80000001u);
     delete unmarshalledParam;
 }
 

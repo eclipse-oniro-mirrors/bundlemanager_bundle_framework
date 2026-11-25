@@ -1647,6 +1647,8 @@ HWTEST_F(BmsInstallDaemonIpcTest, ProcessBinFilesTest_001, Function | SmallTest 
     verifyBinParam.binFilePaths = {"/data/app/el1/bundle/public/com.ohos.test/bin/test"};
     verifyBinParam.permissionControlModes = {1};
     verifyBinParam.isDebug = true;
+    verifyBinParam.permMap[0] = 1u << 5;
+    verifyBinParam.permMap[63] = 0x80000000;
     ResetMockInstalldProcessBinFilesParam();
     auto ret = proxy->ProcessBinFiles(verifyBinParam);
     EXPECT_EQ(ret, ERR_OK);
@@ -1656,6 +1658,9 @@ HWTEST_F(BmsInstallDaemonIpcTest, ProcessBinFilesTest_001, Function | SmallTest 
     EXPECT_EQ(receivedParam.userId, verifyBinParam.userId);
     EXPECT_EQ(receivedParam.binFilePaths, verifyBinParam.binFilePaths);
     EXPECT_EQ(receivedParam.permissionControlModes, verifyBinParam.permissionControlModes);
+    EXPECT_EQ(receivedParam.permMap[0], 1u << 5);
+    EXPECT_EQ(receivedParam.permMap[1], 0u);
+    EXPECT_EQ(receivedParam.permMap[63], 0x80000000u);
 }
 
 /**

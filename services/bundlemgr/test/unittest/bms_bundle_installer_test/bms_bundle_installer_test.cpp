@@ -69,6 +69,7 @@
 #include "module_profile.h"
 #include "parameter.h"
 #include "parameters.h"
+#include "permission_bitmap_helper.h"
 #include "plugin_installer.h"
 #include "scope_guard.h"
 #include "shared/shared_bundle_installer.h"
@@ -17838,6 +17839,187 @@ HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_007, Function | SmallTest | Lev
         static_cast<int32_t>(PermissionControlMode::INDEPENDENT));
     EXPECT_EQ(verifyBinParam.permissionControlModes[1],
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS));
+}
+
+/**
+ * @tc.number: ProcessBinFiles_PermMap_0001
+ * @tc.name: test ProcessBinFiles unions the modules' permission bitmaps
+ * @tc.desc: 1. register opcode mappings and build two modules whose request
+ *              permissions carry different opcodes
+ *           2. verify the union bitmap reaches installd via VerifyBinParam
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_PermMap_0001, Function | SmallTest | Level0)
+{
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
+    BaseBundleInstaller baseBundleInstaller;
+    auto info = CreateBinBundleInfo(Constants::APP_PROVISION_TYPE_DEBUG, "entry", {"entry.bin"});
+    RequestPermission internet;
+    internet.name = "ohos.permission.INTERNET";
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(internet);
+    auto featureInfo = CreateBinBundleInfo(Constants::APP_PROVISION_TYPE_DEBUG, "feature", {"feature.bin"});
+    RequestPermission camera;
+    camera.name = "ohos.permission.CAMERA";
+    featureInfo.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(camera);
+    std::unordered_map<std::string, InnerBundleInfo> infos = {
+        {"entry", info}, {"feature", featureInfo}};
+    baseBundleInstaller.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    baseBundleInstaller.appIdentifier_ = "permMapAppId";
+    baseBundleInstaller.userId_ = USERID;
+    ResetProcessBinFilesParamForTest();
+
+    (void)baseBundleInstaller.ProcessBinFiles(infos);
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    // opcode 5 -> word0 bit5; opcode 40 -> word1 bit8
+    EXPECT_EQ(verifyBinParam.permMap[0], 1u << 5);
+    EXPECT_EQ(verifyBinParam.permMap[1], 1u << 8);
+    for (uint32_t i = 2; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        EXPECT_EQ(verifyBinParam.permMap[i], 0u);
+    }
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+}
+
+/**
+ * @tc.number: ProcessBinFiles_PermMap_0002
+ * @tc.name: test ProcessBinFiles skips unknown permissions
+ * @tc.desc: 1. build a module whose request permission has no registered
+ *              opcode
+ *           2. verify the install is not blocked and the bitmap stays empty
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_PermMap_0002, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller baseBundleInstaller;
+    auto info = CreateBinBundleInfo(Constants::APP_PROVISION_TYPE_DEBUG, "entry", {"entry.bin"});
+    RequestPermission selfDefined;
+    selfDefined.name = "com.example.self.defined";
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(selfDefined);
+    std::unordered_map<std::string, InnerBundleInfo> infos = {{"test", info}};
+    baseBundleInstaller.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    baseBundleInstaller.appIdentifier_ = "permMapAppId";
+    baseBundleInstaller.userId_ = USERID;
+    ResetProcessBinFilesParamForTest();
+
+    EXPECT_EQ(baseBundleInstaller.ProcessBinFiles(infos), ERR_OK);
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        EXPECT_EQ(verifyBinParam.permMap[i], 0u);
+    }
+}
+
+/**
+ * @tc.number: ProcessBinFiles_PermMap_0003
+ * @tc.name: test ProcessBinFiles unions oldInfo permissions on module update
+ * @tc.desc: 1. oldInfo (app-level) carries a retained module's permission,
+ *              the install batch only carries the updating module's
+ *           2. verify the permMap unions both, so a module update does not
+ *              drop the retained modules' permission bits
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_PermMap_0003, Function | SmallTest | Level0)
+{
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
+    BaseBundleInstaller baseBundleInstaller;
+    auto info = CreateBinBundleInfo(Constants::APP_PROVISION_TYPE_DEBUG, "entry", {"entry.bin"});
+    RequestPermission camera;
+    camera.name = "ohos.permission.CAMERA";
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(camera);
+    std::unordered_map<std::string, InnerBundleInfo> infos = {{"entry", info}};
+
+    InnerBundleInfo oldInfo;
+    InnerModuleInfo oldModule;
+    oldModule.moduleName = "feature";
+    RequestPermission internet;
+    internet.name = "ohos.permission.INTERNET";
+    oldModule.bundlePermissions.AddPermission(internet);
+    oldInfo.innerModuleInfos_["feature"] = oldModule;
+
+    baseBundleInstaller.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    baseBundleInstaller.appIdentifier_ = "permMapAppId";
+    baseBundleInstaller.userId_ = USERID;
+    ResetProcessBinFilesParamForTest();
+
+    EXPECT_EQ(baseBundleInstaller.ProcessBinFiles(infos, &oldInfo), ERR_OK);
+    // Reset before asserting: the captured param is a value copy.
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    // retained module -> word0 bit5; batch module -> word1 bit8
+    EXPECT_EQ(verifyBinParam.permMap[0], 1u << 5);
+    EXPECT_EQ(verifyBinParam.permMap[1], 1u << 8);
+    for (uint32_t i = 2; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        EXPECT_EQ(verifyBinParam.permMap[i], 0u);
+    }
+}
+
+/**
+ * @tc.number: ProcessBinFiles_PermMap_0004
+ * @tc.name: test ProcessBinFiles drops permissions removed by module update
+ * @tc.desc: 1. oldInfo (app-level) has entry{INTERNET, CAMERA}; the batch
+ *              updates entry keeping only INTERNET
+ *           2. verify the permMap is the app's terminal state: the removed
+ *              CAMERA bit is not kept as a stale bit
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_PermMap_0004, Function | SmallTest | Level0)
+{
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.INTERNET", 5);
+    OHOS::Security::AccessToken::SetPermissionOpcodeForTest("ohos.permission.CAMERA", 40);
+    BaseBundleInstaller baseBundleInstaller;
+    auto info = CreateBinBundleInfo(Constants::APP_PROVISION_TYPE_DEBUG, "entry", {"entry.bin"});
+    RequestPermission internet;
+    internet.name = "ohos.permission.INTERNET";
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(internet);
+    std::unordered_map<std::string, InnerBundleInfo> infos = {{ "entry", info }};
+
+    InnerBundleInfo oldInfo;
+    InnerModuleInfo oldEntry;
+    oldEntry.moduleName = "entry";
+    oldEntry.bundlePermissions.AddPermission(internet);
+    RequestPermission camera;
+    camera.name = "ohos.permission.CAMERA";
+    oldEntry.bundlePermissions.AddPermission(camera);
+    oldInfo.innerModuleInfos_["entry"] = oldEntry;
+
+    baseBundleInstaller.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    baseBundleInstaller.appIdentifier_ = "permMapAppId";
+    baseBundleInstaller.userId_ = USERID;
+    ResetProcessBinFilesParamForTest();
+
+    EXPECT_EQ(baseBundleInstaller.ProcessBinFiles(infos, &oldInfo), ERR_OK);
+    // Reset before asserting: the captured param is a value copy.
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    // terminal state: INTERNET kept (word0 bit5), CAMERA dropped by the
+    // update (word1 bit8 must stay clear)
+    EXPECT_EQ(verifyBinParam.permMap[0], 1u << 5);
+    EXPECT_EQ(verifyBinParam.permMap[1], 0u);
+    for (uint32_t i = 2; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        EXPECT_EQ(verifyBinParam.permMap[i], 0u);
+    }
+}
+
+/**
+ * @tc.number: ProcessBinUninstall_PermMap_0001
+ * @tc.name: test ProcessBinUninstall leaves the bitmap all-zero
+ * @tc.desc: verify the uninstall param carries no permission bits
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinUninstall_PermMap_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller baseBundleInstaller;
+    baseBundleInstaller.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    baseBundleInstaller.appIdentifier_ = "uninstallAppId";
+    baseBundleInstaller.userId_ = USERID;
+    ResetProcessBinFilesParamForTest();
+
+    baseBundleInstaller.ProcessBinUninstall();
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    EXPECT_TRUE(verifyBinParam.isUninstall);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        EXPECT_EQ(verifyBinParam.permMap[i], 0u);
+    }
 }
 
 /**
