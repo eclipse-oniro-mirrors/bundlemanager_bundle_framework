@@ -35,7 +35,10 @@ uint32_t GetU32Data(const char* ptr)
 }
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
-    uint32_t code = (GetU32Data(data) % MESSAGE_SIZE);
+    uint32_t code = 0;
+    if (size >= sizeof(uint32_t)) {
+        code = (GetU32Data(data) % MESSAGE_SIZE);
+    }
     MessageParcel datas;
     std::u16string descriptor = DefaultAppHost::GetDescriptor();
     datas.WriteInterfaceToken(descriptor);

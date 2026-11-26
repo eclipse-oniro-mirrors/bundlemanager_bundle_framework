@@ -46,7 +46,10 @@ uint32_t GetU32Data(const char* ptr)
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
     BundleManagerCallbackStubFuzzTest bundleManagerCallbackStub;
-    uint32_t code = GetU32Data(data);
+    uint32_t code = 0;
+    if (size >= sizeof(uint32_t)) {
+        code = GetU32Data(data);
+    }
     MessageParcel datas;
     datas.WriteInterfaceToken(FORMMGR_INTERFACE_TOKEN);
     datas.WriteBuffer(data, size);

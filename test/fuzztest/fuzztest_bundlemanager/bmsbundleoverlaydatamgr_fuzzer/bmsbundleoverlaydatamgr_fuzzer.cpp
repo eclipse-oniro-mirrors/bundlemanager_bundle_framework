@@ -56,7 +56,10 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     std::string bundleName;
     overlayDataMgr->IsExistedNonOverlayHap(bundleName);
     bundleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-    overlayDataMgr->dataMgr_ = std::make_shared<BundleDataMgr>();
+    // BundleDataMgr is heavyweight (constructs RDB storages add thread pools); create it once
+    // instead of per iteration to avoid exhausting threads/memory during fuzzing.
+    static std::shared_ptr<BundleDataMgr> bundleDataMgr = std::make_shared<BundleDataMgr>();
+    overlayDataMgr->dataMgr_ = bundleDataMgr;
     overlayDataMgr->IsExistedNonOverlayHap(bundleName);
 
     std::string moduleName = fdp.ConsumeBool() ? "entry" : "feature";

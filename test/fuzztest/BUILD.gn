@@ -50,7 +50,15 @@ group("fuzztest") {
     "fuzztest_others/basebundleinstalleruninstallbundle_fuzzer:BaseBundleInstallerUnInstallBundleFuzzTest",
     "fuzztest_others/basebundleinstalleruninstallbundlebyuninstallparam_fuzzer:BaseBundleInstallerUninstallBundleByUninstallParamFuzzTest",
     "fuzztest_others/basebundleinstalleruninstallbundlemodule_fuzzer:BaseBundleInstallerUnInstallBundleModuleFuzzTest",
+    "fuzztest_others/bmsbundleresourcehelper_fuzzer:BmsBundleResourceHelperFuzzTest",
+    "fuzztest_others/bundleagingmgr_fuzzer:BundleAgingMgrFuzzTest",
+    "fuzztest_others/bundleresdrawable_fuzzer:BundleResDrawableFuzzTest",
+    "fuzztest_others/bundleresmgr_fuzzer:BundleResMgrFuzzTest",
+    "fuzztest_others/bundleresparam_fuzzer:BundleResParamFuzzTest",
+    "fuzztest_others/bundleresprocess_fuzzer:BundleResProcessFuzzTest",
+    "fuzztest_others/bundleresrdb_fuzzer:BundleResRdbFuzzTest",
     "fuzztest_others/checkfileparam_fuzzer:CheckFileParamFuzzTest",
+    "fuzztest_others/defaultappproxy_fuzzer:DefaultAppProxyFuzzTest",
     "fuzztest_others/defaultapprdb_fuzzer:DefaultAppRdbFuzzTest",
     "fuzztest_others/deleteappjumpcontrolrule_fuzzer:DeleteAppJumpControlRuleFuzzTest",
     "fuzztest_others/deleterulebycallerbundlename_fuzzer:DeleteRuleByCallerBundleNameFuzzTest",
@@ -64,10 +72,13 @@ group("fuzztest") {
     "fuzztest_others/launcherservice_fuzzer:LauncherServiceFuzzTest",
     "fuzztest_others/mkdirifnotexist_fuzzer:MkDirIfNotExistFuzzTest",
     "fuzztest_others/moduleinfo_fuzzer:ModuleInfoFuzzTest",
+    "fuzztest_others/overlaymgrhostimpl_fuzzer:OverlayMgrHostImplFuzzTest",
     "fuzztest_others/parsesyscap_fuzzer:ParseSysCapFuzzTest",
     "fuzztest_others/permissiondef_fuzzer:PermissionDefFuzzTest",
     "fuzztest_others/quickfix_fuzzer:QuickFixFuzzTest",
     "fuzztest_others/quickfixdeleter_fuzzer:QuickFixDeleterFuzzTest",
+    "fuzztest_others/quickfixmanagerhostipml_fuzzer:QuickFixManagerHostIpmlFuzzTest",
+    "fuzztest_others/quickfixmanagerrdb_fuzzer:QuickFixManagerRdbFuzzTest",
     "fuzztest_others/quickfixmgr_fuzzer:QuickFixMgrFuzzTest",
     "fuzztest_others/quickfixstatuscallbackproxy_fuzzer:QuickFixStatusCallbackProxyFuzzTest",
     "fuzztest_others/quickfixswitcher_fuzzer:QuickFixSwitcherFuzzTest",
@@ -84,6 +95,13 @@ group("fuzztest") {
     "fuzztest_others/upgradeatomicservice_fuzzer:UpgradeAtomicServiceFuzzTest",
     "fuzztest_others/verifycallingpermission_fuzzer:VerifyCallingPermissionFuzzTest",
   ]
+
+  if (bundle_framework_default_app) {
+    deps += [
+      "fuzztest_others/isdefaultapplication_fuzzer:IsDefaultApplicationFuzzTest",
+      "fuzztest_others/resetdefaultapplication_fuzzer:ResetDefaultApplicationFuzzTest",
+    ]
+  }
 
   if (bundle_framework_app_control) {
     deps += [

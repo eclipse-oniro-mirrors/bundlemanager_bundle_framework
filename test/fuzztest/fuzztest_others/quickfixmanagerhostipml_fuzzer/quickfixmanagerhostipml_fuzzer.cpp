@@ -46,7 +46,10 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
     quickFixManagerHostImpl->SwitchQuickFix(bundleName, false, statusCallback);
     quickFixManagerHostImpl->DeleteQuickFix(bundleName, statusCallback);
     std::string fileName(data, size);
-    int32_t fd = static_cast<int32_t>(GetU32Data(data));
+    int32_t fd = 0;
+    if (size >= sizeof(uint32_t)) {
+        fd = static_cast<int32_t>(GetU32Data(data));
+    }
     std::string path(data, size);
     quickFixManagerHostImpl->CreateFd(fileName, fd, path);
     quickFixManagerHostImpl->IsFileNameValid(fileName);

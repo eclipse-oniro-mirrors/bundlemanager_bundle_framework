@@ -25,6 +25,7 @@ using namespace OHOS::AppExecFwk;
 using namespace OHOS::AAFwk;
 namespace OHOS {
 constexpr size_t U32_AT_SIZE = 4;
+constexpr size_t DOUBLE_U32_AT_SIZE = U32_AT_SIZE * 2;
 constexpr size_t MESSAGE_SIZE = 21;
 constexpr size_t DCAMERA_SHIFT_24 = 24;
 constexpr size_t DCAMERA_SHIFT_16 = 16;
@@ -43,8 +44,14 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
     BundleDistributedManager bundleDistributedManager;
     Want want;
-    int32_t missionId = static_cast<int32_t>(GetU32Data(data));
-    int32_t userId = static_cast<int32_t>(GetU32Data(data));
+    int32_t missionId = 0;
+    int32_t userId = 0;
+    if (size >= sizeof(uint32_t)) {
+        missionId = static_cast<int32_t>(GetU32Data(data));
+    }
+    if (size >= DOUBLE_U32_AT_SIZE) {
+        userId = static_cast<int32_t>(GetU32Data(data + sizeof(uint32_t)));
+    }
     sptr<IRemoteObject> callerToken = nullptr;
     std::string deviceId = DEVICE_ID_NORMAL;
     std::string bundleName = BUNDLE_NAME_TEST;

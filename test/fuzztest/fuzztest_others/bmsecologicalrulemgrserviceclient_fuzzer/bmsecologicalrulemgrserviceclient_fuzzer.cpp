@@ -38,16 +38,22 @@ uint32_t GetU32Data(const char* ptr)
 
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {
+    if (data == nullptr || size == 0) {
+        return false;
+    }
     BmsEcologicalRuleMgrServiceDeathRecipient bmsEcologicalRuleMgrServiceDeathRecipient;
     wptr<IRemoteObject> object = nullptr;
     bmsEcologicalRuleMgrServiceDeathRecipient.OnRemoteDied(object);
     sptr<IRemoteObject> object1;
     BmsEcologicalRuleMgrServiceProxy bmsEcologicalRuleMgrServiceProxy(object1);
     Want want;
+    want.SetAction(std::string(data, size));
     BmsCallerInfo callerInfo;
+    if (size >= sizeof(uint32_t)) {
+        callerInfo.uid = static_cast<int32_t>(GetU32Data(data));
+    }
     BmsExperienceRule rule;
     bmsEcologicalRuleMgrServiceProxy.QueryFreeInstallExperience(want, callerInfo, rule);
-    int32_t userId = reinterpret_cast<uintptr_t>(data);
     std::shared_ptr<BmsEcologicalRuleMgrServiceClient> bmsEcologicalRuleMgrServiceClient =
         DelayedSingleton<BmsEcologicalRuleMgrServiceClient>::GetInstance();
     if (bmsEcologicalRuleMgrServiceClient == nullptr) {
