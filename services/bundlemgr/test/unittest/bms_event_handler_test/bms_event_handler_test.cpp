@@ -21,9 +21,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "app_log_wrapper.h"
 #include "iremote_proxy.h"
@@ -67,6 +69,10 @@ namespace AccessToken {
     extern int32_t g_spmMigrateInstalledBundlesRet;
     extern bool g_spmMigratePopulateResults;
     extern int32_t g_spmUpdateHapPolicyUidOut;
+    extern int32_t g_spmUpdateHapPolicyRet;
+    extern std::set<int32_t> g_spmCheckMigratedUidSetUnreceived;
+    extern std::vector<int32_t> g_spmMigrateErrcodeSeq;
+    extern int32_t g_spmCheckHapSignInfoLastUserId;
     void ResetSpmKitMockValuesForTest();
 }
 }
@@ -77,6 +83,10 @@ using OHOS::Security::AccessToken::g_spmIsMigrationDoneValue;
 using OHOS::Security::AccessToken::g_spmMigrateInstalledBundlesRet;
 using OHOS::Security::AccessToken::g_spmMigratePopulateResults;
 using OHOS::Security::AccessToken::g_spmUpdateHapPolicyUidOut;
+using OHOS::Security::AccessToken::g_spmUpdateHapPolicyRet;
+using OHOS::Security::AccessToken::g_spmCheckMigratedUidSetUnreceived;
+using OHOS::Security::AccessToken::g_spmMigrateErrcodeSeq;
+using OHOS::Security::AccessToken::g_spmCheckHapSignInfoLastUserId;
 
 namespace OHOS {
 namespace {
@@ -3848,89 +3858,6 @@ HWTEST_F(BmsEventHandlerTest, SavePreloadAppUninstallInfo_0200, Function | Small
 }
 
 /**
- * @tc.number: ProcessUpdatePermissions_0100
- * @tc.name: ProcessUpdatePermissions
- * @tc.desc: test ProcessUpdatePermissions
- */
-HWTEST_F(BmsEventHandlerTest, ProcessUpdatePermissions_0100, Function | SmallTest | Level0)
-{
-    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
-    EXPECT_NE(handler, nullptr);
-    if (handler) {
-        DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = nullptr;
-        handler->ProcessUpdatePermissions();
-        auto bmsParam = std::make_shared<BmsParam>();
-        EXPECT_NE(bmsParam, nullptr);
-        if (bmsParam) {
-            DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = std::make_shared<BmsParam>();
-            handler->ProcessUpdatePermissions();
-            DelayedSingleton<BundleMgrService>::GetInstance()->dataMgr_ = std::make_shared<BundleDataMgr>();
-            handler->ProcessUpdatePermissions();
-        }
-    }
-}
-
-/**
- * @tc.number: IsPermissionsUpdated_0100
- * @tc.name: IsPermissionsUpdated
- * @tc.desc: test IsPermissionsUpdated
- */
-HWTEST_F(BmsEventHandlerTest, IsPermissionsUpdated_0100, Function | SmallTest | Level0)
-{
-    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
-    EXPECT_NE(handler, nullptr);
-    if (handler) {
-        DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = nullptr;
-        bool ret = handler->IsPermissionsUpdated();
-        EXPECT_FALSE(ret);
-        auto bmsParam = std::make_shared<BmsParam>();
-        EXPECT_NE(bmsParam, nullptr);
-        if (bmsParam) {
-            ret = handler->IsPermissionsUpdated();
-            EXPECT_FALSE(ret);
-            DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = std::make_shared<BmsParam>();
-            ret = handler->IsPermissionsUpdated();
-            EXPECT_TRUE(ret);
-            ret = bmsParam->DeleteBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG);
-            EXPECT_TRUE(ret);
-            ret = handler->IsPermissionsUpdated();
-            EXPECT_FALSE(ret);
-            ret = bmsParam->SaveBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG,
-                ServiceConstants::UPDATE_PERMISSIONS_FLAG_UPDATED);
-            EXPECT_TRUE(ret);
-        }
-    }
-}
-
-/**
- * @tc.number: SaveUpdatePermissionsFlag_0100
- * @tc.name: SaveUpdatePermissionsFlag
- * @tc.desc: test SaveUpdatePermissionsFlag
- */
-HWTEST_F(BmsEventHandlerTest, SaveUpdatePermissionsFlag_0100, Function | SmallTest | Level0)
-{
-    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
-    EXPECT_NE(handler, nullptr);
-    if (handler) {
-        DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = nullptr;
-        bool ret = handler->SaveUpdatePermissionsFlag();
-        EXPECT_FALSE(ret);
-        auto bmsParam = std::make_shared<BmsParam>();
-        EXPECT_NE(bmsParam, nullptr);
-        if (bmsParam) {
-            std::string value;
-            ret = bmsParam->GetBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG, value);
-            EXPECT_TRUE(ret);
-            DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = std::make_shared<BmsParam>();
-            ret = handler->SaveUpdatePermissionsFlag();
-            EXPECT_TRUE(ret);
-            ret = bmsParam->GetBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG, value);
-            EXPECT_TRUE(ret);
-        }
-    }
-}
-
-/**
  * @tc.number: ProcessUpdateExtensionDirsApl_0100
  * @tc.name: ProcessUpdateExtensionDirsApl
  * @tc.desc: test ProcessUpdateExtensionDirsApl
@@ -5114,6 +5041,267 @@ HWTEST_F(BmsEventHandlerTest, ProcessAccessTokenMigration_0700, Function | Small
 }
 
 /**
+ * @tc.number: DualModeCloneUninstallFallbackAfterFailedMigration_0100
+ * @tc.name: DualModeCloneUninstallFallbackAfterFailedMigration
+ * @tc.desc: first migration fails (the merged failed list carries both the
+ *           install entry and the uninstall-retained entry) -> the fallback
+ *           resolves the install entry and marks the install table; the
+ *           unresolved uninstall-retained entry does not block the marking
+ *           and the uninstall record stays migration-owned (checkBySpm=false)
+ */
+HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallFallbackAfterFailedMigration_0100,
+    Function | SmallTest | Level0)
+{
+    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
+    ASSERT_NE(handler, nullptr);
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.clear();
+    const std::string cloneKey = DualModeHelper::GetDualModeBundleName(BUNDLE_NAME);
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
+    info.isDualModeCloneApp_ = true;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = BUNDLE_NAME;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.uid = 20000100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[BUNDLE_NAME + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = info;
+    UninstallBundleInfo uninstInfo;
+    uninstInfo.checkBySpm = false;
+    UninstallDataUserInfo dui;
+    dui.uid = 20000101;
+    dui.accessTokenId = 0x12345678;
+    uninstInfo.userInfos["101"] = dui;
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(cloneKey, uninstInfo));
+    auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    ASSERT_NE(bmsParam, nullptr);
+    bmsParam->DeleteBmsParam(ServiceConstants::ACCESS_TOKEN_MIGRATION_DONE_MARK);
+    g_spmFinishMigrationRet = 0;
+    g_spmIsMigrationDoneRet = 0;
+    g_spmIsMigrationDoneValue = false;
+    // ERR_MIGRATION_COMPLETED breaks MigrateBatchWithRetry's loop without
+    // backoff sleeps and reads as a batch failure: the merged entry (install
+    // user 100 + uninstall-retained user 101) fails wholesale, so the whole
+    // failed list — including the uninstall-retained entry — reaches the
+    // fallback, exactly like a real first-migration failure.
+    g_spmMigrateInstalledBundlesRet =
+        OHOS::Security::AccessToken::AccessTokenError::ERR_MIGRATION_COMPLETED;
+    g_spmMigratePopulateResults = false;
+    EXPECT_TRUE(handler->InnerProcessAccessTokenMigration());
+    InnerBundleInfo after;
+    EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, after));
+    EXPECT_TRUE(after.IsBundleCheckBySpm());
+    UninstallBundleInfo uninstAfter;
+    EXPECT_TRUE(dataMgr->GetUninstallBundleInfo(cloneKey, uninstAfter));
+    EXPECT_FALSE(uninstAfter.checkBySpm);
+    g_spmMigrateInstalledBundlesRet = 0;
+    g_spmMigratePopulateResults = false;
+    dataMgr->bundleInfos_.clear();
+    dataMgr->DeleteUninstallBundleInfo(cloneKey, 101);
+}
+
+/**
+ * @tc.number: BundleUninstallFallbackInstallUnresolved_0100
+ * @tc.name: BundleUninstallFallbackInstallUnresolved
+ * @tc.desc: plain (non-clone) bundle with mixed install + uninstall-retained
+ *           entries, the first migration fails wholesale and the fallback
+ *           policy update also fails for the install-side entry ->
+ *           the install-side entry stays unresolved, so the install record
+ *           must NOT be marked checkBySpm (the marking is gated by the
+ *           install-side entries), and the uninstall record stays
+ *           migration-owned (checkBySpm=false)
+ */
+HWTEST_F(BmsEventHandlerTest, BundleUninstallFallbackInstallUnresolved_0100,
+    Function | SmallTest | Level0)
+{
+    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
+    ASSERT_NE(handler, nullptr);
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.clear();
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = BUNDLE_NAME;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.uid = 20000100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[BUNDLE_NAME + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = info;
+    UninstallBundleInfo uninstInfo;
+    uninstInfo.checkBySpm = false;
+    UninstallDataUserInfo dui;
+    dui.uid = 20000101;
+    dui.accessTokenId = 0x12345678;
+    uninstInfo.userInfos["101"] = dui;
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(BUNDLE_NAME, uninstInfo));
+    auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    ASSERT_NE(bmsParam, nullptr);
+    bmsParam->DeleteBmsParam(ServiceConstants::ACCESS_TOKEN_MIGRATION_DONE_MARK);
+    g_spmFinishMigrationRet = 0;
+    g_spmIsMigrationDoneRet = 0;
+    g_spmIsMigrationDoneValue = false;
+    // Wholesale first-migration failure (same as the resolved variant), so
+    // both the install entry (user 100) and the uninstall-retained entry
+    // (user 101) reach the fallback.
+    g_spmMigrateInstalledBundlesRet =
+        OHOS::Security::AccessToken::AccessTokenError::ERR_MIGRATION_COMPLETED;
+    g_spmMigratePopulateResults = false;
+    // The fallback policy update fails for the install-side entry, leaving
+    // it unresolved.
+    g_spmUpdateHapPolicyRet = -1;
+    EXPECT_TRUE(handler->InnerProcessAccessTokenMigration());
+    InnerBundleInfo after;
+    EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, after));
+    EXPECT_FALSE(after.IsBundleCheckBySpm());
+    UninstallBundleInfo uninstAfter;
+    EXPECT_TRUE(dataMgr->GetUninstallBundleInfo(BUNDLE_NAME, uninstAfter));
+    EXPECT_FALSE(uninstAfter.checkBySpm);
+    EXPECT_TRUE(handler->IsAccessTokenMigrationFinished());
+    g_spmMigrateInstalledBundlesRet = 0;
+    g_spmUpdateHapPolicyRet = 0;
+    dataMgr->bundleInfos_.clear();
+    dataMgr->DeleteUninstallBundleInfo(BUNDLE_NAME, 101);
+}
+
+/**
+ * @tc.number: FallbackSessionEnterpriseSignUserId_0100
+ * @tc.name: FallbackSessionEnterpriseSignUserId
+ * @tc.desc: a bundle installed for users 100 (first user) and 101 fails
+ *           migration wholesale -> both entries reach the fallback and every
+ *           fallback session must engage the sign check with the ENTRY's
+ *           user: the last session (entry user 101) carries userId 101, not
+ *           the bundle first user 100, because the AT side locates the
+ *           per-user enterprise resign cert dir from this field
+ */
+HWTEST_F(BmsEventHandlerTest, FallbackSessionEnterpriseSignUserId_0100, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
+    ASSERT_NE(handler, nullptr);
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.clear();
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
+    info.SetUserId(TEST_U100);
+    InnerBundleUserInfo userInfo100;
+    userInfo100.bundleName = BUNDLE_NAME;
+    userInfo100.bundleUserInfo.userId = TEST_U100;
+    userInfo100.uid = 20000100;
+    userInfo100.accessTokenId = 0x12345678;
+    userInfo100.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[BUNDLE_NAME + Constants::FILE_UNDERLINE +
+        std::to_string(TEST_U100)] = userInfo100;
+    InnerBundleUserInfo userInfo101;
+    userInfo101.bundleName = BUNDLE_NAME;
+    userInfo101.bundleUserInfo.userId = TEST_U101;
+    userInfo101.uid = 20000101;
+    userInfo101.accessTokenId = 0x12345679;
+    userInfo101.accessTokenIdEx = 0x12345679;
+    info.innerBundleUserInfos_[BUNDLE_NAME + Constants::FILE_UNDERLINE +
+        std::to_string(TEST_U101)] = userInfo101;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = info;
+    auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    ASSERT_NE(bmsParam, nullptr);
+    bmsParam->DeleteBmsParam(ServiceConstants::ACCESS_TOKEN_MIGRATION_DONE_MARK);
+    g_spmFinishMigrationRet = 0;
+    g_spmIsMigrationDoneRet = 0;
+    g_spmIsMigrationDoneValue = false;
+    // Wholesale first-migration failure so both entries (users 100 and 101)
+    // reach the fallback, which resolves them with the default mock returns.
+    g_spmMigrateInstalledBundlesRet =
+        OHOS::Security::AccessToken::AccessTokenError::ERR_MIGRATION_COMPLETED;
+    g_spmMigratePopulateResults = false;
+    EXPECT_TRUE(handler->InnerProcessAccessTokenMigration());
+    InnerBundleInfo after;
+    EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, after));
+    EXPECT_TRUE(after.IsBundleCheckBySpm());
+    // The last fallback session belongs to the user-101 entry: its sign
+    // check must carry the entry user (101) — the legacy behavior passed the
+    // bundle's first user (100) for every entry, engaging the wrong
+    // enterprise resign cert dir for the second user.
+    EXPECT_EQ(g_spmCheckHapSignInfoLastUserId, TEST_U101);
+    g_spmMigrateInstalledBundlesRet = 0;
+    g_spmMigratePopulateResults = false;
+    dataMgr->bundleInfos_.clear();
+}
+
+/**
+ * @tc.number: DualModeCloneUninstallFallbackHandshakePartial_0100
+ * @tc.name: DualModeCloneUninstallFallbackHandshakePartial
+ * @tc.desc: the batch migration succeeds for the whole merged bundle and only
+ *           the uninstall-retained uid is reported unreceived by the
+ *           handshake (and the retry for it fails) -> the failed list carries
+ *           no install-side entry; the fallback cannot resolve the retained
+ *           entry (user 101 not installed) but that must not block the
+ *           marking: the install record is marked checkBySpm=true while the
+ *           uninstall record stays migration-owned (checkBySpm=false)
+ */
+HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallFallbackHandshakePartial_0100,
+    Function | SmallTest | Level0)
+{
+    std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
+    ASSERT_NE(handler, nullptr);
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.clear();
+    dataMgr->tempBundleInfos_.clear();
+    const std::string cloneKey = DualModeHelper::GetDualModeBundleName(BUNDLE_NAME);
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
+    info.isDualModeCloneApp_ = true;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = BUNDLE_NAME;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.uid = 20000100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[BUNDLE_NAME + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = info;
+    UninstallBundleInfo uninstInfo;
+    uninstInfo.checkBySpm = false;
+    UninstallDataUserInfo dui;
+    dui.uid = 20000101;
+    dui.accessTokenId = 0x12345678;
+    uninstInfo.userInfos["101"] = dui;
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(cloneKey, uninstInfo));
+    auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    ASSERT_NE(bmsParam, nullptr);
+    bmsParam->DeleteBmsParam(ServiceConstants::ACCESS_TOKEN_MIGRATION_DONE_MARK);
+    g_spmFinishMigrationRet = 0;
+    g_spmIsMigrationDoneRet = 0;
+    g_spmIsMigrationDoneValue = false;
+    // The first MigrateInstalledBundles call (the migration batch) succeeds,
+    // so the install-side identity never enters the failed list; the retry
+    // call for the retained entry fails, so the entry reaches the fallback
+    // unresolved.
+    g_spmMigrateInstalledBundlesRet = 0;
+    g_spmMigratePopulateResults = true;
+    g_spmMigrateErrcodeSeq = {0,
+        static_cast<int32_t>(
+            OHOS::Security::AccessToken::AccessTokenError::ERR_MIGRATION_COMPLETED)};
+    // The handshake reports only the uninstall-retained uid as unreceived.
+    g_spmCheckMigratedUidSetUnreceived = {20000101};
+    EXPECT_TRUE(handler->InnerProcessAccessTokenMigration());
+    InnerBundleInfo after;
+    EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, after));
+    EXPECT_TRUE(after.IsBundleCheckBySpm());
+    UninstallBundleInfo uninstAfter;
+    EXPECT_TRUE(dataMgr->GetUninstallBundleInfo(cloneKey, uninstAfter));
+    EXPECT_FALSE(uninstAfter.checkBySpm);
+    EXPECT_TRUE(handler->IsAccessTokenMigrationFinished());
+    g_spmMigratePopulateResults = false;
+    g_spmMigrateErrcodeSeq.clear();
+    g_spmCheckMigratedUidSetUnreceived.clear();
+    dataMgr->bundleInfos_.clear();
+    dataMgr->DeleteUninstallBundleInfo(cloneKey, 101);
+}
+
+/**
  * @tc.number: ProcessAccessTokenMigration_0800
  * @tc.name: ProcessAccessTokenMigration
  * @tc.desc: temp bundle -> BuildFromTempBundles collects, migration succeeds, checkBySpm set on temp
@@ -5360,7 +5548,7 @@ HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallMigration_0100, Function | S
  * @tc.number: DualModeCloneUninstallFallback_0100
  * @tc.name: DualModeCloneUninstallFallback
  * @tc.desc: fallback with unmigrated clone uninstall-retained data ->
- *           HasUnmigratedUninstallData blocks marking, clone stays checkBySpm=false
+ *           install data is marked regardless, clone checkBySpm=true
  */
 HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallFallback_0100, Function | SmallTest | Level0)
 {
@@ -5394,7 +5582,7 @@ HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallFallback_0100, Function | Sm
     handler->CheckAndFallbackUnmigratedBundles();
     InnerBundleInfo after;
     EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, after));
-    EXPECT_FALSE(after.IsBundleCheckBySpm());
+    EXPECT_TRUE(after.IsBundleCheckBySpm());
     dataMgr->bundleInfos_.clear();
     dataMgr->DeleteUninstallBundleInfo(cloneKey, 101);
 }
@@ -5724,12 +5912,12 @@ HWTEST_F(BmsEventHandlerTest, CleanDirtyUninstallData_ParseFailure_0100, Functio
 }
 
 /**
- * @tc.number: HasUnmigratedUninstallData_AlreadyMigrated_0100
- * @tc.name: HasUnmigratedUninstallData_AlreadyMigrated
+ * @tc.number: DualModeCloneUninstallFallback_MigratedUninstall_0100
+ * @tc.name: DualModeCloneUninstallFallback_MigratedUninstall
  * @tc.desc: clone uninstall record exists with checkBySpm=true ->
- *           HasUnmigratedUninstallData returns false -> fallback marks clone checkBySpm=true
+ *           fallback marks clone checkBySpm=true (uninstall record irrelevant)
  */
-HWTEST_F(BmsEventHandlerTest, HasUnmigratedUninstallData_AlreadyMigrated_0100, Function | SmallTest | Level0)
+HWTEST_F(BmsEventHandlerTest, DualModeCloneUninstallFallback_MigratedUninstall_0100, Function | SmallTest | Level0)
 {
     std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
     ASSERT_NE(handler, nullptr);

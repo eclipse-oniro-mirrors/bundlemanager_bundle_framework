@@ -26,6 +26,7 @@
 #include "bms_extension_client.h"
 #include "bundle_mgr_service.h"
 #include "bundle_permission_mgr.h"
+#include "bundle_spm_manager.h"
 #include "event_report.h"
 #include "oobe_preload_uninstall_mgr.h"
 #include "pre_install_bundle_info.h"
@@ -37,6 +38,22 @@ using namespace testing::ext;
 using namespace OHOS::AppExecFwk;
 using namespace OHOS::Security;
 using OHOS::DelayedSingleton;
+
+namespace OHOS {
+namespace Security {
+namespace AccessToken {
+    extern int32_t g_updateHapTokenRet;
+    extern int32_t g_updateHapTokenCallCount;
+    extern int32_t g_spmCheckHapSignInfoSessionId;
+    extern int32_t g_spmUpdateHapPolicyRet;
+    extern int32_t g_spmFinishInstallRet;
+    extern int32_t g_spmUpdatePreAuthorizationListRet;
+    extern int32_t g_spmUpdatePreAuthorizationListCallCount;
+    extern std::vector<BundlePreAuthorization> g_spmUpdatePreAuthorizationListLastList;
+    void ResetSpmKitMockValuesForTest();
+}
+}
+}
 
 namespace OHOS {
 namespace {
@@ -2627,12 +2644,627 @@ HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOT
     }
 
     // Call RefreshPreAuthorizationForOTA - should process the permission
-    // FetchInnerBundleInfo will fail for non-installed bundle, totalCount stays 0,
-    // function returns true (totalCount == 0 || successCount == totalCount)
+    // FetchInnerBundleInfo will fail for the non-installed bundle, so the
+    // bundle is filtered out before any AT-side push and no batch call
+    // happens (the AT side would skip a tokenless bundle anyway).
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
     ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
     EXPECT_TRUE(ret);
+    if (BundleSpmManager::IsEnabled()) {
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 0);
+    } else {
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+    }
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
 
     // Cleanup
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0400
+  * @tc.name: test RefreshPreAuthorizationForOTA with installed bundle main token
+  * @tc.desc: SPM ON: the installed bundle is pushed once through the batch
+  *           interface with the default permission's name and
+  *           userCancelable flag (no per-token UpdateHapToken);
+  *           SPM OFF: the main token is refreshed through the legacy
+  *           UpdateHapToken passthrough
+  */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0400,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.main";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetBundleCheckBySpm(true);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // One batch push for the bundle, no per-token legacy refresh.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+        const auto &lastList = OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList;
+        ASSERT_EQ(lastList.size(), static_cast<size_t>(1));
+        EXPECT_EQ(lastList[0].bundleName, bundleName);
+        ASSERT_EQ(lastList[0].preAuthorizationInfo.size(), static_cast<size_t>(1));
+        EXPECT_EQ(lastList[0].preAuthorizationInfo[0].permissionName, "ohos.permission.TEST");
+        EXPECT_TRUE(lastList[0].preAuthorizationInfo[0].userCancelable);
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 1);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 0);
+    }
+
+    dataMgr->bundleInfos_.erase(bundleName);
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0700
+ * @tc.name: test RefreshPreAuthorizationForOTA with bundle not checked by spm
+ * @tc.desc: the checkBySpm migration-state gate no longer applies (it was
+ *           removed with the switch to the batch interface): SPM ON pushes
+ *           the checkBySpm=false bundle through the batch interface too
+ *           (the AT side only touches tokens that exist); SPM OFF keeps the
+ *           legacy passthrough refresh for the stock bundle
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0700,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.unchecked";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // The migration-state gate is gone: the bundle is pushed (whether its
+        // tokens exist is the AT side's concern).
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 1);
+    }
+
+    dataMgr->bundleInfos_.erase(bundleName);
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0800
+ * @tc.name: test RefreshPreAuthorizationForOTA with batch push failure
+ * @tc.desc: SPM ON: a failing UpdatePreAuthorizationList batch makes the
+ *           function return false (no session/commit is involved anymore);
+ *           SPM OFF: the commit is a passthrough, the refresh succeeds
+ *           through the legacy UpdateHapToken
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0800,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.commitfail";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetBundleCheckBySpm(true);
+    InnerModuleInfo moduleInfo;
+    moduleInfo.modulePackage = "entry";
+    moduleInfo.hapPath = "/data/app/el1/bundle/public/commitfail/entry.hap";
+    info.innerModuleInfos_["entry"] = moduleInfo;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    if (BundleSpmManager::IsEnabled()) {
+        // The AT side rejects/fails the batch: the function reports failure.
+        OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListRet = -1;
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_FALSE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 1);
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    dataMgr->bundleInfos_.erase(bundleName);
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0500
+ * @tc.name: test RefreshPreAuthorizationForOTA with clone and sandbox tokens
+ * @tc.desc: SPM ON: the clone and sandbox tokens are covered by ONE bundle
+ *           batch push (the AT side scans its own token table, BMS no
+ *           longer walks the derived token lists); SPM OFF: clone and
+ *           sandbox tokens of the installed bundle are refreshed through
+ *           the legacy passthrough
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0500,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.derived";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetBundleCheckBySpm(true);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenIdEx = 0;
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = 100;
+    cloneInfo.appIndex = 1;
+    cloneInfo.accessTokenId = 0x11111111;
+    userInfo.cloneInfos["1"] = cloneInfo;
+    InnerCliSandboxInfo sandboxInfo;
+    sandboxInfo.userId = 100;
+    sandboxInfo.appIndex = 2001;
+    sandboxInfo.accessTokenId = 0x22222222;
+    userInfo.sandboxInfos["2001"] = sandboxInfo;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // One bundle-level push covers the main, clone and sandbox tokens on
+        // the AT side; BMS never walks the derived token lists.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+        const auto &lastList = OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList;
+        ASSERT_EQ(lastList.size(), static_cast<size_t>(1));
+        EXPECT_EQ(lastList[0].bundleName, bundleName);
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 2);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 0);
+    }
+
+    dataMgr->bundleInfos_.erase(bundleName);
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0600
+ * @tc.name: test RefreshPreAuthorizationForOTA refresh failure
+ * @tc.desc: SPM ON: a failing UpdatePreAuthorizationList push makes the
+ *           function return false; SPM OFF: a failing UpdateHapToken makes
+ *           the function return false
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0600,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.fail";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetBundleCheckBySpm(true);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    if (BundleSpmManager::IsEnabled()) {
+        OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListRet = -1;
+    } else {
+        OHOS::Security::AccessToken::g_updateHapTokenRet = -1;
+        OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    }
+    ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+    EXPECT_FALSE(ret);
+
+    dataMgr->bundleInfos_.erase(bundleName);
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_0900
+ * @tc.name: test RefreshPreAuthorizationForOTA batch chunking
+ * @tc.desc: SPM ON: 2049 pushable bundles exceed the AT-side 2048-bundle
+ *           single-call cap: the push is chunked into two calls (2048 + 1)
+ *           and both succeed; SPM OFF: the legacy path is per-token, no
+ *           batch calls happen
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_0900,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    constexpr size_t TOTAL_BUNDLES = 2049; // one over the 2048 single-call cap
+    constexpr size_t LAST_BATCH_SIZE = 1;
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        for (size_t i = 0; i < TOTAL_BUNDLES; ++i) {
+            const std::string bundleName = "com.test.refreshota.chunk" + std::to_string(i);
+            DefaultPermission perm;
+            perm.bundleName = bundleName;
+            PermissionInfo permInfo;
+            permInfo.name = "ohos.permission.TEST";
+            permInfo.userCancellable = true;
+            perm.grantPermission.push_back(permInfo);
+            BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+
+            InnerBundleInfo info;
+            info.baseApplicationInfo_->bundleName = bundleName;
+            InnerBundleUserInfo userInfo;
+            userInfo.bundleName = bundleName;
+            userInfo.bundleUserInfo.userId = 100;
+            info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE +
+                std::to_string(100)] = userInfo;
+            dataMgr->bundleInfos_[bundleName] = info;
+        }
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 2);
+        // The mock records the LAST call: the second chunk carries the
+        // trailing bundle only.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList.size(),
+            LAST_BATCH_SIZE);
+    } else {
+        // The legacy path refreshes per (bundle, user): no token ids are
+        // recorded, so every token is skipped and the result stays true.
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 0);
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    dataMgr->bundleInfos_.clear();
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_1100
+ * @tc.name: test RefreshPreAuthorizationForOTA with empty grant list
+ * @tc.desc: SPM ON: an installed bundle whose default permission entry has an
+ *           EMPTY grantPermission list yields an empty pre-authorization and
+ *           is filtered out — the AT-side kit rejects any entry with an
+ *           empty list by failing the WHOLE batch, so the exclusion is a
+ *           hard contract, not an optimization; SPM OFF: the legacy path
+ *           still refreshes the token (the empty list only empties the
+ *           pre-authorization inside the rebuilt policy)
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_1100,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.emptygrant";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    // grantPermission intentionally left empty.
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // Nothing pushable: no batch call with an invalid empty entry.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 0);
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList.size(),
+            static_cast<size_t>(0));
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // The legacy path refreshes the token regardless of the default
+        // permission's content: the empty grant list only empties the
+        // pre-authorization INSIDE the rebuilt policy, the UpdateHapToken
+        // call itself still happens.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 1);
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    dataMgr->bundleInfos_.erase(bundleName);
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_1000
+ * @tc.name: test RefreshPreAuthorizationForOTA with dual-mode temp-only variant
+ * @tc.desc: SPM ON: a dual-mode different-package app whose ONLY installed
+ *           variant is the secondary one while the device is in primary mode
+ *           (post-classification it sits in tempBundleInfos_ under the
+ *           original name) is still pushed — its tokens exist on the AT side
+ *           keyed by the original name; SPM OFF: the legacy path keeps the
+ *           pre-switch behavior and stays blind to the temp-only variant
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_1000,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.tempvariant";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    // Primary-mode device, secondary variant only: bundleInfos_ has no entry,
+    // the variant lives in tempBundleInfos_ under the ORIGINAL name.
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetDualModeCloneApp(true);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    info.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE + std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_.erase(bundleName);
+    dataMgr->tempBundleInfos_[bundleName] = info;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // The temp-table fallback resolved the variant: the bundle is pushed
+        // by the original name, covering the secondary variant's tokens.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        const auto &lastList = OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList;
+        ASSERT_EQ(lastList.size(), static_cast<size_t>(1));
+        EXPECT_EQ(lastList[0].bundleName, bundleName);
+    } else {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // The legacy path is deliberately untouched: FetchInnerBundleInfo
+        // misses and the temp-only variant stays invisible to it.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 0);
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    dataMgr->tempBundleInfos_.erase(bundleName);
+    BundlePermissionMgr::UnInit();
+}
+
+/**
+ * @tc.number: BundlePermissionMgr_RefreshPreAuthorizationForOTA_1200
+ * @tc.name: test RefreshPreAuthorizationForOTA with both dual-mode variants
+ * @tc.desc: SPM ON: with BOTH same-name different-package variants installed
+ *           (active primary in bundleInfos_, secondary in tempBundleInfos_)
+ *           exactly ONE bundle-level entry is pushed by the original name —
+ *           the AT side covers both variants' tokens with it; SPM OFF: the
+ *           legacy path refreshes through the active variant's tokens only
+ */
+HWTEST_F(BmsServiceStartupTest, BundlePermissionMgr_RefreshPreAuthorizationForOTA_1200,
+    Function | SmallTest | Level0)
+{
+    DelayedSingleton<BundleMgrService>::GetInstance()->InitBundleDataMgr();
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool ret = BundlePermissionMgr::Init();
+    EXPECT_TRUE(ret);
+
+    const std::string bundleName = "com.test.refreshota.bothvariants";
+    DefaultPermission perm;
+    perm.bundleName = bundleName;
+    PermissionInfo permInfo;
+    permInfo.name = "ohos.permission.TEST";
+    permInfo.userCancellable = true;
+    perm.grantPermission.push_back(permInfo);
+    {
+        std::unique_lock lock{BundlePermissionMgr::defaultPermissionsMutex_};
+        BundlePermissionMgr::defaultPermissions_.try_emplace(bundleName, perm);
+    }
+
+    // Primary-mode device with BOTH variants: the primary variant is active
+    // in bundleInfos_, the secondary one is hidden in tempBundleInfos_ — both
+    // under the original name.
+    InnerBundleInfo primaryInfo;
+    primaryInfo.baseApplicationInfo_->bundleName = bundleName;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = 100;
+    userInfo.accessTokenId = 0x12345678;
+    userInfo.accessTokenIdEx = 0x12345678;
+    primaryInfo.innerBundleUserInfos_[bundleName + Constants::FILE_UNDERLINE +
+        std::to_string(100)] = userInfo;
+    dataMgr->bundleInfos_[bundleName] = primaryInfo;
+
+    InnerBundleInfo secondaryInfo;
+    secondaryInfo.baseApplicationInfo_->bundleName = bundleName;
+    secondaryInfo.SetDualModeCloneApp(true);
+    dataMgr->tempBundleInfos_[bundleName] = secondaryInfo;
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    if (BundleSpmManager::IsEnabled()) {
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // ONE entry per original name — never one per variant.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListCallCount, 1);
+        const auto &lastList = OHOS::Security::AccessToken::g_spmUpdatePreAuthorizationListLastList;
+        ASSERT_EQ(lastList.size(), static_cast<size_t>(1));
+        EXPECT_EQ(lastList[0].bundleName, bundleName);
+    } else {
+        OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+        OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+        ret = BundlePermissionMgr::RefreshPreAuthorizationForOTA();
+        EXPECT_TRUE(ret);
+        // The legacy path iterates the ACTIVE variant's user infos only: one
+        // token refresh, the temp variant stays untouched.
+        EXPECT_EQ(OHOS::Security::AccessToken::g_updateHapTokenCallCount, 1);
+    }
+
+    OHOS::Security::AccessToken::ResetSpmKitMockValuesForTest();
+    OHOS::Security::AccessToken::g_updateHapTokenRet = 0;
+    OHOS::Security::AccessToken::g_updateHapTokenCallCount = 0;
+    dataMgr->bundleInfos_.erase(bundleName);
+    dataMgr->tempBundleInfos_.erase(bundleName);
     BundlePermissionMgr::UnInit();
 }
 

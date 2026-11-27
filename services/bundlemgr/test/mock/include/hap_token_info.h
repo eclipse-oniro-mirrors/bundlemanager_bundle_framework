@@ -125,6 +125,15 @@ struct BundleMigrateResult final {
     int32_t errcode = 0;
 };
 
+// Mirrors the ATM-side BundlePreAuthorization (see the real hap_token_info.h,
+// commit "新增批量更新预授权接口"): one batch entry of the pre-authorization
+// push — the AT side applies the listed permissions to every token of the
+// bundle. Consumed by BundlePermissionMgr::RefreshPreAuthorizationForOTA.
+struct BundlePreAuthorization final {
+    std::string bundleName;
+    std::vector<PreAuthorizationInfo> preAuthorizationInfo;
+};
+
 // Mirrors the DlpType enum of the access token SDK (see HapDlpType in
 // access_token.h): consumed by BundleSpmManager::CreateBundlePolicy.
 enum DlpType {

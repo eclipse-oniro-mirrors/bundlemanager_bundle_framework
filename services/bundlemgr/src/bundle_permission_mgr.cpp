@@ -24,6 +24,7 @@
 #include "app_log_wrapper.h"
 #include "bundle_mgr_service.h"
 #include "bundle_parser.h"
+#include "bundle_spm_manager.h"
 #include "inner_bundle_clone_info.h"
 #include "inner_bundle_user_info.h"
 #include "inner_cli_sandbox_info.h"
@@ -959,30 +960,18 @@ bool BundlePermissionMgr::CheckUserForeground(int32_t userId)
     return true;
 }
 
-bool BundlePermissionMgr::RefreshPreAuthorizationForOTA()
+namespace {
+// The AT-side batch interface hard-caps one call at 2048 bundles: chunk the
+// push so a larger default-permission config never trips the kit-side
+// ERR_PARAM_INVALID (a rejected batch would drop every bundle in it).
+constexpr size_t MAX_PRE_AUTH_LIST_BUNDLE_COUNT = 2048;
+
+// SPM OFF legacy path: the pre-switch refresh loop, kept verbatim so the
+// review diff shows an untouched legacy behavior (only lifted out of the
+// old RefreshPreAuthorizationForOTA body into this helper).
+bool RefreshPreAuthorizationForOTAByToken(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::vector<std::string> &bundleNames)
 {
-    LOG_I(BMS_TAG_DEFAULT, "RefreshPreAuthorizationForOTA start");
-    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
-    if (dataMgr == nullptr) {
-        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
-        return false;
-    }
-
-    std::vector<std::string> bundleNames;
-    {
-        std::shared_lock lock {defaultPermissionsMutex_};
-        if (defaultPermissions_.empty()) {
-            LOG_I(BMS_TAG_DEFAULT, "No default permissions configured");
-            return true;
-        }
-
-        LOG_NOFUNC_I(BMS_TAG_DEFAULT, "Processing %{public}zu bundles with default permissions config",
-            defaultPermissions_.size());
-        bundleNames.reserve(defaultPermissions_.size());
-        for (const auto &permPair : defaultPermissions_) {
-            bundleNames.push_back(permPair.first);
-        }
-    }
 
     size_t successCount = 0;
     size_t totalCount = 0;
@@ -1064,6 +1053,129 @@ bool BundlePermissionMgr::RefreshPreAuthorizationForOTA()
     LOG_NOFUNC_I(BMS_TAG_DEFAULT, "RefreshPreAuthorizationForOTA end, updated %{public}zu/%{public}zu tokens",
         successCount, totalCount);
     return totalCount == 0 || successCount == totalCount;
+}
+
+// Dual-mode: the active-mode variant of a dual-mode bundle lives in
+// bundleInfos_ under the original name; a variant that only exists for the
+// OTHER (inactive) mode — including the same-name different-package ones —
+// sits in tempBundleInfos_ under the same original name. Its tokens exist on
+// the AT side, so the pre-authorization refresh resolves both tables.
+bool FetchActiveOrTempBundleInfo(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::string &bundleName, InnerBundleInfo &innerBundleInfo)
+{
+    if (dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
+        return true;
+    }
+    return dataMgr->FetchTempBundleInfo(bundleName, innerBundleInfo);
+}
+
+// Collect the pushable entries: installed bundles with a matched (config +
+// signature) default permission, reusing the install-side policy builder so
+// the filtering stays identical to the install path. Dual-mode note: one
+// entry per ORIGINAL bundle name — the AT side applies it to every token of
+// that name, covering both same-name different-package variants (each mode's
+// tokens); the signature gate evaluates the resolved active-first variant.
+void BuildPreAuthorizationList(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::vector<std::string> &bundleNames,
+    std::vector<Security::AccessToken::BundlePreAuthorization> &preAuthorizationList)
+{
+    preAuthorizationList.reserve(bundleNames.size());
+    for (const std::string &bundleName : bundleNames) {
+        InnerBundleInfo innerBundleInfo;
+        if (!FetchActiveOrTempBundleInfo(dataMgr, bundleName, innerBundleInfo)) {
+            LOG_NOFUNC_D(BMS_TAG_DEFAULT, "Bundle %{public}s not installed, skip", bundleName.c_str());
+            continue;
+        }
+        Security::AccessToken::BundlePolicy policy = BundleSpmManager::CreateBundlePolicy(
+            innerBundleInfo, 0, false);
+        if (policy.preAuthorizationInfo.empty()) {
+            LOG_NOFUNC_D(BMS_TAG_DEFAULT, "Bundle %{public}s has no matched pre-authorization, skip",
+                bundleName.c_str());
+            continue;
+        }
+        Security::AccessToken::BundlePreAuthorization preAuthorization;
+        preAuthorization.bundleName = bundleName;
+        preAuthorization.preAuthorizationInfo = std::move(policy.preAuthorizationInfo);
+        preAuthorizationList.emplace_back(std::move(preAuthorization));
+    }
+}
+
+// Push the list in 2048-bundle batches; a failing batch aborts the push (the
+// AT side keeps already-applied entries — no cross-batch rollback). The
+// success accounting mirrors the legacy path's totalCount semantics: the
+// denominator counts the ATTEMPTED (pushable) bundles — filtered-out
+// configured bundles never enter the ratio.
+bool PushPreAuthorizationList(
+    const std::vector<Security::AccessToken::BundlePreAuthorization> &preAuthorizationList)
+{
+    size_t pushedCount = 0;
+    for (size_t start = 0; start < preAuthorizationList.size();
+        start += MAX_PRE_AUTH_LIST_BUNDLE_COUNT) {
+        size_t end = std::min(start + MAX_PRE_AUTH_LIST_BUNDLE_COUNT, preAuthorizationList.size());
+        std::vector<Security::AccessToken::BundlePreAuthorization> batch(
+            preAuthorizationList.begin() + static_cast<std::ptrdiff_t>(start),
+            preAuthorizationList.begin() + static_cast<std::ptrdiff_t>(end));
+        int32_t ret = Security::AccessToken::AccessTokenKit::UpdatePreAuthorizationList(batch);
+        if (ret != Security::AccessToken::AccessTokenKitRet::RET_SUCCESS) {
+            LOG_NOFUNC_E(BMS_TAG_DEFAULT, "UpdatePreAuthorizationList failed, batch [%{public}zu, %{public}zu) "
+                "ret:%{public}d, %{public}zu bundles applied before failure",
+                start, end, ret, pushedCount);
+            return false;
+        }
+        pushedCount = end;
+    }
+
+    LOG_NOFUNC_I(BMS_TAG_DEFAULT, "RefreshPreAuthorizationForOTA end, pushed %{public}zu/%{public}zu bundles",
+        pushedCount, preAuthorizationList.size());
+    return true;
+}
+
+// SPM ON path: push the pre-authorization list to the AT-side batch interface.
+// The AT side scans its own token table and applies the flags to EVERY token of
+// each pushed bundle (all users, clones and sandboxes), so BMS no longer
+// iterates users or engages sign-verification sessions — the token was already
+// verified at install/migration time and the OTA refresh only re-applies the
+// grant flags.
+bool RefreshPreAuthorizationForOTAByList(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::vector<std::string> &bundleNames)
+{
+    std::vector<Security::AccessToken::BundlePreAuthorization> preAuthorizationList;
+    BuildPreAuthorizationList(dataMgr, bundleNames, preAuthorizationList);
+    LOG_NOFUNC_I(BMS_TAG_DEFAULT, "pushable %{public}zu/%{public}zu bundles",
+        preAuthorizationList.size(), bundleNames.size());
+    return PushPreAuthorizationList(preAuthorizationList);
+}
+} // namespace
+
+bool BundlePermissionMgr::RefreshPreAuthorizationForOTA()
+{
+    LOG_I(BMS_TAG_DEFAULT, "RefreshPreAuthorizationForOTA start");
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
+        return false;
+    }
+
+    std::vector<std::string> bundleNames;
+    {
+        std::shared_lock lock {defaultPermissionsMutex_};
+        if (defaultPermissions_.empty()) {
+            LOG_I(BMS_TAG_DEFAULT, "No default permissions configured");
+            return true;
+        }
+
+        LOG_NOFUNC_I(BMS_TAG_DEFAULT, "Processing %{public}zu bundles with default permissions config",
+            defaultPermissions_.size());
+        bundleNames.reserve(defaultPermissions_.size());
+        for (const auto &permPair : defaultPermissions_) {
+            bundleNames.push_back(permPair.first);
+        }
+    }
+
+    if (!BundleSpmManager::IsEnabled()) {
+        return RefreshPreAuthorizationForOTAByToken(dataMgr, bundleNames);
+    }
+    return RefreshPreAuthorizationForOTAByList(dataMgr, bundleNames);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS
