@@ -40,7 +40,7 @@ using DedupSoInfoList = std::vector<DedupSoInfo>;
 
 class BundleParser {
 private:
-    bool CheckRouterData(nlohmann::json data) const;
+    bool CheckRouterData(const nlohmann::json &data) const;
 public:
     static bool ReadFileIntoJson(const std::string &filePath, nlohmann::json &jsonBuf);
     /**
