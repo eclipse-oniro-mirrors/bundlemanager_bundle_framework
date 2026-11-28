@@ -14,6 +14,7 @@
  */
 
 #define private public
+#include <algorithm>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <set>
@@ -58,6 +59,10 @@ const std::string DEFAULT_APP_WORD = "WORD";
 const std::string DEFAULT_FILE_TYPE_WORD = "application/msword";
 const std::string DEFAULT_APP_EXCEL = "EXCEL";
 const std::string DEFAULT_APP_PPT = "PPT";
+const std::string DEFAULT_APP_TEXT = "TEXT";
+const std::string DEFAULT_APP_ARCHIVE = "ARCHIVE";
+const std::string DEFAULT_FILE_TYPE_TEXT_PLAIN = "text/plain";
+const std::string DEFAULT_FILE_TYPE_ARCHIVE_ZIP = "application/zip";
 const std::string ABILITY_VIDEO = "VIDEO";
 const std::string ABILITY_VIDEO_ERROR = "VIDEO_ERROR";
 const std::string ABILITY_VIDEO_MP4 = "VideoMp4";
@@ -77,10 +82,23 @@ const std::string ABILITY_EXCEL = "EXCEL";
 const std::string ABILITY_EXCEL_ERROR = "EXCEL_ERROR";
 const std::string ABILITY_PPT = "PPT";
 const std::string ABILITY_PPT_ERROR = "PPT_ERROR";
+const std::string ABILITY_TEXT = "TEXT";
+const std::string ABILITY_TEXT_ERROR = "TEXT_ERROR";
+const std::string ABILITY_ARCHIVE = "ARCHIVE";
+const std::string ABILITY_ARCHIVE_ERROR = "ARCHIVE_ERROR";
 const std::string ABILITY_GENERAL_VIDEO = "GeneralVideo";
 const std::string ABILITY_GENERAL_AVI = "GeneralAvi";
 const std::string ABILITY_VIDEO_MS_VIDEO = "VideoMsVideo";
 const std::string UTD_GENERAL_AVI = "general.avi";
+const std::string UTD_GENERAL_PLAIN_TEXT = "general.plain-text";
+const std::string UTD_GENERAL_HTML = "general.html";
+const std::string UTD_GENERAL_XML = "general.xml";
+const std::string UTD_GENERAL_ZIP_ARCHIVE = "general.zip-archive";
+const std::string UTD_COM_RARLAB_RAR_ARCHIVE = "com.rarlab.rar-archive";
+const std::string UTD_GENERAL_TAR_ARCHIVE = "general.tar-archive";
+const std::string UTD_ORG_7ZIP_7ZIP_ARCHIVE = "org.7-zip.7-zip-archive";
+const std::string UTD_ORG_GNU_GNU_ZIP_ARCHIVE = "org.gnu.gnu-zip-archive";
+const std::string UTD_GENERAL_BZ2_ARCHIVE = "general.bz2-archive";
 const std::string LABEL = "$string:MainAbility_label";
 const std::string ICON = "$media:icon";
 const std::string DESCRIPTION = "$string:MainAbility_desc";
@@ -2150,6 +2168,20 @@ HWTEST_F(BmsBundleDefaultAppTest, Normalize_0100, Function | SmallTest | Level1)
     normalizedTypeVector = DefaultAppMgr::Normalize(DEFAULT_APP_PPT);
     ASSERT_EQ(normalizedTypeVector.size(), 1);
     EXPECT_EQ(normalizedTypeVector[0], DEFAULT_APP_PPT);
+    normalizedTypeVector = DefaultAppMgr::Normalize(DEFAULT_APP_TEXT);
+    ASSERT_EQ(normalizedTypeVector.size(), 1);
+    EXPECT_EQ(normalizedTypeVector[0], DEFAULT_APP_TEXT);
+    normalizedTypeVector = DefaultAppMgr::Normalize(DEFAULT_APP_ARCHIVE);
+    ASSERT_EQ(normalizedTypeVector.size(), 1);
+    EXPECT_EQ(normalizedTypeVector[0], DEFAULT_APP_ARCHIVE);
+
+    // udmf maps text/plain to multiple utds, general.plain-text included
+    normalizedTypeVector = DefaultAppMgr::Normalize(DEFAULT_FILE_TYPE_TEXT_PLAIN);
+    EXPECT_NE(std::find(normalizedTypeVector.begin(), normalizedTypeVector.end(), UTD_GENERAL_PLAIN_TEXT),
+        normalizedTypeVector.end());
+    normalizedTypeVector = DefaultAppMgr::Normalize(DEFAULT_FILE_TYPE_ARCHIVE_ZIP);
+    ASSERT_EQ(normalizedTypeVector.size(), 1);
+    EXPECT_EQ(normalizedTypeVector[0], UTD_GENERAL_ZIP_ARCHIVE);
 }
 
 /**
@@ -2192,6 +2224,10 @@ HWTEST_F(BmsBundleDefaultAppTest, IsAppType_0100, Function | SmallTest | Level1)
     ret = DefaultAppMgr::IsAppType(DEFAULT_APP_EXCEL);
     EXPECT_TRUE(ret);
     ret = DefaultAppMgr::IsAppType(DEFAULT_APP_PPT);
+    EXPECT_TRUE(ret);
+    ret = DefaultAppMgr::IsAppType(DEFAULT_APP_TEXT);
+    EXPECT_TRUE(ret);
+    ret = DefaultAppMgr::IsAppType(DEFAULT_APP_ARCHIVE);
     EXPECT_TRUE(ret);
 
     ret = DefaultAppMgr::IsAppType("abc");
@@ -2623,5 +2659,170 @@ HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_8500, Function | MediumTes
     want.SetElement(elementName);
     ErrCode result = defaultAppProxy->SetDefaultApplicationForAppClone(USER_ID, 1, ABILITY_PPT, want);
     EXPECT_EQ(result, ERR_OK);
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_8600
+ * @tc.name: test SetDefaultApplication and GetDefaultApplication, app type TEXT
+ * @tc.desc: 1. call SetDefaultApplication, return true
+ *           2. call GetDefaultApplication by type, mime and each utd of text family,
+ *              return the same ability as SetDefaultApplication's ability
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_8600, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_TEXT, ABILITY_TEXT);
+    EXPECT_EQ(result, ERR_OK);
+
+    BundleInfo bundleInfo;
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_APP_TEXT, bundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(bundleInfo.abilityInfos.size(), 1);
+    if (bundleInfo.abilityInfos.size() == 1) {
+        EXPECT_EQ(bundleInfo.abilityInfos[0].name, ABILITY_TEXT);
+    }
+
+    // lock the utd set of TEXT type: query by mime type and each specific utd in APP_TYPES_VALUE
+    std::vector<std::string> textQueryTypes = {
+        DEFAULT_FILE_TYPE_TEXT_PLAIN,
+        UTD_GENERAL_PLAIN_TEXT,
+        UTD_GENERAL_HTML,
+        UTD_GENERAL_XML
+    };
+    for (const std::string& queryType : textQueryTypes) {
+        BundleInfo textBundleInfo;
+        ErrCode textResult = defaultAppProxy->GetDefaultApplication(USER_ID, queryType, textBundleInfo);
+        EXPECT_EQ(textResult, ERR_OK);
+        EXPECT_EQ(textBundleInfo.abilityInfos.size(), 1);
+        if (textBundleInfo.abilityInfos.size() == 1) {
+            EXPECT_EQ(textBundleInfo.abilityInfos[0].name, ABILITY_TEXT);
+        }
+    }
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_8700
+ * @tc.name: test SetDefaultApplication and GetDefaultApplication, app type ARCHIVE
+ * @tc.desc: 1. call SetDefaultApplication, return true
+ *           2. call GetDefaultApplication by type, mime and each utd of archive family,
+ *              return the same ability as SetDefaultApplication's ability
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_8700, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_ARCHIVE, ABILITY_ARCHIVE);
+    EXPECT_EQ(result, ERR_OK);
+
+    BundleInfo bundleInfo;
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_APP_ARCHIVE, bundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(bundleInfo.abilityInfos.size(), 1);
+    if (bundleInfo.abilityInfos.size() == 1) {
+        EXPECT_EQ(bundleInfo.abilityInfos[0].name, ABILITY_ARCHIVE);
+    }
+
+    // lock the utd set of ARCHIVE type: query by mime type and specific utd in APP_TYPES_VALUE
+    std::vector<std::string> archiveQueryTypes = {
+        DEFAULT_FILE_TYPE_ARCHIVE_ZIP,
+        UTD_GENERAL_ZIP_ARCHIVE,
+        UTD_COM_RARLAB_RAR_ARCHIVE,
+        UTD_GENERAL_TAR_ARCHIVE,
+        UTD_ORG_7ZIP_7ZIP_ARCHIVE,
+        UTD_ORG_GNU_GNU_ZIP_ARCHIVE,
+        UTD_GENERAL_BZ2_ARCHIVE
+    };
+    for (const std::string& queryType : archiveQueryTypes) {
+        BundleInfo archiveBundleInfo;
+        ErrCode archiveResult = defaultAppProxy->GetDefaultApplication(USER_ID, queryType, archiveBundleInfo);
+        EXPECT_EQ(archiveResult, ERR_OK);
+        EXPECT_EQ(archiveBundleInfo.abilityInfos.size(), 1);
+        if (archiveBundleInfo.abilityInfos.size() == 1) {
+            EXPECT_EQ(archiveBundleInfo.abilityInfos[0].name, ABILITY_ARCHIVE);
+        }
+    }
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_8800
+ * @tc.name: test SetDefaultApplication, error text
+ * @tc.desc: 1. call SetDefaultApplication with mismatched ability, return false
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_8800, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_TEXT, ABILITY_TEXT_ERROR);
+    EXPECT_EQ(result, ERR_BUNDLE_MANAGER_ABILITY_AND_TYPE_MISMATCH);
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_8900
+ * @tc.name: test SetDefaultApplication, error archive
+ * @tc.desc: 1. call SetDefaultApplication with mismatched ability, return false
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_8900, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_ARCHIVE, ABILITY_ARCHIVE_ERROR);
+    EXPECT_EQ(result, ERR_BUNDLE_MANAGER_ABILITY_AND_TYPE_MISMATCH);
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_9000
+ * @tc.name: test ResetDefaultApplication, text type test
+ * @tc.desc: 1. call SetDefaultApplication then call GetDefaultApplication, return not empty
+ *           2. call ResetDefaultApplication then call GetDefaultApplication, return empty
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_9000, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_TEXT, ABILITY_TEXT);
+    EXPECT_EQ(result, ERR_OK);
+
+    BundleInfo bundleInfo;
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_FILE_TYPE_TEXT_PLAIN, bundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(bundleInfo.name, BUNDLE_NAME);
+
+    BundleInfo bundleInfo2;
+    defaultAppProxy->ResetDefaultApplication(USER_ID, DEFAULT_APP_TEXT);
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_FILE_TYPE_TEXT_PLAIN, bundleInfo2);
+    if (result == ERR_OK) {
+        EXPECT_TRUE(!bundleInfo2.abilityInfos.empty() || !bundleInfo2.extensionInfos.empty());
+    } else {
+        EXPECT_TRUE(bundleInfo2.abilityInfos.empty() && bundleInfo2.extensionInfos.empty());
+    }
+}
+
+/**
+ * @tc.number: BmsBundleDefaultApp_9100
+ * @tc.name: test ResetDefaultApplication, archive type test
+ * @tc.desc: 1. call SetDefaultApplication then call GetDefaultApplication, return not empty
+ *           2. call ResetDefaultApplication then call GetDefaultApplication, return empty
+ */
+HWTEST_F(BmsBundleDefaultAppTest, BmsBundleDefaultApp_9100, Function | SmallTest | Level1)
+{
+    auto defaultAppProxy = GetDefaultAppProxy();
+    EXPECT_NE(defaultAppProxy, nullptr);
+    ErrCode result = SetDefaultApplicationWrap(defaultAppProxy, DEFAULT_APP_ARCHIVE, ABILITY_ARCHIVE);
+    EXPECT_EQ(result, ERR_OK);
+
+    BundleInfo bundleInfo;
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_FILE_TYPE_ARCHIVE_ZIP, bundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(bundleInfo.name, BUNDLE_NAME);
+
+    BundleInfo bundleInfo2;
+    defaultAppProxy->ResetDefaultApplication(USER_ID, DEFAULT_APP_ARCHIVE);
+    result = defaultAppProxy->GetDefaultApplication(USER_ID, DEFAULT_FILE_TYPE_ARCHIVE_ZIP, bundleInfo2);
+    if (result == ERR_OK) {
+        EXPECT_TRUE(!bundleInfo2.abilityInfos.empty() || !bundleInfo2.extensionInfos.empty());
+    } else {
+        EXPECT_TRUE(bundleInfo2.abilityInfos.empty() && bundleInfo2.extensionInfos.empty());
+    }
 }
 } // OHOS

@@ -391,7 +391,9 @@ const std::unordered_map<std::string, std::string> TYPE_MAPPING = {
     {"Word Viewer", "WORD"},
     {"Excel Viewer", "EXCEL"},
     {"PPT Viewer", "PPT"},
-    {"Email", "EMAIL"}
+    {"Email", "EMAIL"},
+    {"Text Viewer", "TEXT"},
+    {"Archive Viewer", "ARCHIVE"}
 };
 constexpr const char* IS_DEFAULT_APPLICATION = "IsDefaultApplication";
 constexpr const char* IS_DEFAULT_APPLICATION_SYNC = "IsDefaultApplicationSync";

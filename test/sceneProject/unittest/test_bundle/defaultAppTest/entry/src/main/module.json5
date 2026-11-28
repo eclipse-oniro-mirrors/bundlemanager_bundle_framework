@@ -422,6 +422,121 @@
         "exported": true
       },
       {
+        "name": "TEXT",
+        "srcEntry": "./ets/MainAbility/MainAbility.ts",
+        "description": "$string:MainAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:MainAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:icon",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "type": "general.plain-text"
+              },
+              {
+                "type": "general.source-code"
+              },
+              {
+                "type": "general.html"
+              },
+              {
+                "type": "general.xml"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "TEXT_ERROR",
+        "srcEntry": "./ets/MainAbility/MainAbility.ts",
+        "description": "$string:MainAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:MainAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:icon",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "type": "video/mp4"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ARCHIVE",
+        "srcEntry": "./ets/MainAbility/MainAbility.ts",
+        "description": "$string:MainAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:MainAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:icon",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "type": "general.archive"
+              },
+              {
+                "type": "general.zip-archive"
+              },
+              {
+                "type": "com.rarlab.rar-archive"
+              },
+              {
+                "type": "general.tar-archive"
+              },
+              {
+                "type": "org.7-zip.7-zip-archive"
+              },
+              {
+                "type": "org.gnu.gnu-zip-archive"
+              },
+              {
+                "type": "general.bz2-archive"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ARCHIVE_ERROR",
+        "srcEntry": "./ets/MainAbility/MainAbility.ts",
+        "description": "$string:MainAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:MainAbility_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:icon",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "type": "image/png"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "name": "ImagePng",
         "srcEntry": "./ets/MainAbility/MainAbility.ts",
         "description": "$string:MainAbility_desc",
