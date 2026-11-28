@@ -3108,7 +3108,7 @@ HWTEST_F(BmsDualModeInstallTest, UpdateAppCategoryAndPersist_TempPersistSuccess_
 // the mock; RefreshHandler is process-lifetime; each case clears the process-global marker key.
 
 namespace {
-const std::string STOCK_CATEGORY_MARKER = "dualModeStockCategoryRefreshed";
+const std::string STOCK_CATEGORY_MARKER = "dualModeStockCategoryRefreshedV2";
 const int64_t REFRESH_WAIT_MS = 5000;      // generous poll deadline for the detached thread
 const int64_t REFRESH_SETTLE_MS = 500;     // bounded wait on the "must NOT run" paths
 

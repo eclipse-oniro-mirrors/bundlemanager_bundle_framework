@@ -131,7 +131,7 @@ const std::vector<std::string> FINGERPRINTS = {
     "const.comp.hl.product_base_version.real"
 };
 constexpr const char* OTA_FLAG = "otaFlag";
-constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshed";
+constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshedV2";
 // pre bundle profile
 constexpr const char* DEFAULT_PRE_BUNDLE_ROOT_DIR = "/system";
 constexpr const char* MODULE_UPDATE_PRODUCT_SUFFIX = "/etc/app/module_update";
