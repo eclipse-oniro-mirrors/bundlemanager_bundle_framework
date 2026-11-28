@@ -6137,16 +6137,25 @@ template<typename T>
 ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
     MessageParcel &reply, std::vector<T> &parcelableInfos)
 {
-    size_t dataSize = static_cast<size_t>(reply.ReadInt32());
+    int32_t rawDataSize = reply.ReadInt32();
+    if (rawDataSize < 0) {
+        APP_LOGE("Invalid data size %{public}d", rawDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    size_t dataSize = static_cast<size_t>(rawDataSize);
     if (dataSize == 0) {
         APP_LOGW("Parcel no data");
         return ERR_OK;
+    }
+    if (dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("Data size too large %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
 
     void *buffer = nullptr;
     if (dataSize > MAX_IPC_REWDATA_SIZE) {
         APP_LOGI("dataSize is too large, use ashmem");
-        if (GetParcelInfoFromAshMem(reply, buffer) != ERR_OK) {
+        if (GetParcelInfoFromAshMem(reply, dataSize, buffer) != ERR_OK) {
             APP_LOGE("read data from ashmem fail, length %{public}zu", dataSize);
             return ERR_APPEXECFWK_PARCEL_ERROR;
         }
@@ -6159,6 +6168,10 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     MessageParcel tempParcel;
     if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
+        // ParseFrom failed means the buffer ownership is NOT transferred to tempParcel,
+        // free it here to avoid memory leak
+        free(buffer);
+        buffer = nullptr;
         APP_LOGE("Fail to ParseFrom");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
@@ -6176,6 +6189,19 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     return ERR_OK;
 }
+
+// Explicit instantiation for BundleInfo: required because unit tests in a separate
+// translation unit call InnerGetVectorFromParcelIntelligent<BundleInfo> directly.
+// The BundleStorageStats and StringParcelable instantiations are likewise explicitly
+// instantiated so that the unit tests (a separate translation unit) can drive every
+// instantiation's branches directly. This is a testability-only change; runtime
+// behavior is unchanged.
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleInfo>(
+    MessageParcel &reply, std::vector<BundleInfo> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleStorageStats>(
+    MessageParcel &reply, std::vector<BundleStorageStats> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<StringParcelable>(
+    MessageParcel &reply, std::vector<StringParcelable> &parcelableInfos);
 
 bool BundleMgrProxy::SendTransactCmd(BundleMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply)
 {
@@ -7844,8 +7870,12 @@ ErrCode BundleMgrProxy::UnregisterPluginEventCallback(const sptr<IBundleEventCal
     return reply.ReadInt32();
 }
 
-ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&data)
+ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data)
 {
+    if (dataSize == 0 || dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("failed due to wrong data size: %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
     sptr<Ashmem> ashMem = reply.ReadAshmem();
     if (ashMem == nullptr) {
         APP_LOGE("Ashmem is nullptr");
@@ -7857,8 +7887,13 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t ashMemSize = ashMem->GetAshmemSize();
-    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM)) {
-        APP_LOGE("failed due to wrong size: %{public}d", ashMemSize);
+    // Forward compatibility: the server is allowed to allocate an ashmem larger than dataSize
+    // (for example, a page-aligned or capacity-rounded allocation). Only require
+    // ashMemSize >= dataSize and copy exactly dataSize bytes; an ashmem smaller than dataSize
+    // is rejected to prevent an out-of-bounds read.
+    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM) ||
+        static_cast<size_t>(ashMemSize) < dataSize) {
+        APP_LOGE("failed due to wrong size: %{public}d, expect at least %{public}zu", ashMemSize, dataSize);
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t offset = 0;
@@ -7867,12 +7902,12 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         APP_LOGE("ashDataPtr is nullptr");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    data = malloc(ashMemSize);
+    data = malloc(dataSize);
     if (data == nullptr) {
         APP_LOGE("failed due to malloc data failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    if (memcpy_s(data, ashMemSize, ashDataPtr, ashMemSize) != EOK) {
+    if (memcpy_s(data, dataSize, ashDataPtr, dataSize) != EOK) {
         free(data);
         data = nullptr;
         APP_LOGE("failed due to memcpy_s failed");

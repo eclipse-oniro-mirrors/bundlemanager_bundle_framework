@@ -1670,7 +1670,7 @@ private:
     template<typename T>
     ErrCode WriteVectorToParcel(const std::vector<T> &parcelVector, MessageParcel &reply);
 
-    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, void *&data);
+    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data);
 
     static void StopCache();
 };
