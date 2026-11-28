@@ -83,7 +83,7 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
     nlohmann::json defaultApps = nlohmann::json::array();
     ErrCode defaultAppRet = ERR_OK;
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
-    defaultAppRet = BackupDefaultApps(defaultApps);
+    defaultAppRet = BackupDefaultApps(activeUserId, defaultApps);
     if (defaultAppRet != ERR_OK) {
         APP_LOGE("Backup default apps failed, err is %{public}d", defaultAppRet);
     }
@@ -145,7 +145,8 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
     ErrCode defaultAppRet = ERR_OK;
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
     if (jsonObject.contains(ServiceConstants::BACKUP_DEFAULT_APPS_KEY)) {
-        defaultAppRet = RestoreDefaultApps(jsonObject.at(ServiceConstants::BACKUP_DEFAULT_APPS_KEY));
+        int32_t activeUserId = AccountHelper::GetCurrentActiveUserId();
+        defaultAppRet = RestoreDefaultApps(activeUserId, jsonObject.at(ServiceConstants::BACKUP_DEFAULT_APPS_KEY));
     }
 #endif
     ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : defaultAppRet);
@@ -218,9 +219,8 @@ nlohmann::json BundleBackupService::FilterCertsByCurrentUser(
 }
 
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
-ErrCode BundleBackupService::BackupDefaultApps(nlohmann::json &defaultApps) const
+ErrCode BundleBackupService::BackupDefaultApps(int32_t activeUserId, nlohmann::json &defaultApps) const
 {
-    int32_t activeUserId = AccountHelper::GetCurrentActiveUserId();
     if (activeUserId == Constants::INVALID_USERID) {
         // Fail the segment instead of producing a backup without default apps.
         APP_LOGE("get current active userId failed, skip default app backup");
@@ -244,13 +244,12 @@ ErrCode BundleBackupService::BackupDefaultApps(nlohmann::json &defaultApps) cons
     return ERR_OK;
 }
 
-ErrCode BundleBackupService::RestoreDefaultApps(const nlohmann::json &defaultApps) const
+ErrCode BundleBackupService::RestoreDefaultApps(int32_t activeUserId, const nlohmann::json &defaultApps) const
 {
     if (!defaultApps.is_array()) {
         APP_LOGE("Invalid default apps json structure, not an array");
         return ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE;
     }
-    int32_t activeUserId = AccountHelper::GetCurrentActiveUserId();
     if (activeUserId == Constants::INVALID_USERID) {
         APP_LOGE("get current active userId failed, skip default app restore");
         return ERR_APPEXECFWK_BACKUP_INVALID_PARAMETER;
