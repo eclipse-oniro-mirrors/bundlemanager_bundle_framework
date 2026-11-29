@@ -44,6 +44,7 @@ constexpr const char* CLONE_MAX_COUNT_PARAM = "const.bms.appCloneMaxCount";
 constexpr int32_t CLONE_APP_INDEX_MAX_DEFAULT = 5;
 constexpr int64_t ONE_GB = 1024 * 1024 * 1024;
 constexpr int64_t MAX_HAP_SIZE = ONE_GB * 4;  // 4GB
+constexpr int64_t MAX_PACKAGE_SIZE = ONE_GB * 200;
 constexpr int32_t PATH_MAX_SIZE = 4096;
 const char FILE_SEPARATOR_CHAR = '/';
 constexpr uint8_t MAX_HAP_NUMBER = 128;
@@ -77,7 +78,9 @@ bool BundleFileUtil::CheckFilePath(const std::string &bundlePath, std::string &r
         APP_LOGE("access failed path: %{public}s errno %{public}d", realPath.c_str(), errno);
         return false;
     }
-    if (!CheckFileSize(realPath, MAX_HAP_SIZE)) {
+    const bool isPackage = CheckFileType(bundlePath, INSTALL_FILE_SUFFIX) ||
+        CheckFileType(bundlePath, HSP_FILE_SUFFIX) || CheckFileType(bundlePath, APP_FILE_SUFFIX);
+    if (!CheckFileSize(realPath, isPackage ? MAX_PACKAGE_SIZE : MAX_HAP_SIZE)) {
         APP_LOGE("path is not a regular file or file size is too large");
         return false;
     }

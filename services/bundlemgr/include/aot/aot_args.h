@@ -23,8 +23,8 @@ namespace OHOS {
 namespace AppExecFwk {
 struct HspInfo : public Parcelable {
     uint32_t versionCode = 0;
-    uint32_t offset = 0;
-    uint32_t length = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
     std::string bundleName;
     std::string moduleName;
     std::string hapPath;
@@ -40,8 +40,8 @@ struct AOTArgs : public Parcelable {
     uint8_t bundleType = 0;
     uint8_t triggerType = ServiceConstants::AOT_TRIGGER_IDLE;
     uint32_t staticAndHybridModuleCnt = 0;
-    uint32_t offset = 0;
-    uint32_t length = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
     uint32_t isEncryptedBundle = 0;
     uint32_t isScreenOff = 0;
     uint32_t isEnableBaselinePgo = 0;

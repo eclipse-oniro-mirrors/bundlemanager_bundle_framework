@@ -16,6 +16,13 @@
 #include "zip_file.h"
 
 #include <ostream>
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <sys/stat.h>
+#include <utility>
 
 #include "app_log_wrapper.h"
 #include "bundle_service_constants.h"
@@ -25,6 +32,7 @@ namespace OHOS {
 namespace AppExecFwk {
 namespace {
 constexpr uint32_t MAX_FILE_PATH = 4096;
+constexpr uint64_t MAX_ZIP64_ENTRIES = 655350;
 constexpr uint32_t UNZIP_BUFFER_SIZE = 1024;
 constexpr uint32_t UNZIP_BUF_IN_LEN = 160 * UNZIP_BUFFER_SIZE;   // in  buffer length: 160KB
 constexpr uint32_t UNZIP_BUF_OUT_LEN = 320 * UNZIP_BUFFER_SIZE;  // out buffer length: 320KB
@@ -34,7 +42,303 @@ constexpr uint32_t EOCD_SIGNATURE = 0x06054b50;
 constexpr uint32_t DATA_DESC_SIGNATURE = 0x08074b50;
 constexpr uint32_t FLAG_DATA_DESC = 0x8;
 constexpr size_t FILE_READ_COUNT = 1;
-constexpr uint8_t INFLATE_ERROR_TIMES = 5;
+// A descriptor stores compressed and uncompressed size fields of equal width.
+constexpr size_t ZIP_DESCRIPTOR_SIZE_FIELD_COUNT = 2;
+
+constexpr uint32_t ZIP64_EOCD_SIGNATURE = 0x06064b50;
+constexpr uint32_t ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
+constexpr uint16_t ZIP64_EXTRA_ID = 0x0001;
+constexpr uint32_t ZIP32_SENTINEL = UINT32_MAX;
+constexpr uint16_t ZIP16_SENTINEL = UINT16_MAX;
+constexpr size_t ZIP_BYTE_BITS = 8;
+// Extra fields start with a uint16_t tag and a uint16_t payload length.
+constexpr size_t ZIP_EXTRA_HEADER_SIZE = sizeof(uint16_t) + sizeof(uint16_t);
+// The ZIP64 record size excludes the signature and the record-size field itself.
+constexpr size_t ZIP64_EOCD_HEADER_SIZE = sizeof(uint32_t) + sizeof(uint64_t);
+
+struct __attribute__((packed)) Zip64EndDirLocator {
+    uint32_t signature = 0;
+    uint32_t numDiskWithZip64EndDir = 0;
+    uint64_t offset = 0;
+    uint32_t totalDisks = 0;
+};
+
+struct __attribute__((packed)) Zip64EndDir {
+    uint32_t signature = 0;
+    uint64_t sizeOfZip64EndDir = 0;
+    uint16_t versionMade = 0;
+    uint16_t versionNeeded = 0;
+    uint32_t numDisk = 0;
+    uint32_t startDiskofCentralDir = 0;
+    uint64_t totalEntriesInThisDisk = 0;
+    uint64_t totalEntries = 0;
+    uint64_t sizeOfCentralDir = 0;
+    uint64_t offset = 0;
+};
+
+bool SeekFile(FILE *file, uint64_t offset)
+{
+    return offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max()) &&
+        fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0;
+}
+
+bool ReadZip64Value(const std::vector<uint8_t> &extra, size_t &cursor, size_t end, bool needed, uint64_t &value)
+{
+    if (!needed) {
+        return true;
+    }
+    if (end - cursor < sizeof(value)) {
+        return false;
+    }
+    value = 0;
+    for (size_t i = 0; i < sizeof(value); ++i) {
+        value |= static_cast<uint64_t>(extra[cursor++]) << (ZIP_BYTE_BITS * i);
+    }
+    return true;
+}
+
+bool IsZeroPadding(const std::vector<uint8_t> &extra, size_t pos)
+{
+    if (!std::all_of(extra.begin() + pos, extra.end(), [](uint8_t byte) { return byte == 0; })) {
+        APP_LOGE("ZIP64 extra has an incomplete header at byte %{public}zu", pos);
+        return false;
+    }
+    return true;
+}
+
+// ZIP on-disk fields retain their format widths. Only the normalized values are 64 bit.
+bool ReadZip64Extra(const std::vector<uint8_t> &extra, bool needUncompressed, bool needCompressed,
+    bool needOffset, bool needDisk, ZipEntry &entry, bool local = false)
+{
+    bool found = false;
+    size_t pos = 0;
+    while (pos < extra.size()) {
+        if (extra.size() - pos < ZIP_EXTRA_HEADER_SIZE) {
+            if (!IsZeroPadding(extra, pos)) {
+                return false;
+            }
+            break;
+        }
+        uint16_t id = extra[pos] | (static_cast<uint16_t>(extra[pos + 1]) << ZIP_BYTE_BITS);
+        const size_t sizePos = pos + sizeof(id);
+        uint16_t size = extra[sizePos] | (static_cast<uint16_t>(extra[sizePos + 1]) << ZIP_BYTE_BITS);
+        pos += ZIP_EXTRA_HEADER_SIZE;
+        if (size > extra.size() - pos) {
+            APP_LOGE("ZIP64 extra field extends past its declared range at byte %{public}zu", pos);
+            return false;
+        }
+        if (id != ZIP64_EXTRA_ID) {
+            pos += size;
+            continue;
+        }
+        if (found) {
+            APP_LOGE("duplicate ZIP64 extra field");
+            return false;
+        }
+        found = true;
+        size_t cursor = pos;
+        size_t end = pos + size;
+        // Unlike central extra fields, a local ZIP64 field must contain both sizes.
+        if (!ReadZip64Value(extra, cursor, end, needUncompressed || local, entry.uncompressedSize) ||
+            !ReadZip64Value(extra, cursor, end, needCompressed || local, entry.compressedSize) ||
+            !ReadZip64Value(extra, cursor, end, needOffset, entry.localHeaderOffset)) {
+            APP_LOGE("ZIP64 extra is missing a required size or offset at byte %{public}zu", pos);
+            return false;
+        }
+        if (needDisk && (end - cursor < sizeof(uint32_t) ||
+            !std::all_of(extra.begin() + cursor, extra.begin() + cursor + sizeof(uint32_t), [](uint8_t byte) {
+                return byte == 0;
+            }))) {
+            APP_LOGE("ZIP64 extra has an invalid disk number at byte %{public}zu", cursor);
+            return false;
+        }
+        pos += size;
+    }
+    return found || !(needUncompressed || needCompressed || needOffset || needDisk);
+}
+
+bool CheckEndDirectory(const EndDir &endDir)
+{
+    return endDir.signature == EOCD_SIGNATURE && endDir.commentLen == 0 && endDir.numDisk == 0 &&
+        endDir.startDiskOfCentralDir == 0 && endDir.totalEntriesInThisDisk == endDir.totalEntries;
+}
+
+bool ReadZip64EndRecord(FILE *file, uint64_t start, uint64_t locatorOffset,
+    const Zip64EndDirLocator &locator, Zip64EndDir &record)
+{
+    if (locator.numDiskWithZip64EndDir != 0 || locator.totalDisks != 1 || locator.offset > locatorOffset ||
+        locatorOffset - locator.offset < sizeof(record) || !SeekFile(file, start + locator.offset) ||
+        fread(&record, sizeof(record), 1, file) != 1) {
+        APP_LOGE("invalid ZIP64 locator or failed reading end record at offset %{public}llu",
+            static_cast<unsigned long long>(locator.offset));
+        return false;
+    }
+    if (record.signature != ZIP64_EOCD_SIGNATURE ||
+        record.sizeOfZip64EndDir < sizeof(record) - ZIP64_EOCD_HEADER_SIZE ||
+        record.sizeOfZip64EndDir != locatorOffset - locator.offset - ZIP64_EOCD_HEADER_SIZE ||
+        record.numDisk != 0 || record.startDiskofCentralDir != 0 ||
+        record.totalEntriesInThisDisk != record.totalEntries) {
+        APP_LOGE("invalid ZIP64 end record at offset %{public}llu, signature=%{public}x, size=%{public}llu",
+            static_cast<unsigned long long>(locator.offset), record.signature,
+            static_cast<unsigned long long>(record.sizeOfZip64EndDir));
+        return false;
+    }
+    return true;
+}
+
+bool CheckZip64DirectoryAgreement(const EndDir &endDir, const Zip64EndDir &record)
+{
+    return (endDir.offset == ZIP32_SENTINEL || endDir.offset == record.offset) &&
+        (endDir.sizeOfCentralDir == ZIP32_SENTINEL || endDir.sizeOfCentralDir == record.sizeOfCentralDir) &&
+        (endDir.totalEntries == ZIP16_SENTINEL || endDir.totalEntries == record.totalEntries);
+}
+
+bool MatchDataDescriptor(FILE *file, uint64_t pos, uint64_t limit, size_t sizeBytes, const ZipEntry &zipEntry)
+{
+    uint32_t crc = 0;
+    uint64_t compressedSize = 0;
+    uint64_t uncompressedSize = 0;
+    if (pos > limit || limit - pos < sizeof(crc) + sizeBytes * ZIP_DESCRIPTOR_SIZE_FIELD_COUNT ||
+        !SeekFile(file, pos)) {
+        return false;
+    }
+    return fread(&crc, sizeof(crc), 1, file) == 1 &&
+        fread(&compressedSize, sizeBytes, 1, file) == 1 &&
+        fread(&uncompressedSize, sizeBytes, 1, file) == 1 && crc == zipEntry.crc &&
+        compressedSize == zipEntry.compressedSize && uncompressedSize == zipEntry.uncompressedSize;
+}
+
+bool CheckStreamingDescriptor(FILE *file, uint64_t pos, uint64_t limit, bool zip64Sizes, const ZipEntry &zipEntry)
+{
+    uint32_t first = 0;
+    if (pos > limit || limit - pos < sizeof(first) || !SeekFile(file, pos) ||
+        fread(&first, sizeof(first), 1, file) != 1) {
+        return false;
+    }
+    size_t sizeBytes = zip64Sizes ? sizeof(uint64_t) : sizeof(uint32_t);
+    // The optional signature can also be the CRC of an unsigned descriptor.
+    return MatchDataDescriptor(file, pos, limit, sizeBytes, zipEntry) ||
+        (first == DATA_DESC_SIGNATURE && MatchDataDescriptor(file, pos + sizeof(first), limit, sizeBytes, zipEntry));
+}
+
+bool CheckLocalFileName(FILE *file, uint16_t nameSize, const std::string &expectedName)
+{
+    std::string fileName;
+    fileName.reserve(MAX_FILE_PATH);
+    fileName.resize(MAX_FILE_PATH - 1);
+    size_t fileLength = (nameSize >= MAX_FILE_PATH) ? (MAX_FILE_PATH - 1) : nameSize;
+    if (fileLength != expectedName.length()) {
+        APP_LOGE("check local header file name size failed");
+        return false;
+    }
+    if (fread(&(fileName[0]), fileLength, FILE_READ_COUNT, file) != FILE_READ_COUNT) {
+        APP_LOGE("check local header read file name failed, error: %{public}d", errno);
+        return false;
+    }
+    fileName.resize(fileLength);
+    if (expectedName != fileName) {
+        APP_LOGE("check local header file name corrupted");
+        return false;
+    }
+    return true;
+}
+
+bool ReadInflateInput(FILE *file, z_stream &zstream, BytePtr buffer, uint64_t &remaining)
+{
+    if (zstream.avail_in != 0 || remaining == 0) {
+        return true;
+    }
+    size_t count = static_cast<size_t>(std::min<uint64_t>(remaining, UNZIP_BUF_IN_LEN));
+    size_t actual = fread(buffer, 1, count, file);
+    if (actual != count) {
+        int readErr = errno;
+        int streamError = ferror(file);
+        APP_LOGE("unzip inflated short read, expected=%{public}zu, actual=%{public}zu, "
+            "ferror=%{public}d, errno=%{public}d", count, actual, streamError, streamError ? readErr : 0);
+        return false;
+    }
+    remaining -= count;
+    zstream.next_in = buffer;
+    zstream.avail_in = static_cast<uInt>(count);
+    return true;
+}
+
+bool WriteInflateOutput(const ZipEntry &entry, std::ostream &dest, BytePtr buffer, size_t count,
+    uint64_t &produced, uLong &crc)
+{
+    if (count > entry.uncompressedSize - produced) {
+        APP_LOGE("unzip inflated output exceeds size, expected=%{public}llu, produced=%{public}llu, "
+            "chunk=%{public}zu", static_cast<unsigned long long>(entry.uncompressedSize),
+            static_cast<unsigned long long>(produced), count);
+        return false;
+    }
+    if (count == 0) {
+        return true;
+    }
+    dest.write(reinterpret_cast<const char *>(buffer), count);
+    if (!dest.good()) {
+        APP_LOGE("unzip inflated write failed, state=%{public}d", static_cast<int>(dest.rdstate()));
+        return false;
+    }
+    produced += count;
+    crc = crc32(crc, buffer, static_cast<uInt>(count));
+    return true;
+}
+
+bool CheckInflateResult(const ZipEntry &entry, const z_stream &zstream, uint64_t remaining,
+    uint64_t produced, uLong crc)
+{
+    if (remaining != 0 || zstream.avail_in != 0) {
+        APP_LOGE("unzip inflated compressed size mismatch, unread=%{public}llu, unused=%{public}u",
+            static_cast<unsigned long long>(remaining), zstream.avail_in);
+        return false;
+    }
+    if (produced != entry.uncompressedSize) {
+        APP_LOGE("unzip inflated output size mismatch, expected=%{public}llu, actual=%{public}llu",
+            static_cast<unsigned long long>(entry.uncompressedSize), static_cast<unsigned long long>(produced));
+        return false;
+    }
+    if (crc != entry.crc) {
+        APP_LOGE("unzip inflated CRC mismatch, expected=%{public}u, actual=%{public}lu", entry.crc, crc);
+        return false;
+    }
+    return true;
+}
+
+bool InflateEntryData(const ZipEntry &entry, std::ostream &dest, FILE *file, z_stream &zstream,
+    BytePtr input, BytePtr output)
+{
+    uint64_t remaining = entry.compressedSize;
+    uint64_t produced = 0;
+    uLong crc = crc32(0, Z_NULL, 0);
+    int zlibErr = Z_OK;
+    while (zlibErr == Z_OK) {
+        if (!ReadInflateInput(file, zstream, input, remaining)) {
+            return false;
+        }
+        zstream.next_out = output;
+        zstream.avail_out = UNZIP_BUF_OUT_LEN;
+        uInt availableBefore = zstream.avail_in;
+        zlibErr = inflate(&zstream, Z_NO_FLUSH);
+        size_t count = UNZIP_BUF_OUT_LEN - zstream.avail_out;
+        if (!WriteInflateOutput(entry, dest, output, count, produced, crc)) {
+            return false;
+        }
+        if (zlibErr == Z_STREAM_END) {
+            return CheckInflateResult(entry, zstream, remaining, produced, crc);
+        }
+        if (zlibErr != Z_OK) {
+            APP_LOGE("unzip inflated failed, zlib code=%{public}d", zlibErr);
+            return false;
+        }
+        if (count == 0 && availableBefore == zstream.avail_in) {
+            APP_LOGE("unzip inflated made no progress, unread=%{public}llu, unused=%{public}u",
+                static_cast<unsigned long long>(remaining), zstream.avail_in);
+            return false;
+        }
+    }
+    return false;
+}
 }  // namespace
 
 ZipEntry::ZipEntry(const CentralDirEntry &centralEntry)
@@ -57,44 +361,30 @@ ZipFile::~ZipFile()
     Close();
 }
 
-void ZipFile::SetContentLocation(const ZipPos start, const size_t length)
+void ZipFile::SetContentLocation(const ZipPos start, const uint64_t length)
 {
-    APP_LOGD("set content location start position(%{public}llu), length(%{public}zu)", start, length);
+    APP_LOGD("set content location start position(%{public}llu), length(%{public}llu)",
+        static_cast<unsigned long long>(start), static_cast<unsigned long long>(length));
     fileStartPos_ = start;
     fileLength_ = length;
+    autoDetectLength_ = length == 0;
 }
 
-bool ZipFile::CheckEndDir(const EndDir &endDir) const
+bool ZipFile::ReadEndDirectory(uint64_t &eocdPos)
 {
-    size_t lenEndDir = sizeof(EndDir);
-    if (endDir.numDisk != 0) {
-        APP_LOGE("endDir.numDisk != 0");
+    if (fileLength_ < sizeof(EndDir)) {
+        APP_LOGE("ZIP is too short for an end record, size=%{public}llu",
+            static_cast<unsigned long long>(fileLength_));
         return false;
     }
-    if (endDir.signature != EOCD_SIGNATURE) {
-        APP_LOGE("endDir.signature != EOCD_SIGNATURE");
+    eocdPos = fileLength_ - sizeof(EndDir);
+    if (!SeekFile(file_, fileStartPos_ + eocdPos) || fread(&endDir_, sizeof(endDir_), 1, file_) != 1) {
+        APP_LOGE("failed reading ZIP end record at offset %{public}llu", static_cast<unsigned long long>(eocdPos));
         return false;
     }
-    if (endDir.startDiskOfCentralDir != 0) {
-        APP_LOGE("endDir.startDiskOfCentralDir != 0");
-        return false;
-    }
-    if (endDir.offset >= fileLength_) {
-        APP_LOGE("endDir.offset >= fileLength_");
-        return false;
-    }
-    if (endDir.totalEntriesInThisDisk != endDir.totalEntries) {
-        APP_LOGE("endDir.totalEntriesInThisDisk != endDir.totalEntries");
-        return false;
-    }
-    if (endDir.commentLen != 0) {
-        APP_LOGE("endDir.commentLen != 0");
-        return false;
-    }
-    if (endDir.sizeOfCentralDir > fileLength_ ||
-        endDir.offset > fileLength_ - endDir.sizeOfCentralDir ||
-        lenEndDir > fileLength_ - endDir.offset - endDir.sizeOfCentralDir) {
-        APP_LOGE("(endDir.offset + endDir.sizeOfCentralDir + lenEndDir) > fileLength_");
+    if (!CheckEndDirectory(endDir_)) {
+        APP_LOGE("invalid ZIP end record at offset %{public}llu, signature=%{public}x, comment length=%{public}u",
+            static_cast<unsigned long long>(eocdPos), endDir_.signature, endDir_.commentLen);
         return false;
     }
     return true;
@@ -102,105 +392,164 @@ bool ZipFile::CheckEndDir(const EndDir &endDir) const
 
 bool ZipFile::ParseEndDirectory()
 {
-    size_t endDirLen = sizeof(EndDir);
-    size_t endFilePos = fileStartPos_ + fileLength_;
-
-    if (fileLength_ <= endDirLen) {
-        APP_LOGE("parse EOCD file length(%{public}llu) <= end dir length(%{public}llu)", fileStartPos_, fileLength_);
+    uint64_t eocdPos = 0;
+    if (!ReadEndDirectory(eocdPos)) {
         return false;
     }
-
-    size_t eocdPos = endFilePos - endDirLen;
-    if (fseek(file_, eocdPos, SEEK_SET) != 0) {
-        APP_LOGE("locate EOCD seek failed, error: %{public}d", errno);
+    uint64_t offset = endDir_.offset;
+    centralDirSize_ = endDir_.sizeOfCentralDir;
+    totalEntries_ = endDir_.totalEntries;
+    uint64_t metadataOffset = eocdPos;
+    Zip64EndDirLocator locator {};
+    hasZip64EndDirectory_ = eocdPos >= sizeof(locator) &&
+        SeekFile(file_, fileStartPos_ + eocdPos - sizeof(locator)) &&
+        fread(&locator, sizeof(locator), 1, file_) == 1 && locator.signature == ZIP64_LOCATOR_SIGNATURE;
+    // Without a locator, exactly 65535 entries retains the legacy ZIP interpretation.
+    // ParseAllEntries verifies that all directory records are complete.
+    if (!hasZip64EndDirectory_ && (offset == ZIP32_SENTINEL || centralDirSize_ == ZIP32_SENTINEL)) {
+        APP_LOGE("ZIP end record uses ZIP64 fields without a ZIP64 locator");
         return false;
     }
-
-    if (fread(&endDir_, sizeof(EndDir), FILE_READ_COUNT, file_) != FILE_READ_COUNT) {
-        APP_LOGE("read EOCD struct failed, error: %{public}d", errno);
+    if (hasZip64EndDirectory_) {
+        Zip64EndDir record {};
+        if (!ReadZip64EndRecord(file_, fileStartPos_, eocdPos - sizeof(locator), locator, record)) {
+            return false;
+        }
+        if (!CheckZip64DirectoryAgreement(endDir_, record)) {
+            APP_LOGE("ZIP32 and ZIP64 end record directory fields disagree");
+            return false;
+        }
+        offset = record.offset;
+        centralDirSize_ = record.sizeOfCentralDir;
+        totalEntries_ = record.totalEntries;
+        metadataOffset = locator.offset;
+    }
+    if (offset > metadataOffset || centralDirSize_ > metadataOffset - offset ||
+        totalEntries_ > centralDirSize_ / sizeof(CentralDirEntry)) {
+        APP_LOGE("ZIP directory out of bounds, offset=%{public}llu, bytes=%{public}llu, entries=%{public}llu",
+            static_cast<unsigned long long>(offset), static_cast<unsigned long long>(centralDirSize_),
+            static_cast<unsigned long long>(totalEntries_));
         return false;
     }
+    if (!CheckCentralDirectoryLimits()) {
+        return false;
+    }
+    centralDirPos_ = fileStartPos_ + offset;
+    return true;
+}
 
-    centralDirPos_ = endDir_.offset + fileStartPos_;
-    APP_LOGD("parse EOCD offset(0x%{public}08x) file start position(0x%{public}08llx)", endDir_.offset, fileStartPos_);
+bool ZipFile::CheckCentralDirectoryLimits() const
+{
+    if (hasZip64EndDirectory_ && totalEntries_ > MAX_ZIP64_ENTRIES) {
+        APP_LOGE("ZIP64 central directory exceeds entry limit: %{public}llu",
+            static_cast<unsigned long long>(totalEntries_));
+        return false;
+    }
+    return true;
+}
 
-    return CheckEndDir(endDir_);
+bool ZipFile::ReadCentralEntryFields(const CentralDirEntry &directoryEntry, uint64_t currentPos,
+    ZipEntry &entry) const
+{
+    std::string fileName(directoryEntry.nameSize, '\0');
+    bool needOffset = directoryEntry.localHeaderOffset == ZIP32_SENTINEL;
+    bool needDisk = directoryEntry.diskNumStart == ZIP16_SENTINEL;
+    bool needSizes = directoryEntry.uncompressedSize == ZIP32_SENTINEL ||
+        directoryEntry.compressedSize == ZIP32_SENTINEL;
+    bool readExtra = hasZip64EndDirectory_ || needSizes || needOffset || needDisk;
+    std::vector<uint8_t> extra(readExtra ? directoryEntry.extraSize : 0);
+    if (fread(&fileName[0], 1, fileName.size(), file_) != fileName.size() || fileName.find('\0') != std::string::npos ||
+        (!extra.empty() && fread(extra.data(), 1, extra.size(), file_) != extra.size())) {
+        APP_LOGE("invalid ZIP entry name or unreadable extra at offset %{public}llu",
+            static_cast<unsigned long long>(currentPos));
+        return false;
+    }
+    entry = ZipEntry(directoryEntry);
+    entry.fileName = std::move(fileName);
+    entry.zip64Sizes = needSizes;
+    if (readExtra && !ReadZip64Extra(extra, directoryEntry.uncompressedSize == ZIP32_SENTINEL,
+        directoryEntry.compressedSize == ZIP32_SENTINEL, needOffset, needDisk, entry)) {
+        return false;
+    }
+    return true;
+}
+
+bool ZipFile::ReadCentralDirectoryEntry(uint64_t &currentPos, uint64_t &remaining, ZipEntry &entry) const
+{
+    CentralDirEntry directoryEntry {};
+    if (remaining < sizeof(directoryEntry) || !SeekFile(file_, currentPos) ||
+        fread(&directoryEntry, sizeof(directoryEntry), 1, file_) != 1) {
+        APP_LOGE("failed reading ZIP central header at offset %{public}llu",
+            static_cast<unsigned long long>(currentPos));
+        return false;
+    }
+    if (directoryEntry.signature != CENTRAL_SIGNATURE || directoryEntry.nameSize == 0 ||
+        directoryEntry.nameSize >= MAX_FILE_PATH) {
+        APP_LOGE("invalid ZIP central header at offset %{public}llu, signature=%{public}x, name length=%{public}u",
+            static_cast<unsigned long long>(currentPos), directoryEntry.signature, directoryEntry.nameSize);
+        return false;
+    }
+    uint64_t entrySize = sizeof(directoryEntry) + static_cast<uint64_t>(directoryEntry.nameSize) +
+        directoryEntry.extraSize + directoryEntry.commentSize;
+    if (entrySize > remaining ||
+        (directoryEntry.diskNumStart != 0 && directoryEntry.diskNumStart != ZIP16_SENTINEL)) {
+        APP_LOGE("invalid ZIP central entry range or disk at offset %{public}llu, disk=%{public}u",
+            static_cast<unsigned long long>(currentPos), directoryEntry.diskNumStart);
+        return false;
+    }
+    if (!ReadCentralEntryFields(directoryEntry, currentPos, entry)) {
+        return false;
+    }
+    uint64_t dataLimit = centralDirPos_ - fileStartPos_;
+    if (entry.localHeaderOffset > dataLimit || sizeof(LocalHeader) > dataLimit - entry.localHeaderOffset ||
+        entry.compressedSize > dataLimit - entry.localHeaderOffset - sizeof(LocalHeader)) {
+        APP_LOGE("ZIP local header or data out of bounds, local offset=%{public}llu, bytes=%{public}llu",
+            static_cast<unsigned long long>(entry.localHeaderOffset),
+            static_cast<unsigned long long>(entry.compressedSize));
+        return false;
+    }
+    currentPos += entrySize;
+    remaining -= entrySize;
+    return true;
 }
 
 bool ZipFile::ParseAllEntries()
 {
-    bool ret = true;
-    ZipPos currentPos = centralDirPos_;
-    CentralDirEntry directoryEntry = {0};
-
-    for (uint16_t i = 0; i < endDir_.totalEntries; i++) {
-        std::string fileName;
-        fileName.reserve(MAX_FILE_PATH);
-        fileName.resize(MAX_FILE_PATH - 1);
-
-        if (fseek(file_, currentPos, SEEK_SET) != 0) {
-            APP_LOGE("parse entry(%{public}d) seek zipEntry failed, error: %{public}d", i, errno);
-            ret = false;
-            break;
+    uint64_t currentPos = centralDirPos_;
+    uint64_t remaining = centralDirSize_;
+    for (uint64_t i = 0; i < totalEntries_; ++i) {
+        ZipEntry currentEntry;
+        if (!ReadCentralDirectoryEntry(currentPos, remaining, currentEntry)) {
+            APP_LOGE("failed parsing ZIP entry %{public}llu at offset %{public}llu",
+                static_cast<unsigned long long>(i), static_cast<unsigned long long>(currentPos));
+            return false;
         }
-
-        if (fread(&directoryEntry, sizeof(CentralDirEntry), FILE_READ_COUNT, file_) != FILE_READ_COUNT) {
-            APP_LOGE("parse entry(%{public}d) read ZipEntry failed, error: %{public}d", i, errno);
-            ret = false;
-            break;
-        }
-
-        if (directoryEntry.signature != CENTRAL_SIGNATURE) {
-            APP_LOGE("parse entry(%{public}d) check signature(0x%08x) at pos(0x%08llx) failed",
-                i,
-                directoryEntry.signature,
-                currentPos);
-            ret = false;
-            break;
-        }
-
-        size_t fileLength = (directoryEntry.nameSize >= MAX_FILE_PATH) ? (MAX_FILE_PATH - 1) : directoryEntry.nameSize;
-        if (fread(&(fileName[0]), fileLength, FILE_READ_COUNT, file_) != FILE_READ_COUNT) {
-            APP_LOGE("parse entry(%{public}d) read file name failed, error: %{public}d", i, errno);
-            ret = false;
-            break;
-        }
-        fileName.resize(fileLength);
-
-        ZipEntry currentEntry(directoryEntry);
-        currentEntry.fileName = fileName;
-        entriesMap_[fileName] = currentEntry;
-
-        currentPos += sizeof(directoryEntry);
-        currentPos += directoryEntry.nameSize + directoryEntry.extraSize + directoryEntry.commentSize;
+        entriesMap_.insert_or_assign(currentEntry.fileName, std::move(currentEntry));
     }
-
-    APP_LOGD("parse %{public}d central entries from %{private}s", endDir_.totalEntries, pathName_.c_str());
-    return ret;
+    // Legacy archives can include a digital signature or padding after their directory entries.
+    if (hasZip64EndDirectory_ && remaining != 0) {
+        APP_LOGE("ZIP64 central directory has %{public}llu trailing bytes at offset %{public}llu",
+            static_cast<unsigned long long>(remaining), static_cast<unsigned long long>(currentPos));
+        return false;
+    }
+    return true;
 }
 
-bool ZipFile::Open()
+bool ZipFile::OpenFile(std::string &realPath)
 {
-    APP_LOGD("open: %{private}s", pathName_.c_str());
-
-    if (isOpen_) {
-        APP_LOGE("has already opened");
-        return true;
-    }
-
     if (pathName_.length() > PATH_MAX) {
         APP_LOGE("path length(%{public}u) longer than max length(%{public}d)",
             static_cast<unsigned int>(pathName_.length()),
             PATH_MAX);
         return false;
     }
-    std::string realPath;
-    realPath.reserve(PATH_MAX);
-    realPath.resize(PATH_MAX - 1);
-    if (realpath(pathName_.c_str(), &(realPath[0])) == nullptr) {
+    char resolvedPath[PATH_MAX] = {};
+    if (realpath(pathName_.c_str(), resolvedPath) == nullptr) {
         APP_LOGE("transform real path: %{private}s error: %{public}d", pathName_.c_str(), errno);
         return false;
     }
+
+    realPath.assign(resolvedPath);
 
     FILE *tmpFile = fopen(realPath.c_str(), "rb");
     if (tmpFile == nullptr) {
@@ -208,50 +557,58 @@ bool ZipFile::Open()
         return false;
     }
 
-    if (fileLength_ == 0) {
-        if (fseek(tmpFile, 0, SEEK_END) != 0) {
-            APP_LOGE("file seek failed, error: %{public}d", errno);
-            fclose(tmpFile);
-            return false;
-        }
-        int64_t fileLength = ftell(tmpFile);
-        if (fileLength == -1) {
-            APP_LOGE("open file %{private}s failed", pathName_.c_str());
-            fclose(tmpFile);
-            return false;
-        }
-        fileLength_ = static_cast<ZipPos>(fileLength);
-        if (fileStartPos_ >= fileLength_) {
-            APP_LOGE("open start pos > length failed");
-            fclose(tmpFile);
-            return false;
-        }
-
-        fileLength_ -= fileStartPos_;
+    struct stat st {};
+    if (fstat(fileno(tmpFile), &st) != 0 || st.st_size < 0 ||
+        fileStartPos_ > static_cast<uint64_t>(st.st_size)) {
+        fclose(tmpFile);
+        return false;
+    }
+    uint64_t available = static_cast<uint64_t>(st.st_size) - fileStartPos_;
+    if (autoDetectLength_) {
+        fileLength_ = available;
+    }
+    if (fileLength_ > available) {
+        fclose(tmpFile);
+        return false;
     }
 
     file_ = tmpFile;
-    if (parallel_) {
-        for (int32_t i = 0; i < concurrency_; i++) {
-            tmpFile = fopen(realPath.c_str(), "rb");
-            if (tmpFile != nullptr) {
-                files_.push_back(tmpFile);
-                continue;
-            }
-            APP_LOGE("open file(%{private}s) failed, error: %{public}d", pathName_.c_str(), errno);
-            fclose(file_);
-            for (int j = 0; j < i; j++) {
-                fclose(files_[j]);
-            }
-            return false;
+    return true;
+}
+
+bool ZipFile::OpenParallelFiles(const std::string &realPath)
+{
+    for (int32_t i = 0; i < concurrency_; i++) {
+        FILE *tmpFile = fopen(realPath.c_str(), "rb");
+        if (tmpFile != nullptr) {
+            files_.push_back(tmpFile);
+            continue;
         }
+        APP_LOGE("open file(%{private}s) failed, error: %{public}d", pathName_.c_str(), errno);
+        isOpen_ = true;
+        Close();
+        return false;
     }
-    bool result = ParseEndDirectory();
-    if (result) {
-        result = ParseAllEntries();
+    return true;
+}
+
+bool ZipFile::Open()
+{
+    APP_LOGD("open: %{private}s", pathName_.c_str());
+    if (isOpen_) {
+        APP_LOGE("has already opened");
+        return true;
     }
-    // it means open file success.
+    std::string realPath;
+    if (!OpenFile(realPath) || (parallel_ && !OpenParallelFiles(realPath))) {
+        return false;
+    }
+    bool result = ParseEndDirectory() && ParseAllEntries();
+    // Mark ownership before Close so every opened stream is released on failure.
     isOpen_ = true;
+    if (!result) {
+        Close();
+    }
     return result;
 }
 
@@ -265,7 +622,6 @@ void ZipFile::Close()
     }
 
     entriesMap_.clear();
-    pathName_ = "";
     isOpen_ = false;
 
     if (fclose(file_) != 0) {
@@ -273,7 +629,7 @@ void ZipFile::Close()
     }
     file_ = nullptr;
     if (parallel_) {
-        for (int32_t i = 0; i < concurrency_; i++) {
+        for (size_t i = 0; i < files_.size(); i++) {
             if (fclose(files_[i]) != 0) {
                 APP_LOGW("close failed err: %{public}d", errno);
             }
@@ -337,45 +693,52 @@ size_t ZipFile::GetLocalHeaderSize(const uint16_t nameSize, const uint16_t extra
 
 bool ZipFile::CheckDataDescInternal(const ZipEntry &zipEntry, const LocalHeader &localHeader, FILE *file) const
 {
-    uint32_t crcLocal = 0;
-    uint32_t compressedLocal = 0;
-    uint32_t uncompressedLocal = 0;
-
-    if (localHeader.flags & FLAG_DATA_DESC) {  // use data desc
-        DataDesc dataDesc;
-        uint64_t descPos = zipEntry.localHeaderOffset + GetLocalHeaderSize(localHeader.nameSize, localHeader.extraSize);
-        descPos += fileStartPos_ + zipEntry.compressedSize;
-
-        if (fseek(file, descPos, SEEK_SET) != 0) {
-            APP_LOGE("check local header seek datadesc failed, error: %{public}d", errno);
+    uint32_t crcLocal = localHeader.crc;
+    ZipEntry localEntry;
+    localEntry.compressedSize = localHeader.compressedSize;
+    localEntry.uncompressedSize = localHeader.uncompressedSize;
+    bool zip64Sizes = zipEntry.zip64Sizes || localHeader.compressedSize == ZIP32_SENTINEL ||
+        localHeader.uncompressedSize == ZIP32_SENTINEL;
+    if (hasZip64EndDirectory_ || zip64Sizes) {
+        std::vector<uint8_t> extra(localHeader.extraSize);
+        uint64_t extraPos = fileStartPos_ + zipEntry.localHeaderOffset + sizeof(LocalHeader) + localHeader.nameSize;
+        if (!SeekFile(file, extraPos) ||
+            (!extra.empty() && fread(extra.data(), 1, extra.size(), file) != extra.size()) ||
+            !ReadZip64Extra(extra, localHeader.uncompressedSize == ZIP32_SENTINEL,
+                localHeader.compressedSize == ZIP32_SENTINEL, false, false, localEntry, true)) {
+            APP_LOGE("invalid ZIP64 local extra at offset %{public}llu", static_cast<unsigned long long>(extraPos));
             return false;
         }
-
-        if (fread(&dataDesc, sizeof(DataDesc), FILE_READ_COUNT, file) != FILE_READ_COUNT) {
-            APP_LOGE("check local header read datadesc failed, error: %{public}d", errno);
-            return false;
-        }
-
-        if (dataDesc.signature != DATA_DESC_SIGNATURE) {
-            APP_LOGE("check local header check datadesc signature failed");
-            return false;
-        }
-
-        crcLocal = dataDesc.crc;
-        compressedLocal = dataDesc.compressedSize;
-        uncompressedLocal = dataDesc.uncompressedSize;
-    } else {
-        crcLocal = localHeader.crc;
-        compressedLocal = localHeader.compressedSize;
-        uncompressedLocal = localHeader.uncompressedSize;
     }
-
-    if ((zipEntry.crc != crcLocal) || (zipEntry.compressedSize != compressedLocal) ||
-        (zipEntry.uncompressedSize != uncompressedLocal)) {
-        APP_LOGE("check local header compressed size corrupted");
+    if (localHeader.flags & FLAG_DATA_DESC) {
+        // Streaming local sizes may be unknown (zero), but any known size must agree.
+        if ((localEntry.compressedSize != 0 && localEntry.compressedSize != zipEntry.compressedSize) ||
+            (localEntry.uncompressedSize != 0 && localEntry.uncompressedSize != zipEntry.uncompressedSize)) {
+            APP_LOGE("ZIP streaming local sizes disagree at offset %{public}llu",
+                static_cast<unsigned long long>(zipEntry.localHeaderOffset));
+            return false;
+        }
+        uint64_t descPos = GetEntryDataOffset(zipEntry, localHeader.extraSize) + zipEntry.compressedSize;
+        if (!CheckStreamingDescriptor(file, descPos, centralDirPos_, zip64Sizes, zipEntry)) {
+            APP_LOGE("invalid ZIP data descriptor at offset %{public}llu", static_cast<unsigned long long>(descPos));
+            return false;
+        }
+        return true;
+    }
+    if ((localHeader.compressedSize != ZIP32_SENTINEL &&
+        localHeader.compressedSize != zipEntry.compressedSize) ||
+        (localHeader.uncompressedSize != ZIP32_SENTINEL &&
+        localHeader.uncompressedSize != zipEntry.uncompressedSize)) {
+        APP_LOGE("ZIP local and central sizes disagree at offset %{public}llu",
+            static_cast<unsigned long long>(zipEntry.localHeaderOffset));
         return false;
     }
-
+    if (crcLocal != zipEntry.crc || localEntry.compressedSize != zipEntry.compressedSize ||
+        localEntry.uncompressedSize != zipEntry.uncompressedSize) {
+        APP_LOGE("ZIP local CRC or size mismatch at offset %{public}llu",
+            static_cast<unsigned long long>(zipEntry.localHeaderOffset));
+        return false;
+    }
     return true;
 }
 
@@ -384,17 +747,15 @@ bool ZipFile::CheckDataDesc(const ZipEntry &zipEntry, const LocalHeader &localHe
     return CheckDataDescInternal(zipEntry, localHeader, file_);
 }
 
-bool ZipFile::CheckCoherencyLocalHeaderInternal(const ZipEntry &zipEntry, uint16_t &extraSize, FILE *file) const
+bool ZipFile::ReadLocalHeader(const ZipEntry &zipEntry, FILE *file, LocalHeader &localHeader) const
 {
-    std::lock_guard<std::mutex> guard(checkCoherencyLocalHeaderInternalMutex_);
-    LocalHeader localHeader = {0};
-
-    if (zipEntry.localHeaderOffset >= fileLength_) {
-        APP_LOGE("check local file header offset overflow %{public}d", zipEntry.localHeaderOffset);
+    if (zipEntry.localHeaderOffset > fileLength_ ||
+        sizeof(LocalHeader) > fileLength_ - zipEntry.localHeaderOffset) {
+        APP_LOGE("check local file header offset overflow");
         return false;
     }
 
-    if (fseek(file, fileStartPos_ + zipEntry.localHeaderOffset, SEEK_SET) != 0) {
+    if (!SeekFile(file, fileStartPos_ + zipEntry.localHeaderOffset)) {
         APP_LOGE("check local header seek failed, error: %{public}d", errno);
         return false;
     }
@@ -403,10 +764,22 @@ bool ZipFile::CheckCoherencyLocalHeaderInternal(const ZipEntry &zipEntry, uint16
         APP_LOGE("check local header read localheader failed, error: %{public}d", errno);
         return false;
     }
+    return true;
+}
+
+bool ZipFile::CheckCoherencyLocalHeaderInternal(const ZipEntry &zipEntry, uint16_t &extraSize, FILE *file) const
+{
+    std::lock_guard<std::mutex> guard(checkCoherencyLocalHeaderInternalMutex_);
+    LocalHeader localHeader {};
+    if (!ReadLocalHeader(zipEntry, file, localHeader)) {
+        return false;
+    }
 
     if ((localHeader.signature != LOCAL_HEADER_SIGNATURE) ||
-        (zipEntry.compressionMethod != localHeader.compressionMethod)) {
-        APP_LOGE("check local header signature or compressionMethod failed");
+        (zipEntry.compressionMethod != localHeader.compressionMethod) || localHeader.flags != zipEntry.flags ||
+        (localHeader.flags & 1) != 0) {
+        APP_LOGE("invalid ZIP local signature, compression method or flags at offset %{public}llu",
+            static_cast<unsigned long long>(zipEntry.localHeaderOffset));
         return false;
     }
 
@@ -416,24 +789,18 @@ bool ZipFile::CheckCoherencyLocalHeaderInternal(const ZipEntry &zipEntry, uint16
         return false;
     }
 
-    std::string fileName;
-    fileName.reserve(MAX_FILE_PATH);
-    fileName.resize(MAX_FILE_PATH - 1);
-    size_t fileLength = (localHeader.nameSize >= MAX_FILE_PATH) ? (MAX_FILE_PATH - 1) : localHeader.nameSize;
-    if (fileLength != zipEntry.fileName.length()) {
-        APP_LOGE("check local header file name size failed");
+    uint64_t headerSize = GetLocalHeaderSize(localHeader.nameSize, localHeader.extraSize);
+    uint64_t limit = centralDirPos_ - fileStartPos_;
+    if (localHeader.nameSize >= MAX_FILE_PATH || zipEntry.localHeaderOffset > limit ||
+        headerSize > limit - zipEntry.localHeaderOffset ||
+        zipEntry.compressedSize > limit - zipEntry.localHeaderOffset - headerSize) {
+        APP_LOGE("ZIP local header or payload out of bounds at offset %{public}llu",
+            static_cast<unsigned long long>(zipEntry.localHeaderOffset));
         return false;
     }
-    if (fread(&(fileName[0]), fileLength, FILE_READ_COUNT, file) != FILE_READ_COUNT) {
-        APP_LOGE("check local header read file name failed, error: %{public}d", errno);
+    if (!CheckLocalFileName(file, localHeader.nameSize, zipEntry.fileName)) {
         return false;
     }
-    fileName.resize(fileLength);
-    if (zipEntry.fileName != fileName) {
-        APP_LOGE("check local header file name corrupted");
-        return false;
-    }
-
     if (!CheckDataDescInternal(zipEntry, localHeader, file)) {
         APP_LOGE("check data desc failed");
         return false;
@@ -448,26 +815,16 @@ bool ZipFile::CheckCoherencyLocalHeader(const ZipEntry &zipEntry, uint16_t &extr
     return CheckCoherencyLocalHeaderInternal(zipEntry, extraSize, file_);
 }
 
+
 bool ZipFile::SeekToEntryStartInternal(const ZipEntry &zipEntry, const uint16_t extraSize, FILE *file) const
 {
-    ZipPos startOffset = zipEntry.localHeaderOffset;
-    // get data offset, add signature+localheader+namesize+extrasize
-    startOffset += GetLocalHeaderSize(zipEntry.fileName.length(), extraSize);
-    if (startOffset + zipEntry.compressedSize > fileLength_) {
-        APP_LOGE("startOffset(%{public}lld)+entryCompressedSize(%{public}ud) > fileLength(%{public}llu)",
-            startOffset,
-            zipEntry.compressedSize,
-            fileLength_);
+    uint64_t headerSize = GetLocalHeaderSize(zipEntry.fileName.length(), extraSize);
+    uint64_t limit = centralDirPos_ - fileStartPos_;
+    if (zipEntry.localHeaderOffset > limit || headerSize > limit - zipEntry.localHeaderOffset ||
+        zipEntry.compressedSize > limit - zipEntry.localHeaderOffset - headerSize) {
         return false;
     }
-    startOffset += fileStartPos_;  // add file start relative to file stream
-
-    APP_LOGD("seek to entry start 0x%{public}08llx", startOffset);
-    if (fseek(file, startOffset, SEEK_SET) != 0) {
-        APP_LOGE("seek failed, error: %{public}d", errno);
-        return false;
-    }
-    return true;
+    return SeekFile(file, fileStartPos_ + zipEntry.localHeaderOffset + headerSize);
 }
 
 bool ZipFile::SeekToEntryStart(const ZipEntry &zipEntry, const uint16_t extraSize) const
@@ -478,36 +835,45 @@ bool ZipFile::SeekToEntryStart(const ZipEntry &zipEntry, const uint16_t extraSiz
 bool ZipFile::UnzipWithStore(const ZipEntry &zipEntry, const uint16_t extraSize, std::ostream &dest, FILE *file,
     size_t maxUncompressedSize) const
 {
-    APP_LOGD("unzip with store");
-
-    if (!SeekToEntryStartInternal(zipEntry, extraSize, file)) {
-        APP_LOGE("seek to entry start failed");
+    if (maxUncompressedSize != 0 && zipEntry.uncompressedSize > maxUncompressedSize) {
+        APP_LOGE("unzip store output exceeds limit %{public}zu", maxUncompressedSize);
         return false;
     }
-
-    uint32_t remainSize = zipEntry.compressedSize;
-    std::string readBuffer;
-    readBuffer.resize(UNZIP_BUF_OUT_LEN);
-    size_t totalWritten = 0;
-    while (remainSize > 0) {
-        size_t readBytes;
-        size_t readLen = (remainSize > UNZIP_BUF_OUT_LEN) ? UNZIP_BUF_OUT_LEN : remainSize;
-        readBytes = fread(&(readBuffer[0]), sizeof(Byte), readLen, file);
-        if (readBytes == 0) {
-            APP_LOGE("unzip store read failed, error: %{public}d", ferror(file));
-            return false;
-        }
-        remainSize -= readBytes;
-        totalWritten += readBytes;
-        // the declared entry size is untrusted metadata: cap the real output
-        // before it reaches the stream (0 keeps the legacy unlimited path)
-        if (maxUncompressedSize > 0 && totalWritten > maxUncompressedSize) {
-            APP_LOGE("unzip store output exceeds limit %{public}zu", maxUncompressedSize);
-            return false;
-        }
-        dest.write(&(readBuffer[0]), readBytes);
+    if (zipEntry.compressedSize != zipEntry.uncompressedSize) {
+        APP_LOGE("unzip store size mismatch, compressed=%{public}llu, uncompressed=%{public}llu",
+            static_cast<unsigned long long>(zipEntry.compressedSize),
+            static_cast<unsigned long long>(zipEntry.uncompressedSize));
+        return false;
     }
-
+    if (!SeekToEntryStartInternal(zipEntry, extraSize, file)) {
+        APP_LOGE("unzip store seek or data range invalid");
+        return false;
+    }
+    uint64_t remainSize = zipEntry.compressedSize;
+    std::vector<Byte> readBuffer(UNZIP_BUF_OUT_LEN);
+    uLong crc = crc32(0, Z_NULL, 0);
+    while (remainSize > 0) {
+        size_t readLen = static_cast<size_t>(std::min<uint64_t>(remainSize, readBuffer.size()));
+        size_t actual = fread(readBuffer.data(), 1, readLen, file);
+        if (actual != readLen) {
+            int readErr = errno;
+            int streamError = ferror(file);
+            APP_LOGE("unzip store short read, expected=%{public}zu, actual=%{public}zu, "
+                "ferror=%{public}d, errno=%{public}d", readLen, actual, streamError, streamError ? readErr : 0);
+            return false;
+        }
+        dest.write(reinterpret_cast<const char *>(readBuffer.data()), readLen);
+        if (!dest.good()) {
+            APP_LOGE("unzip store write failed, state=%{public}d", static_cast<int>(dest.rdstate()));
+            return false;
+        }
+        crc = crc32(crc, readBuffer.data(), static_cast<uInt>(readLen));
+        remainSize -= readLen;
+    }
+    if (crc != zipEntry.crc) {
+        APP_LOGE("unzip store CRC mismatch, expected=%{public}u, actual=%{public}lu", zipEntry.crc, crc);
+        return false;
+    }
     return true;
 }
 
@@ -520,13 +886,14 @@ bool ZipFile::InitZStream(z_stream &zstream) const
     }
     int32_t zlibErr = inflateInit2(&zstream, -MAX_WBITS);
     if (zlibErr != Z_OK) {
-        APP_LOGE("unzip inflated init failed");
+        APP_LOGE("unzip inflated init failed, zlib code=%{public}d", zlibErr);
         return false;
     }
 
     BytePtr bufOut = new (std::nothrow) Byte[UNZIP_BUF_OUT_LEN];
     if (bufOut == nullptr) {
         APP_LOGE("unzip inflated new out buffer failed");
+        inflateEnd(&zstream);
         return false;
     }
 
@@ -534,6 +901,7 @@ bool ZipFile::InitZStream(z_stream &zstream) const
     if (bufIn == nullptr) {
         APP_LOGE("unzip inflated new in buffer failed");
         delete[] bufOut;
+        inflateEnd(&zstream);
         return false;
     }
     zstream.next_out = bufOut;
@@ -542,90 +910,26 @@ bool ZipFile::InitZStream(z_stream &zstream) const
     return true;
 }
 
-bool ZipFile::ReadZStream(const BytePtr &buffer, z_stream &zstream, uint32_t &remainCompressedSize, FILE *file) const
-{
-    if (zstream.avail_in == 0) {
-        size_t readBytes;
-        size_t remainBytes = (remainCompressedSize > UNZIP_BUF_IN_LEN) ? UNZIP_BUF_IN_LEN : remainCompressedSize;
-        readBytes = fread(buffer, sizeof(Byte), remainBytes, file);
-        if (readBytes == 0) {
-            APP_LOGE("unzip inflated read failed, error: %{public}d", ferror(file));
-            return false;
-        }
-
-        remainCompressedSize -= readBytes;
-        zstream.avail_in = readBytes;
-        zstream.next_in = buffer;
-    }
-    return true;
-}
-
 bool ZipFile::UnzipWithInflated(const ZipEntry &zipEntry, const uint16_t extraSize, std::ostream &dest,
     FILE *file, size_t maxUncompressedSize) const
 {
-    APP_LOGD("unzip with inflated");
-
-    z_stream zstream;
-    if (!SeekToEntryStartInternal(zipEntry, extraSize, file) || !InitZStream(zstream)) {
+    if (maxUncompressedSize != 0 && zipEntry.uncompressedSize > maxUncompressedSize) {
+        APP_LOGE("unzip inflated output exceeds limit %{public}zu", maxUncompressedSize);
         return false;
     }
-
-    BytePtr bufIn = zstream.next_in;
-    BytePtr bufOut = zstream.next_out;
-
-    bool ret = true;
-    int32_t zlibErr = Z_OK;
-    uint32_t remainCompressedSize = zipEntry.compressedSize;
-    uint8_t errorTimes = 0;
-    size_t totalInflated = 0;
-    while ((remainCompressedSize > 0) || (zstream.avail_in > 0)) {
-        if (!ReadZStream(bufIn, zstream, remainCompressedSize, file)) {
-            ret = false;
-            break;
-        }
-
-        zlibErr = inflate(&zstream, Z_SYNC_FLUSH);
-        if ((zlibErr >= Z_OK) && (zstream.msg != nullptr)) {
-            APP_LOGE("unzip inflated inflate, error: %{public}d, err msg: %{public}s", zlibErr, zstream.msg);
-            ret = false;
-            break;
-        }
-
-        size_t inflateLen = UNZIP_BUF_OUT_LEN - zstream.avail_out;
-        if (inflateLen > 0) {
-            totalInflated += inflateLen;
-            // the declared entry size is untrusted metadata: a deflate stream
-            // may amplify far beyond it, so cap the real output before it
-            // reaches the stream (0 keeps the legacy unlimited path)
-            if (maxUncompressedSize > 0 && totalInflated > maxUncompressedSize) {
-                APP_LOGE("unzip inflated output exceeds limit %{public}zu", maxUncompressedSize);
-                ret = false;
-                break;
-            }
-            dest.write(reinterpret_cast<const char *>(bufOut), inflateLen);
-            zstream.next_out = bufOut;
-            zstream.avail_out = UNZIP_BUF_OUT_LEN;
-            errorTimes = 0;
-        } else {
-            errorTimes++;
-        }
-        if (errorTimes >= INFLATE_ERROR_TIMES) {
-            APP_LOGE("unzip inflated data is abnormal");
-            ret = false;
-            break;
-        }
+    if (!SeekToEntryStartInternal(zipEntry, extraSize, file)) {
+        APP_LOGE("unzip inflated seek or data range invalid");
+        return false;
     }
-
-    // free all dynamically allocated data structures except the next_in and next_out for this stream.
-    zlibErr = inflateEnd(&zstream);
-    if (zlibErr != Z_OK) {
-        APP_LOGE("unzip inflateEnd error %{public}d", zlibErr);
-        ret = false;
+    z_stream zstream {};
+    if (!InitZStream(zstream)) {
+        return false;
     }
-
-    delete[] bufOut;
-    delete[] bufIn;
-    return ret;
+    std::unique_ptr<Byte[]> bufIn(zstream.next_in);
+    std::unique_ptr<Byte[]> bufOut(zstream.next_out);
+    bool result = InflateEntryData(zipEntry, dest, file, zstream, bufIn.get(), bufOut.get());
+    inflateEnd(&zstream);
+    return result;
 }
 
 ZipPos ZipFile::GetEntryDataOffset(const ZipEntry &zipEntry, const uint16_t extraSize) const
@@ -639,7 +943,7 @@ ZipPos ZipFile::GetEntryDataOffset(const ZipEntry &zipEntry, const uint16_t extr
     return offset;
 }
 
-bool ZipFile::GetDataOffsetRelative(const std::string &file, ZipPos &offset, uint32_t &length) const
+bool ZipFile::GetDataOffsetRelative(const std::string &file, ZipPos &offset, uint64_t &length) const
 {
     APP_LOGD("get data relative offset for file %{private}s", file.c_str());
 
@@ -658,10 +962,10 @@ bool ZipFile::GetDataOffsetRelative(const std::string &file, ZipPos &offset, uin
     offset = GetEntryDataOffset(zipEntry, extraSize);
     length = zipEntry.compressedSize;
     if (offset + length > fileStartPos_ + fileLength_) {
-        APP_LOGE("check entry data offset failed, offset(%{public}llu) + length(%{public}u) > "
+        APP_LOGE("check entry data offset failed, offset(%{public}llu) + length(%{public}llu) > "
             "zip content end(%{public}llu)",
             offset,
-            length,
+            static_cast<unsigned long long>(length),
             fileStartPos_ + fileLength_);
         return false;
     }

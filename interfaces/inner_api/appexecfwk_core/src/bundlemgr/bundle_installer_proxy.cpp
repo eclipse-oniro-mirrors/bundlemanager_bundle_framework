@@ -565,16 +565,17 @@ ErrCode BundleInstallerProxy::WriteFile(const std::string &path, int32_t outputF
     }
 
     size_t buffer = 524288; // 0.5M
-    size_t transferCount = 0;
+    uint64_t transferCount = 0;
     ssize_t singleTransfer = 0;
     errno = 0;
     while ((singleTransfer = sendfile(outputFd, inputFd, nullptr, buffer)) > 0) {
-        transferCount += static_cast<size_t>(singleTransfer);
+        transferCount += static_cast<uint64_t>(singleTransfer);
     }
 
-    if (singleTransfer == -1 || transferCount != static_cast<size_t>(sourceStat.st_size)) {
-        LOG_E(BMS_TAG_INSTALLER, "errno: %{public}d, singleTransfer: %{public}zd, send count: %{public}zu, "
-            "file size: %{public}zu", errno, singleTransfer, transferCount, static_cast<size_t>(sourceStat.st_size));
+    if (singleTransfer == -1 || transferCount != static_cast<uint64_t>(sourceStat.st_size)) {
+        LOG_E(BMS_TAG_INSTALLER, "errno: %{public}d, singleTransfer: %{public}zd, send count: %{public}llu, "
+            "file size: %{public}llu", errno, singleTransfer, static_cast<unsigned long long>(transferCount),
+            static_cast<unsigned long long>(sourceStat.st_size));
         fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLER_TAG);
         return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
     }

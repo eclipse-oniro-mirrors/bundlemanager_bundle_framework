@@ -54,6 +54,7 @@ ohos_unittest("BmsBundleInstallerTest") {
   sources += [
     "bms_bundle_installer_pre_compress_test.cpp",
     "bms_bundle_installer_test.cpp",
+    "bms_bundle_zip64_test.cpp",
   ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]

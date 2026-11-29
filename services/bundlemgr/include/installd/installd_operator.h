@@ -400,7 +400,7 @@ public:
         const std::string &cpuAbi, const std::string &tmpSoPath, int32_t uid);
 
     static ErrCode DecryptSoFile(const std::string &hapPath, const std::string &tmpHapPath, int32_t uid,
-        uint32_t fileSize, uint32_t offset);
+        uint64_t fileSize, uint64_t offset);
 
     static ErrCode RemoveEncryptedKey(int32_t uid, const std::vector<std::string> &soList);
 
