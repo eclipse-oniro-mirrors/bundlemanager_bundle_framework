@@ -3923,7 +3923,7 @@ HWTEST_F(BmsBundleInstallerTest, ZipFile_0800, Function | SmallTest | Level1)
 
     std::string f = "test.file";
     ZipPos offset;
-    uint32_t length = 100;
+    uint64_t length = 100;
     bool ret = file.GetDataOffsetRelative(f, offset, length);
     EXPECT_EQ(ret, false);
 }
@@ -3931,15 +3931,18 @@ HWTEST_F(BmsBundleInstallerTest, ZipFile_0800, Function | SmallTest | Level1)
 /**
  * @tc.number: ZipFile_0900
  * @tc.name: Test ZipFile
- * @tc.desc: 1.Test CheckEndDir
+ * @tc.desc: 1.Test that ParseEndDirectory rejects an invalid EOCD signature
  */
 HWTEST_F(BmsBundleInstallerTest, ZipFile_0900, Function | SmallTest | Level1)
 {
+    EndDir endDir {};
     ZipFile file("/test.zip");
+    file.file_ = fmemopen(&endDir, sizeof(endDir), "rb");
+    ASSERT_NE(file.file_, nullptr);
+    file.isOpen_ = true;
+    file.SetContentLocation(0, sizeof(endDir));
 
-    EndDir endDir;
-    bool ret = file.CheckEndDir(endDir);
-    EXPECT_EQ(ret, false);
+    EXPECT_FALSE(file.ParseEndDirectory());
 }
 
 /**
@@ -4051,8 +4054,8 @@ HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0200, Function | SmallTest | Leve
 HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0300, Function | SmallTest | Level1)
 {
     BaseExtractor extractor("file.zip");
-    uint32_t offset = 1;
-    uint32_t length = 10;
+    uint64_t offset = 1;
+    uint64_t length = 10;
     bool ret = extractor.GetFileInfo("bootpic.zip", offset, length);
     EXPECT_EQ(ret, false);
 }
@@ -4066,8 +4069,8 @@ HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0400, Function | SmallTest | Leve
 {
     BaseExtractor extractor("/system/etc/graphic/bootpic.zip");
     extractor.initial_ = true;
-    uint32_t offset = 1;
-    uint32_t length = 10;
+    uint64_t offset = 1;
+    uint64_t length = 10;
     bool ret = extractor.GetFileInfo("bootpic.zip", offset, length);
     EXPECT_EQ(ret, false);
 }

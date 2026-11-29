@@ -31,6 +31,11 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+enum class PackageCheckMode : uint8_t {
+    INSTALL,
+    ARCHIVE_QUERY
+};
+
 enum class DirType : uint8_t {
     STREAM_INSTALL_DIR = 0,
     QUICK_FIX_DIR = 1,
@@ -52,7 +57,8 @@ public:
      * @param bundlePath Indicates the HAP file path.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckFilePath(const std::string &bundlePath, std::string &realPath);
+    static ErrCode CheckFilePath(const std::string &bundlePath, std::string &realPath,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether an array of files are valid HAP files.
      * @param bundlePaths Indicates the HAP file paths.
@@ -73,7 +79,8 @@ public:
      * @param realPath Indicates the real path of APP file.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckAppFilePath(const std::string &appPath, std::string &realPath);
+    static ErrCode CheckAppFilePath(const std::string &appPath, std::string &realPath,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file name is valid.
      * @param fileName Indicates the file path.
@@ -293,7 +300,7 @@ public:
      */
     static bool DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
         std::vector<std::string> &filePaths,
-        const std::vector<std::string> &filterSuffixes = {});
+        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL);
     static std::vector<std::string> GetPathsToSetContext(const std::string &bundleName,
         int32_t userId, int32_t appIndex);
     static bool IsExecutableBinaryFile(const std::string &filePath);

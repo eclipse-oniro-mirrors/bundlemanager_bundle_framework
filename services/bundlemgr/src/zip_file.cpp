@@ -78,7 +78,7 @@ struct __attribute__((packed)) Zip64EndDir {
 
 bool SeekFile(FILE *file, uint64_t offset)
 {
-    return offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max()) &&
+    return file != nullptr && offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max()) &&
         fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0;
 }
 
