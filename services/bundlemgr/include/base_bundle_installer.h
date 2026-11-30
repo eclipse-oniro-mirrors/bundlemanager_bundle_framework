@@ -1143,6 +1143,9 @@ private:
     void UpdateAppControlAppIdWhenBundleUpdate(const InnerBundleInfo &oldBundleInfo,
         const std::string &oldAppId, const std::string &newAppId);
 
+    void NotifyAssetAppIdUpdate(const InnerBundleInfo &oldInfo,
+        const std::string &oldAppId, const std::string &newAppId);
+
     bool SetDisposedRuleWhenBundleUninstallStart(const std::string &bundleName,
         const std::string &appId, bool isMultiUser);
     bool DeleteDisposedRuleWhenBundleUninstallEnd(const std::string &bundleName,
@@ -1285,6 +1288,7 @@ private:
     std::string mainAbility_;
     std::string moduleName_;
     std::string uninstallBundleAppId_;
+    std::vector<std::string> uninstallBundleOldAppIds_;
     std::string entryModuleName_ = "";
     std::string appDistributionType_;
     std::string appIdentifier_ = "";

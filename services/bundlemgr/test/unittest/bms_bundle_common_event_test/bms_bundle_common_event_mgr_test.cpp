@@ -53,11 +53,17 @@ const int32_t TEST_APP_INDEX_2 = 1;
 const int32_t WAIT_TIME_MS = 100;
 const int32_t LONGER_WAIT_TIME_MS = 500;
 constexpr const char* UNINSTALLED_DATA_CLEARED_ACTION = "usual.event.PACKAGE_UNINSTALLED_DATA_CLEARED";
+constexpr const char* PACKAGE_REMOVED_ACTION = "usual.event.PACKAGE_REMOVED";
 
 thread_local bool g_captureUninstalledPublish = false;
 thread_local EventFwk::CommonEventData g_publishedUninstalledEvent;
 thread_local EventFwk::CommonEventPublishInfo g_publishedUninstalledInfo;
 thread_local int32_t g_uninstalledPublishCount = 0;
+// PACKAGE_REMOVED goes through PublishCommonEventAsUser, unlike the data-cleared
+// events above which use the two-argument PublishCommonEvent.
+thread_local bool g_capturePackageRemovedPublish = false;
+thread_local EventFwk::CommonEventData g_publishedPackageRemovedEvent;
+thread_local int32_t g_packageRemovedPublishCount = 0;
 }  // namespace
 
 // Preserve the original publish path unless a new test explicitly enables capture.
@@ -71,6 +77,17 @@ bool CommonEventManager::PublishCommonEvent(const CommonEventData &data,
     g_publishedUninstalledEvent = data;
     g_publishedUninstalledInfo = publishInfo;
     ++g_uninstalledPublishCount;
+    return true;
+}
+
+bool CommonEventManager::PublishCommonEventAsUser(const CommonEventData &data,
+    const CommonEventPublishInfo &publishInfo, const int32_t &userId)
+{
+    if (!g_capturePackageRemovedPublish || data.GetWant().GetAction() != PACKAGE_REMOVED_ACTION) {
+        return NewPublishCommonEventAsUser(data, publishInfo, userId) == ERR_OK;
+    }
+    g_publishedPackageRemovedEvent = data;
+    ++g_packageRemovedPublishCount;
     return true;
 }
 } // namespace EventFwk
@@ -778,6 +795,34 @@ HWTEST_F(BmsBundleCommonEventMgrTest, NotifyUninstalledBundleCleared_OldRecord_0
     EXPECT_EQ(want.GetStringParam("assetAccessGroups"), "");
     EXPECT_EQ(want.GetStringParam("appId"), installResult.appId);
     EXPECT_EQ(want.GetIntParam("userId", -1), -1);
+}
+
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifyBundleStatus_PackageRemovedOldAppIds_001, TestSize.Level1)
+{
+    g_capturePackageRemovedPublish = true;
+    ScopeGuard restorePublish([] { g_capturePackageRemovedPublish = false; });
+    g_packageRemovedPublishCount = 0;
+
+    NotifyBundleEvents installResult;
+    installResult.type = NotifyType::UNINSTALL_BUNDLE;
+    installResult.resultCode = ERR_OK;
+    installResult.bundleName = "com.test.oldappids";
+    installResult.uid = 20000003;
+    installResult.oldAppIds = {"appId1", "appId2"};
+    eventMgr_->NotifyBundleStatus(installResult, nullptr);
+
+    EXPECT_EQ(g_packageRemovedPublishCount, 1);
+    auto want = g_publishedPackageRemovedEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), PACKAGE_REMOVED_ACTION);
+    EXPECT_TRUE(want.HasParameter("oldAppIds"));
+    EXPECT_EQ(want.GetStringArrayParam("oldAppIds"), std::vector<std::string>({"appId1", "appId2"}));
+
+    // A record without an appId history keeps the oldAppIds key absent.
+    installResult.oldAppIds = {};
+    eventMgr_->NotifyBundleStatus(installResult, nullptr);
+    EXPECT_EQ(g_packageRemovedPublishCount, 2);
+    want = g_publishedPackageRemovedEvent.GetWant();
+    EXPECT_FALSE(want.HasParameter("oldAppIds"));
 }
 
 HWTEST_F(BmsBundleCommonEventMgrTest, ThemeTimestamp_ThemeWant, TestSize.Level1)

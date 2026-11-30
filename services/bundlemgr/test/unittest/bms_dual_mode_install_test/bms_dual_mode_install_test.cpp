@@ -33,6 +33,7 @@
 #include "appexecfwk_errors.h"
 #include "application_info.h"
 #include "accesstoken_kit.h"
+#include "asset_dl_wrapper.h"
 #include "bundle_info.h"
 #include "preinstall_data_storage_interface.h"
 #include "base_bundle_installer.h"
@@ -7092,5 +7093,145 @@ HWTEST_F(BmsDualModeInstallTest, ProcessRecover_DualModeMutexKey_0800, Function 
     recoverThread.join();
     EXPECT_TRUE(finished.load());
     EXPECT_EQ(ret, ERR_APPEXECFWK_RECOVER_INVALID_BUNDLE_NAME);
+}
+
+namespace {
+// Test-seam support for the NotifyAssetAppIdUpdate cross-mode cases: one
+// record per call that reached the injected asset function.
+struct AssetUpdateAppIdCall {
+    int32_t userId = 0;
+    int32_t appIndex = 0;
+};
+std::vector<AssetUpdateAppIdCall> g_assetCalls;
+
+int32_t MockAssetUpdateAppId(const char *newAppId, const AssetOldAppIdList *oldAppIds,
+    int32_t userId, const char *bundleName, int32_t appIndex)
+{
+    AssetUpdateAppIdCall call;
+    call.userId = userId;
+    call.appIndex = appIndex;
+    g_assetCalls.push_back(call);
+    return 0;
+}
+
+// A temp/committed record shape for NotifyAssetAppIdUpdate: appId history plus
+// per-user records and the record's own app index.
+InnerBundleInfo MakeAssetMigrationRecord(const std::vector<int32_t> &userIds, int32_t appIndex,
+    bool dualModeClone)
+{
+    InnerBundleInfo info;
+    ApplicationInfo appInfo;
+    appInfo.bundleName = BUNDLE_NAME;
+    info.SetBaseApplicationInfo(appInfo);
+    BundleInfo bundleInfo;
+    bundleInfo.appId = "oldAppId";
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetAppIndex(appIndex);
+    info.AddOldAppId("histAppId");
+    if (dualModeClone) {
+        info.SetDualModeCloneApp(true);
+    }
+    for (int32_t userId : userIds) {
+        InnerBundleUserInfo userInfo;
+        userInfo.bundleUserInfo.userId = userId;
+        info.AddInnerBundleUserInfo(userInfo);
+    }
+    return info;
+}
+} // namespace
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_CrossModeUsers_0100
+ * @tc.name: test NotifyAssetAppIdUpdate takes users from the fetched record in cross mode
+ * @tc.desc: 1.crossModeFetchTruth_ is true, users come from the temp record, not GetUserIds
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_CrossModeUsers_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    // The regular table carries a different user set; a GetUserIds-based source
+    // would migrate the wrong users.
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID + 1}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({TEST_USERID}, 0, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].userId, TEST_USERID);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_SeedAppIndex_0100
+ * @tc.name: test NotifyAssetAppIdUpdate seeds with the record's own app index
+ * @tc.desc: 1.a dual-mode clone variant record seeds the migration with DUAL_MODE_CLONE_APP_INDEX
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_SeedAppIndex_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({}, Constants::DUAL_MODE_CLONE_APP_INDEX, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    // GetUserIds returns the seeded user; the record has no users of its own.
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DUAL_MODE_CLONE_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_FalsePathCloneRecord_0100
+ * @tc.name: test NotifyAssetAppIdUpdate with a clone record fetched from bundleInfos_
+ * @tc.desc: 1.a same-mode secondary update fetches a clone record with fetch truth false, the
+ *           migration still runs on the record's own app index
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_FalsePathCloneRecord_0100,
+    Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = false;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    InnerBundleInfo cloneRecord = MakeAssetMigrationRecord({TEST_USERID}, Constants::DUAL_MODE_CLONE_APP_INDEX, true);
+    dataMgr->bundleInfos_[BUNDLE_NAME] = cloneRecord;
+    installer.NotifyAssetAppIdUpdate(cloneRecord, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DUAL_MODE_CLONE_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_CrossModeNoUsers_0100
+ * @tc.name: test NotifyAssetAppIdUpdate with an empty cross-mode user list
+ * @tc.desc: 1.the fetched record has no users, nothing is migrated even though GetUserIds is non-empty
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_CrossModeNoUsers_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID + 1}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({}, 0, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
 }
 } // OHOS
