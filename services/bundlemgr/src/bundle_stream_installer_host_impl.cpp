@@ -556,6 +556,12 @@ bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &p
         receiver->OnFinished(ERR_APPEXECFWK_INSTALL_MORE_THAN_ONE_APP, "");
         return false;
     }
+    ErrCode result = BundleUtil::CheckFileSize(appPaths.front(), BundleFileUtil::GetMaxInstallPackageSize());
+    if (result != ERR_OK) {
+        APP_LOGE("check staged app file size failed, err=%{public}d", result);
+        receiver->OnFinished(result, "");
+        return false;
+    }
 
     auto bundleInstallChecker = std::make_unique<BundleInstallChecker>();
     std::vector<Security::Verify::HapVerifyResult> hapVerifyResults;

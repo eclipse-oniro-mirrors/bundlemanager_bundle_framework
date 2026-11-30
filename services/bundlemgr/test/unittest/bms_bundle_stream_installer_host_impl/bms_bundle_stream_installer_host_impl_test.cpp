@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include "bundle_file_util.h"
+#include "scope_guard.h"
 #define private public
 #include "bundle_stream_installer_host_impl.h"
 #include "mock_ipc_skeleton.h"
@@ -817,6 +819,34 @@ HWTEST_F(bundle_stream_installer_host_impl_test, test_InstallApp_0200, Function 
     EXPECT_EQ(receiver->GetResultCode(), ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED);
 
     std::filesystem::remove_all(tempDir);
+}
+
+/**
+ * @tc.number: test_InstallApp_0300
+ * @tc.name: Reject an APP over the size limit before signature verification
+ * @tc.desc: Install a sparse APP that exceeds the package limit by one byte.
+ */
+HWTEST_F(bundle_stream_installer_host_impl_test, test_InstallApp_0300, Function | SmallTest | Level0)
+{
+    bundleStreamInstaller_ = std::make_shared<BundleStreamInstallerHostImpl>(0, 0);
+    sptr<MockStatusReceiver> receiver = new (std::nothrow) MockStatusReceiver();
+    ASSERT_NE(receiver, nullptr);
+    bundleStreamInstaller_->receiver_ = receiver;
+
+    char tempDir[] = "/data/local/tmp/bms_app_size_XXXXXX";
+    ASSERT_NE(mkdtemp(tempDir), nullptr);
+    const std::string appFile = std::string(tempDir) + "/test.app";
+    ScopeGuard cleanup([&] {
+        unlink(appFile.c_str());
+        rmdir(tempDir);
+    });
+    std::ofstream appStream(appFile);
+    ASSERT_TRUE(appStream.is_open());
+    appStream.close();
+    ASSERT_EQ(truncate(appFile.c_str(), BundleFileUtil::GetMaxInstallPackageSize() + 1), 0);
+
+    EXPECT_FALSE(bundleStreamInstaller_->InstallApp({tempDir}));
+    EXPECT_EQ(receiver->GetResultCode(), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
 }
 }
 }
