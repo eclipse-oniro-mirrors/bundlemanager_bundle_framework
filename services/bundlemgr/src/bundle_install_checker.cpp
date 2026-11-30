@@ -15,6 +15,8 @@
 
 #include "bundle_install_checker.h"
 
+#include <algorithm>
+
 #include "app_log_tag_wrapper.h"
 #include "bundle_file_util.h"
 #include "bms_extension_data_mgr.h"
@@ -71,6 +73,8 @@ constexpr int8_t SLAH_OFFSET = 2;
 constexpr int8_t THRESHOLD_VAL_LEN = 40;
 constexpr const char* DEVICE_TYPE_OF_DEFAULT = "default";
 constexpr const char* DEVICE_TYPE_OF_PHONE = "phone";
+constexpr const char* DEVICE_TYPE_OF_2IN1 = "2in1";
+constexpr int64_t LEGACY_PACKAGE_SIZE_LIMIT = 4LL * 1024 * 1024 * 1024;
 constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
 constexpr const char* EXTERNAL_DRIVER_SOURCE = "externalDriverSource";
 
@@ -1001,6 +1005,15 @@ void BundleInstallChecker::SetPackInstallationFree(BundlePackInfo &bundlePackInf
     }
 }
 
+ErrCode BundleInstallChecker::CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
+    int64_t deviceLimit)
+{
+    const auto deviceTypes = info.GetDeviceType(info.GetCurrentModulePackage());
+    const bool is2in1Only = deviceTypes.size() == 1 && deviceTypes.front() == DEVICE_TYPE_OF_2IN1;
+    const int64_t maxSize = is2in1Only ? deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
+    return BundleUtil::CheckFileSize(bundlePath, maxSize);
+}
+
 ErrCode BundleInstallChecker::ParseBundleInfo(
     const std::string &bundleFilePath,
     InnerBundleInfo &info,
@@ -1016,6 +1029,11 @@ ErrCode BundleInstallChecker::ParseBundleInfo(
             LOG_E(BMS_TAG_INSTALLER, "%{public}s", resultMsg.c_str());
             SetCheckResultMsg(resultMsg);
         }
+        return result;
+    }
+
+    result = CheckInstallPackageSize(bundleFilePath, info, BundleFileUtil::GetMaxInstallPackageSize());
+    if (result != ERR_OK) {
         return result;
     }
 

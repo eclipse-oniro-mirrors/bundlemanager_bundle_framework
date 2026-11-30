@@ -2532,6 +2532,58 @@ HWTEST_F(BmsBundleInstallCheckerTest, ParseBundleInfo_0100, Function | SmallTest
 }
 
 /**
+ * @tc.number: CheckInstallPackageSize_0100
+ * @tc.name: Check the single-package limit against the module's deviceTypes
+ * @tc.desc: Cover the 4 GiB and 200 GiB boundaries for HAP and HSP files.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, CheckInstallPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t GIB = 1024LL * 1024 * 1024;
+    constexpr int64_t LEGACY_LIMIT = 4 * GIB;
+    constexpr int64_t PC_LIMIT = 200 * GIB;
+    BundleInstallChecker installChecker;
+
+    for (const char *suffix : {".hap", ".hsp"}) {
+        std::string path = std::string("/data/local/tmp/bms_device_size_XXXXXX") + suffix;
+        const int fd = mkstemps(path.data(), 4);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanup([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        InnerBundleInfo info;
+        info.SetCurrentModulePackage(MODULE_PACKAGE);
+        auto &module = info.FetchInnerModuleInfos()[MODULE_PACKAGE];
+        ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+
+        ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT + 1), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"tablet"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"tablet", "2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"2in1", "2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, LEGACY_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+
+        ASSERT_EQ(ftruncate(fd, PC_LIMIT), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+        ASSERT_EQ(ftruncate(fd, PC_LIMIT + 1), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    }
+}
+
+/**
  * @tc.number: BundleUserMgrHostImpl_0001
  * @tc.name: test BundleUserMgrHostImpl
  * @tc.desc: test OnCreateNewUser

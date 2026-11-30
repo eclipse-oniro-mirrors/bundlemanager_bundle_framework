@@ -269,6 +269,9 @@ private:
         InnerBundleInfo &info,
         BundlePackInfo &packInfo);
 
+    ErrCode CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
+        int64_t deviceLimit);
+
     ErrCode CheckSystemSize(
         const std::string &bundlePath,
         const Constants::AppType appType) const;
