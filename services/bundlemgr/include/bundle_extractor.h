@@ -99,20 +99,20 @@ private:
      * @brief Get the declared uncompressed size of the profile(module.json/config.json) in the hap.
      * @return Returns the declared uncompressed size; returns 0 if the profile is not found.
      */
-    uint32_t GetProfileUncompressedSize() const;
+    uint64_t GetProfileUncompressedSize() const;
 
     /**
      * @brief Get the declared uncompressed size of dedupfiles.json in the hap.
      * @return Returns the declared size; returns 0 if the entry is not found.
      */
-    uint32_t GetDedupFilesUncompressedSize() const;
+    uint64_t GetDedupFilesUncompressedSize() const;
 
     /**
      * @brief Get the max allowed uncompressed size of the profile according to the available memory.
      * @return Returns the max allowed size in KB, which is a part of the available memory;
      *         returns 0 if the available memory cannot be obtained.
      */
-    static uint32_t GetMaxProfileUncompressedSize();
+    static uint64_t GetMaxProfileUncompressedSize();
 };
 
 class BundleParallelExtractor : public BundleExtractor {

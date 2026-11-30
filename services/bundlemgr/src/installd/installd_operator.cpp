@@ -39,6 +39,7 @@
 #include <ftw.h>
 #include <iostream>
 #include <map>
+#include <limits>
 #include <unordered_set>
 #include <regex>
 #include <sstream>
@@ -1538,8 +1539,8 @@ bool InstalldOperator::ChangeModeFile(const ExtractParam &param, const std::stri
 bool InstalldOperator::FakeDecompression(const BundleExtractor &extractor, const std::string &entryName,
     const ExtractParam &param, const std::string &targetPath)
 {
-    uint32_t offset = 0;
-    uint32_t length = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
     if (!extractor.GetFileInfo(entryName, offset, length)) {
         LOG_E(BMS_TAG_INSTALLD, "GetFileInfo failed, retry entryName : %{public}s", entryName.c_str());
         return false;
@@ -1548,16 +1549,16 @@ bool InstalldOperator::FakeDecompression(const BundleExtractor &extractor, const
         (param.extractFileType == ExtractFileType::SO ? FileManagement::Decompress::FileType::SO_FILE
                                                       : FileManagement::Decompress::FileType::RESOURCE_FILE);
     FileManagement::Decompress::CreateInnerFileParam innerFileParam = {
-        param.srcPath, targetPath, offset, length, param.isSystemApp, param.bundleName, fileType,
-        param.hasBuildHash};
+        param.srcPath, targetPath, offset, length,
+        param.isSystemApp, param.bundleName, fileType, param.hasBuildHash};
     if (!FileManagement::Decompress::CreateInnerFile(innerFileParam)) {
         LOG_NOFUNC_W(BMS_TAG_INSTALLD,
-            "CreateInnerFile failed %{public}s %{public}s %{public}s %{public}d %{public}d %{public}d %{public}d",
+            "CreateInnerFile failed %{public}s %{public}s %{public}s %{public}llu %{public}llu %{public}d %{public}d",
             entryName.c_str(),
             param.srcPath.c_str(),
             targetPath.c_str(),
-            offset,
-            length,
+            static_cast<unsigned long long>(offset),
+            static_cast<unsigned long long>(length),
             param.hasBuildHash,
             fileType);
         return false;
@@ -3283,14 +3284,14 @@ ErrCode InstalldOperator::ExtractSoFilesToTmpHapPath(const std::string &hapPath,
             continue;
         }
         LOG_D(BMS_TAG_INSTALLD, "so file is %{public}s", soFileName.c_str());
-        uint32_t offset = 0;
-        uint32_t length = 0;
+        uint64_t offset = 0;
+        uint64_t length = 0;
         if (!extractor.GetFileInfo(entry, offset, length) || length == 0) {
             LOG_W(BMS_TAG_INSTALLD, "GetFileInfo failed or invalid so file");
             continue;
         }
-        LOG_D(BMS_TAG_INSTALLD, "so file %{public}s has offset %{public}d and file size %{public}d",
-            entry.c_str(), offset, length);
+        LOG_D(BMS_TAG_INSTALLD, "so file %{public}s has offset %{public}llu and file size %{public}llu",
+            entry.c_str(), static_cast<unsigned long long>(offset), static_cast<unsigned long long>(length));
 
         /* mmap so to ram and write so file to temp path */
         ErrCode res = ERR_OK;
@@ -3368,71 +3369,108 @@ ErrCode InstalldOperator::ExtractSoFilesToTmpSoPath(const std::string &hapPath, 
     return ERR_OK;
 }
 
+namespace {
+int32_t OpenDecryptInput(const std::string &filePath)
+{
+    std::string realPath;
+    if (!PathToRealPath(filePath, realPath)) {
+        LOG_E(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", filePath.c_str());
+        return INVALID_FILE_DESCRIPTOR;
+    }
+    int32_t fd = open(realPath.c_str(), O_RDONLY | O_UNCACHE);
+    if (fd < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "open hap failed errno:%{public}d", errno);
+        return fd;
+    }
+    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
+    return fd;
+}
+
+bool GetDecryptRange(int32_t fd, uint64_t fileSize, uint64_t offset, uint64_t &innerFileSize)
+{
+    struct stat st;
+    if (fstat(fd, &st) == INVALID_RETURN_VALUE) {
+        LOG_E(BMS_TAG_INSTALLD, "obtain hap file status faield errno:%{public}d", errno);
+        return false;
+    }
+    uint64_t available = st.st_size < 0 ? 0 : static_cast<uint64_t>(st.st_size);
+    innerFileSize = fileSize == 0 ? available : fileSize;
+    return offset <= available && innerFileSize <= available - offset &&
+        offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max());
+}
+
+bool CopyDecryptedRange(int32_t inputFd, int32_t outputFd, uint64_t innerFileSize, uint64_t offset)
+{
+    long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0 || innerFileSize == 0 ||
+        innerFileSize > static_cast<uint64_t>(std::numeric_limits<ssize_t>::max())) {
+        return false;
+    }
+
+    size_t delta = static_cast<size_t>(offset % static_cast<uint64_t>(pageSize));
+    if (innerFileSize > std::numeric_limits<size_t>::max() - delta) {
+        return false;
+    }
+
+    size_t length = static_cast<size_t>(innerFileSize);
+    size_t mapLength = length + delta;
+    off_t alignedOffset = static_cast<off_t>(offset - delta);
+    void *addr = mmap(nullptr, mapLength, PROT_READ, MAP_PRIVATE, inputFd, alignedOffset);
+    if (addr == MAP_FAILED) {
+        LOG_E(BMS_TAG_INSTALLD, "mmap hap file failed errno:%{public}d", errno);
+        return false;
+    }
+
+    ssize_t written = write(outputFd, static_cast<const char *>(addr) + delta, length);
+    munmap(addr, mapLength);
+    if (written != static_cast<ssize_t>(length)) {
+        LOG_E(BMS_TAG_INSTALLD, "write decrypted range failed, written:%{public}zd, expected:%{public}zu",
+            written, length);
+        return false;
+    }
+    return fsync(outputFd) == 0;
+}
+} // namespace
+
 ErrCode InstalldOperator::DecryptSoFile(const std::string &filePath, const std::string &tmpPath, int32_t uid,
-    uint32_t fileSize, uint32_t offset)
+    uint64_t fileSize, uint64_t offset)
 {
     LOG_D(BMS_TAG_INSTALLD, "src file is %{public}s, temp path is %{public}s, bundle uid is %{public}d",
         filePath.c_str(), tmpPath.c_str(), uid);
     ErrCode result = ERR_BUNDLEMANAGER_QUICK_FIX_DECRYPTO_SO_FAILED;
-
-    /* call CallIoctl */
-    int32_t dev_fd = INVALID_FILE_DESCRIPTOR;
-    auto ret = CallIoctl(CODE_DECRYPT_CMD_SET_KEY, CODE_DECRYPT_CMD_SET_ASSOCIATE_KEY, uid, dev_fd);
-    if (ret != 0) {
+    int32_t devFd = INVALID_FILE_DESCRIPTOR;
+    if (CallIoctl(CODE_DECRYPT_CMD_SET_KEY, CODE_DECRYPT_CMD_SET_ASSOCIATE_KEY, uid, devFd) != 0) {
         LOG_E(BMS_TAG_INSTALLD, "CallIoctl failed");
         return result;
     }
-
-    /* mmap hap or so file to ram */
-    std::string newfilePath;
-    if (!PathToRealPath(filePath, newfilePath)) {
-        LOG_E(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", filePath.c_str());
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    int32_t inputFd = OpenDecryptInput(filePath);
+    if (inputFd < 0) {
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
         return result;
     }
-    auto fd = open(newfilePath.c_str(), O_RDONLY | O_UNCACHE);
-    if (fd < 0) {
-        LOG_E(BMS_TAG_INSTALLD, "open hap failed errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    uint64_t innerFileSize = 0;
+    if (!GetDecryptRange(inputFd, fileSize, offset, innerFileSize)) {
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+        fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
         return result;
     }
-    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
-    struct stat st;
-    if (fstat(fd, &st) == INVALID_RETURN_VALUE) {
-        LOG_E(BMS_TAG_INSTALLD, "obtain hap file status faield errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        return result;
-    }
-    off_t innerFileSize = fileSize;
-    if (fileSize == 0) {
-        innerFileSize = st.st_size;
-    }
-    void *addr = mmap(NULL, innerFileSize, PROT_READ, MAP_PRIVATE, fd, offset);
-    if (addr == MAP_FAILED) {
-        LOG_E(BMS_TAG_INSTALLD, "mmap hap file status faield errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        return result;
-    }
-
-    /* write hap file to the temp path */
-    auto outPutFd = BundleUtil::CreateFileDescriptor(tmpPath, 0);
-    if (outPutFd < 0) {
+    int32_t outputFd = BundleUtil::CreateFileDescriptor(tmpPath, 0);
+    if (outputFd < 0) {
         LOG_E(BMS_TAG_INSTALLD, "create fd for tmp hap file failed");
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        munmap(addr, innerFileSize);
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+        fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
         return result;
     }
-    if (write(outPutFd, addr, innerFileSize) != INVALID_RETURN_VALUE) {
+    if (CopyDecryptedRange(inputFd, outputFd, innerFileSize, offset)) {
         result = ERR_OK;
         LOG_D(BMS_TAG_INSTALLD, "write hap to temp path successfully");
     }
-    fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-    fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-    fdsan_close_with_tag(outPutFd, BMS_FDSAN_TEMP_TAG);
-    munmap(addr, innerFileSize);
+    fdsan_close_with_tag(outputFd, BMS_FDSAN_TEMP_TAG);
+    fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
+    fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    if (result != ERR_OK) {
+        (void)unlink(tmpPath.c_str());
+    }
     return result;
 }
 

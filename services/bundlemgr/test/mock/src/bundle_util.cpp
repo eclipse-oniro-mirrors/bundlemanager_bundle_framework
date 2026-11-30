@@ -23,7 +23,7 @@ namespace {
 std::mutex BundleUtil::g_mutex;
 
 #ifdef BUNDLE_FRAMEWORK_BUNDLE_UTIL_RETURN_TRUE
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     return ERR_OK;
 }
@@ -367,7 +367,7 @@ bool BundleUtil::GetBitValue(const uint8_t num, const uint8_t pos)
 }
 #endif
 #ifdef BUNDLE_FRAMEWORK_BUNDLE_UTIL_RETURN_FALSE
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     return -1;
 }

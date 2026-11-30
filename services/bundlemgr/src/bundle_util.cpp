@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "app_log_tag_wrapper.h"
+#include "bundle_file_util.h"
 #include "bundle_service_constants.h"
 #include "contrib/minizip/unzip.h"
 #ifdef CONFIG_POLOCY_ENABLE
@@ -104,6 +105,12 @@ constexpr const char CHECK_SO_ENCRYPTED_FUNCTION_NAME[] = "_ZN4OHOS8Security10Co
 constexpr const char *DEVICE_TYPE_PARAM = "const.product.devicetype";
 constexpr const char *DEVICE_TYPE_DEFAULT = "default";
 #endif
+
+int64_t GetPackageSizeLimit(PackageCheckMode mode)
+{
+    const int64_t installLimit = BundleFileUtil::GetMaxInstallPackageSize();
+    return mode == PackageCheckMode::ARCHIVE_QUERY && installLimit > MAX_HAP_SIZE ? INT64_MAX : installLimit;
+}
 
 std::string GetRenameInstallPrefixTag(const std::string &filePath)
 {
@@ -205,7 +212,7 @@ static bool ExtractFileFromZip(const unzFile &zipFile, const std::string &outFil
 
 std::mutex BundleUtil::g_mutex;
 
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     ErrCode ret = CheckFileName(bundlePath);
     if (ret != ERR_OK) {
@@ -227,15 +234,18 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
         APP_LOGE("not access the bundle file path: %{public}s, errno:%{public}d", realPath.c_str(), errno);
         return ERR_APPEXECFWK_INSTALL_ACCESS_FILE_FAILED;
     }
-    ret = CheckFileSize(realPath, MAX_HAP_SIZE);
+    const bool isPackage = CheckFileType(bundlePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+        CheckFileType(bundlePath, ServiceConstants::HSP_FILE_SUFFIX);
+    const int64_t maxSize = isPackage ? GetPackageSizeLimit(mode) : MAX_HAP_SIZE;
+    ret = CheckFileSize(realPath, maxSize);
     if (ret != ERR_OK) {
-        APP_LOGE("file size larger than max hap size Max size is: %{public}" PRId64, MAX_HAP_SIZE);
+        APP_LOGE("file size larger than max hap size Max size is: %{public}" PRId64, maxSize);
         return ret;
     }
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &realPath)
+ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &realPath, PackageCheckMode mode)
 {
     ErrCode ret = CheckFileName(appPath);
     if (ret != ERR_OK) {
@@ -254,9 +264,10 @@ ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &re
         APP_LOGE("not access the app file path: %{public}s, errno:%{public}d", realPath.c_str(), errno);
         return ERR_APPEXECFWK_INSTALL_ACCESS_FILE_FAILED;
     }
-    ret = CheckFileSize(realPath, MAX_HAP_SIZE);
+    const int64_t maxSize = GetPackageSizeLimit(mode);
+    ret = CheckFileSize(realPath, maxSize);
     if (ret != ERR_OK) {
-        APP_LOGE("app file size larger than max app size Max size is: %{public}" PRId64, MAX_HAP_SIZE);
+        APP_LOGE("app file size check failed, limit: %{public}" PRId64, maxSize);
         return ret;
     }
     return ERR_OK;
@@ -393,6 +404,9 @@ bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::strin
     if (stat(bundlePath.c_str(), &fileInfo) != 0) {
         APP_LOGE("call stat error:%{public}d", errno);
         return false;
+    }
+    if (fileInfo.st_size > MAX_HAP_SIZE) {
+        return fileInfo.st_size + HALF_GB <= freeSize;
     }
     if (std::max(fileInfo.st_size * SPACE_NEED_DOUBLE, HALF_GB) > freeSize) {
         return false;
@@ -964,15 +978,15 @@ bool BundleUtil::CopyFileFast(const std::string &sourcePath, const std::string &
     fdsan_exchange_owner_tag(destFd, 0, BMS_FDSAN_TEMP_TAG);
 
     size_t buffer = 524288; // 0.5M
-    size_t transferCount = 0;
+    uint64_t transferCount = 0;
     ssize_t singleTransfer = 0;
     while ((singleTransfer = sendfile(destFd, sourceFd, nullptr, buffer)) > 0) {
-        transferCount += static_cast<size_t>(singleTransfer);
+        transferCount += static_cast<uint64_t>(singleTransfer);
     }
 
-    if (singleTransfer == -1 || transferCount != static_cast<size_t>(sourceStat.st_size)) {
-        APP_LOGE("sendfile failed, errno : %{public}d, send count : %{public}zu , file size : %{public}zu",
-            errno, transferCount, static_cast<size_t>(sourceStat.st_size));
+    if (singleTransfer == -1 || transferCount != static_cast<uint64_t>(sourceStat.st_size)) {
+        APP_LOGE("sendfile failed, errno: %{public}d, send count: %{public}" PRIu64 ", file size: %{public}" PRIu64,
+            errno, transferCount, static_cast<uint64_t>(sourceStat.st_size));
         fdsan_close_with_tag(sourceFd, BMS_FDSAN_TEMP_TAG);
         fdsan_close_with_tag(destFd, BMS_FDSAN_TEMP_TAG);
         return CopyFile(sourcePath, destPath);
@@ -1589,8 +1603,43 @@ std::vector<std::string> BundleUtil::FileTypeNormalize(const std::string &fileTy
 #endif
 }
 
+static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::string &outFilePath,
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode)
+{
+    const int64_t packageLimit = GetPackageSizeLimit(mode);
+    const uint64_t maxChildSize = static_cast<uint64_t>(packageLimit);
+    for (uint64_t i = 0; i < entryCount; i++) {
+        char filename[ZIP_MAX_PATH] = {};
+        unz_file_info64 fileInfo = {};
+        if (unzGetCurrentFileInfo64(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
+            UNZ_OK) {
+            APP_LOGE("Failed to get file info");
+            return false;
+        }
+
+        const bool isPackage = BundleUtil::CheckFileType(filename, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            BundleUtil::CheckFileType(filename, ServiceConstants::HSP_FILE_SUFFIX);
+        if (isPackage && fileInfo.uncompressed_size > maxChildSize) {
+            APP_LOGE("APP child package size exceeds limit");
+            return false;
+        }
+
+        if (!ExtractFileFromZip(zipFile, outFilePath, filename, filePaths, filterSuffixes)) {
+            return false;
+        }
+
+        if ((i + 1) < entryCount) {
+            if (unzGoToNextFile(zipFile) != UNZ_OK) {
+                APP_LOGE("Failed to go to next file");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
-    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes)
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode)
 {
     mode_t rootMode = 0777;
     struct stat st;
@@ -1601,7 +1650,7 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         }
     }
 
-    unzFile zipFile = unzOpen(zipFilePath.c_str());
+    unzFile zipFile = unzOpen64(zipFilePath.c_str());
     if (!zipFile) {
         APP_LOGE("Failed to open zip file: %{public}s", zipFilePath.c_str());
         return false;
@@ -1611,37 +1660,13 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         unzClose(zipFile);
     });
 
-    unz_global_info globalInfo = {};
-    if (unzGetGlobalInfo(zipFile, &globalInfo) != UNZ_OK) {
+    unz_global_info64 globalInfo = {};
+    if (unzGetGlobalInfo64(zipFile, &globalInfo) != UNZ_OK) {
         APP_LOGE("Failed to get global info from zip file: %{public}s", zipFilePath.c_str());
         return false;
     }
 
-    bool result = true;
-    for (uLong i = 0; i < globalInfo.number_entry; i++) {
-        char filename[ZIP_MAX_PATH] = {};
-        unz_file_info fileInfo = {};
-        if (unzGetCurrentFileInfo(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
-            UNZ_OK) {
-            APP_LOGE("Failed to get file info");
-            result = false;
-            break;
-        }
-
-        if (!ExtractFileFromZip(zipFile, outFilePath, filename, filePaths, filterSuffixes)) {
-            result = false;
-            break;
-        }
-
-        if ((i + 1) < globalInfo.number_entry) {
-            if (unzGoToNextFile(zipFile) != UNZ_OK) {
-                APP_LOGE("Failed to go to next file");
-                result = false;
-                break;
-            }
-        }
-    }
-    return result;
+    return ExtractAppEntries(zipFile, globalInfo.number_entry, outFilePath, filePaths, filterSuffixes, mode);
 }
 
 ErrCode BundleUtil::GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias)

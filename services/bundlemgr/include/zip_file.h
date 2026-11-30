@@ -16,8 +16,11 @@
 #ifndef FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_ZIP_FILE_H
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_ZIP_FILE_H
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
+#include <mutex>
+#include <vector>
 #include <string>
 #include <unistd.h>
 
@@ -143,9 +146,10 @@ struct ZipEntry {
 
     uint16_t compressionMethod = 0;
     uint16_t flags = 0;
-    uint32_t uncompressedSize = 0;
-    uint32_t compressedSize = 0;
-    uint32_t localHeaderOffset = 0;
+    uint64_t uncompressedSize = 0;
+    uint64_t compressedSize = 0;
+    uint64_t localHeaderOffset = 0;
+    bool zip64Sizes = false;
     uint32_t crc = 0;
     std::string fileName;
 };
@@ -169,7 +173,7 @@ public:
      * @param start Indicates the zip content location start position.
      * @param length Indicates the zip content length.
      */
-    void SetContentLocation(ZipPos start, size_t length);
+    void SetContentLocation(ZipPos start, uint64_t length);
     /**
      * @brief Get all entries in the zip file.
      * @param start Indicates the zip content location start position.
@@ -200,7 +204,7 @@ public:
      * @param length Indicates the length.
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
-    bool GetDataOffsetRelative(const std::string &file, ZipPos &offset, uint32_t &length) const;
+    bool GetDataOffsetRelative(const std::string &file, ZipPos &offset, uint64_t &length) const;
     /**
      * @brief Get data relative offset for file.
      * @param file Indicates the entry name.
@@ -224,22 +228,22 @@ public:
         size_t maxUncompressedSize = 0) const;
 
 private:
-    /**
-     * @brief Check the EndDir object.
-     * @param endDir Indicates the EndDir object to check.
-     * @return Returns true if  successfully checked; returns false otherwise.
-     */
-    bool CheckEndDir(const EndDir &endDir) const;
+    bool OpenFile(std::string &realPath);
+    bool OpenParallelFiles(const std::string &realPath);
     /**
      * @brief Parse the EndDir.
      * @return Returns true if  successfully Parsed; returns false otherwise.
      */
+    bool ReadEndDirectory(uint64_t &eocdPos);
     bool ParseEndDirectory();
+    bool CheckCentralDirectoryLimits() const;
     /**
      * @brief Parse all Entries.
      * @return Returns true if successfully parsed; returns false otherwise.
      */
     bool ParseAllEntries();
+    bool ReadCentralEntryFields(const CentralDirEntry &directoryEntry, uint64_t currentPos, ZipEntry &entry) const;
+    bool ReadCentralDirectoryEntry(uint64_t &currentPos, uint64_t &remaining, ZipEntry &entry) const;
     /**
      * @brief Get LocalHeader object size.
      * @param nameSize Indicates the nameSize.
@@ -276,6 +280,7 @@ private:
      * @param file Indicates the file handler used to read data.
      * @return Returns true if successfully checked; returns false otherwise.
      */
+    bool ReadLocalHeader(const ZipEntry &zipEntry, FILE *file, LocalHeader &localHeader) const;
     bool CheckCoherencyLocalHeaderInternal(const ZipEntry &zipEntry, uint16_t &extraSize, FILE *file) const;
     /**
      * @brief Check coherency LocalHeader object.
@@ -330,15 +335,6 @@ private:
      */
     bool InitZStream(z_stream &zstream) const;
     /**
-     * @brief Read zlib stream.
-     * @param buffer Indicates the buffer to read.
-     * @param zstream Indicates the obtained z_stream object.
-     * @param remainCompressedSize Indicates the obtained size.
-     * @param file Indicates the file handler used to read data.
-     * @return Returns true if successfully read; returns false otherwise.
-     */
-    bool ReadZStream(const BytePtr &buffer, z_stream &zstream, uint32_t &remainCompressedSize, FILE *file) const;
-    /**
      * @brief Get file handler for parallel decompression.
      * @param resourceId Indicates the initial resource id, returns actual resource id by input parameter.
      */
@@ -359,7 +355,12 @@ private:
     ZipPos fileStartPos_ = 0;
     // this zip content length in the zip file.
     ZipPos fileLength_ = 0;
+    // A zero length in SetContentLocation requests detection on each open.
+    bool autoDetectLength_ = true;
     EndDir endDir_;
+    bool hasZip64EndDirectory_ = false;
+    uint64_t totalEntries_ = 0;
+    uint64_t centralDirSize_ = 0;
     ZipEntryMap entriesMap_;
     
     bool parallel_ = false;
