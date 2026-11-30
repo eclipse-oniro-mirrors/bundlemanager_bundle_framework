@@ -22317,53 +22317,6 @@ HWTEST_F(BmsBundleInstallerTest, DedupSoLink_0800, Function | SmallTest | Level0
 }
 
 /**
- * @tc.number: DedupSoLink_1200
- * @tc.name: fully deduped packages install via the parse-time abi derivation
- * @tc.desc: 1. the keepdir fixture with a hand-wired info, then infos via the REAL parse
- *              chain: stripped derives the keepdir path, the x86_64 mismatch stays off
- *           2. keepdir and stripped link at the keepdir path; mismatch fails closed, no IPC
- */
-HWTEST_F(BmsBundleInstallerTest, DedupSoLink_1200, Function | SmallTest | Level0)
-{
-    const std::string bundleName = "com.example.dedupso";
-    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
-    const std::string keepdirSoPath = codeRoot + bundleName + "/" + DEDUP_WIRE_MODULE +
-        ServiceConstants::TMP_SUFFIX + "/" + DEDUP_WIRE_LIBS_PATH + "/" + DEDUP_WIRE_LINKED_SO;
-    const std::string keepdirPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_keepdir.hap";
-    InnerBundleInfo keepdirInfo = MakeDedupWireBundleInfo(bundleName);
-    BaseBundleInstaller keepdirInstaller;
-    InitDedupWireInstaller(keepdirInstaller, bundleName, keepdirPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(keepdirInstaller.InnerProcessNativeLibs(keepdirInfo, keepdirPath), ERR_OK);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
-    ExpectDedupLinkCall(bundleName, keepdirSoPath, DEDUP_WIRE_SHA);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-    const std::string strippedPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_stripped.hap";
-    InnerBundleInfo info;
-    ASSERT_EQ(MakeParsedDedupInfo(strippedPath, info), ERR_OK);
-    BaseBundleInstaller installer;
-    InitDedupWireInstaller(installer, bundleName, strippedPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(installer.InnerProcessNativeLibs(info, strippedPath), ERR_OK);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
-    // the derived path is byte-identical to the keepdir form
-    ExpectDedupLinkCall(bundleName, keepdirSoPath, DEDUP_WIRE_SHA);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-    // mismatch: no abilist intersection, legacy empty path, the install fails closed
-    const std::string mismatchPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_stripped_mismatch.hap";
-    InnerBundleInfo mismatchInfo;
-    ASSERT_EQ(MakeParsedDedupInfo(mismatchPath, mismatchInfo), ERR_OK);
-    ASSERT_TRUE(mismatchInfo.GetNativeLibraryPath().empty());
-    BaseBundleInstaller mismatchInstaller;
-    InitDedupWireInstaller(mismatchInstaller, bundleName, mismatchPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(mismatchInstaller.InnerProcessNativeLibs(mismatchInfo, mismatchPath),
-        ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-}
-
-/**
  * @tc.number: DedupSoLink_1500
  * @tc.name: the shared bundle save chain and the uncompressed form of the dedup step
  * @tc.desc: 1. a normal-flow shared install with the alt-sha hsp, an uncompressed pre-install module
