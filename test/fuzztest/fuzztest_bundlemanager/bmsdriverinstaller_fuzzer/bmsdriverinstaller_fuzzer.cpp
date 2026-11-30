@@ -100,6 +100,16 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     installer.RenameDriverFile(newInfo1);
     installer.RenameDriverFile(newInfo2);
 
+    // Fuzz ConvertResfilePath: it only accepts paths that start with
+    // "/resources/rawfile/" and end with ".ko"; everything else is rejected with "".
+    // Exercise both the reject path (arbitrary / traversal input) and the accept path
+    // (valid input triggers the '/' -> '.' conversion).
+    std::string resPath = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    installer.ConvertResfilePath(resPath);
+    installer.ConvertResfilePath("../invalid_path");
+    installer.ConvertResfilePath("/resources/rawfile/driver.ko");
+    installer.ConvertResfilePath("/resources/rawfile/sub/dir.ko");
+
     return true;
 }
 }

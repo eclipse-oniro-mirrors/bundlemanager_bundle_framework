@@ -20,12 +20,60 @@
 #include "plugin/plugin_module_info.h"
 #include "parcel.h"
 
+#include "nlohmann/json.hpp"
+#include "json_serializer.h"
+
 #include "bmspluginmoduleinfounmarshal_fuzzer.h"
 #include "bms_fuzztest_util.h"
 
 using namespace OHOS::AppExecFwk;
+using namespace OHOS::AppExecFwk::BMSFuzzTestUtil;
 namespace OHOS {
-BMS_PARCELABLE_UNMARSHAL_FUZZ(PluginModuleInfo, Bmspluginmoduleinfounmarshal)
+// BMS_PARCELABLE_UNMARSHAL_FUZZ(PluginModuleInfo, Bmspluginmoduleinfounmarshal)
+// Expanded below so the uncovered PluginModuleInfo public methods can also be
+// exercised before the return: Unmarshalling and to_json/from_json.
+bool Bmspluginmoduleinfounmarshal(const uint8_t* data, size_t size)
+{
+    Parcel dataParcel;
+    FuzzedDataProvider fdp(data, size);
+    PluginModuleInfo obj;
+    (void)fdp;
+    if (!obj.Marshalling(dataParcel)) { return false; }
+    dataParcel.RewindRead(0);
+    PluginModuleInfo *result = new (std::nothrow) PluginModuleInfo();
+    if (result == nullptr) { return false; }
+    bool ret = result->ReadFromParcel(dataParcel);
+
+    // Exercise the static Unmarshalling factory on the marshalled parcel.
+    dataParcel.RewindRead(0);
+    PluginModuleInfo *unmarshalled = PluginModuleInfo::Unmarshalling(dataParcel);
+
+    // Build a populated object so the JSON serializers run with varied data.
+    PluginModuleInfo populated;
+    populated.moduleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.description = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.hapPath = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.cpuAbi = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.nativeLibraryPath = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.packageName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.compileMode = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.moduleArkTSMode = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    populated.descriptionId = fdp.ConsumeIntegral<uint32_t>();
+    populated.compressNativeLibs = fdp.ConsumeBool();
+    populated.isLibIsolated = fdp.ConsumeBool();
+    populated.nativeLibraryFileNames = GenerateStringArray(fdp);
+
+    // to_json / from_json round-trip.
+    nlohmann::json jsonObj;
+    to_json(jsonObj, populated);
+    PluginModuleInfo fromJsonObj;
+    from_json(jsonObj, fromJsonObj);
+
+    delete unmarshalled;
+    delete result;
+    result = nullptr;
+    return ret;
+}
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
