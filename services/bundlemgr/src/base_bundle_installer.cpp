@@ -106,7 +106,7 @@ constexpr int32_t MIN_DEVELOPER_ID_API_VERSION = 10;
 constexpr const char* LOG = "log";
 constexpr const char* HSP_VERSION_PREFIX = "v";
 constexpr const char* PRE_INSTALL_HSP_PATH = "/shared_bundles/";
-constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
+using ServiceConstants::APP_INSTALL_PATH;
 constexpr const char* BMS_SERVICE_PATH = "/data/service";
 constexpr const char* APP_INSTALL_SANDBOX_PATH = "/data/bms_app_install/";
 constexpr const char* APP_INSTALL_ABSOLUTE_PATH = "/data/service/el1/public/";
@@ -1225,6 +1225,21 @@ bool BaseBundleInstaller::CheckDuplicateProxyData(const std::vector<ProxyData> &
     return true;
 }
 
+static ErrCode CheckRetainedPcModules(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
+    const InnerBundleInfo &oldInfo)
+{
+    std::set<std::string> incomingModules;
+    for (const auto &entry : newInfos) {
+        incomingModules.emplace(entry.second.GetCurrentModulePackage());
+    }
+    for (const auto &entry : oldInfo.GetInnerModuleInfos()) {
+        if (incomingModules.count(entry.first) == 0 && !BundleInstallChecker::IsPcModule(entry.second.deviceTypes)) {
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+    }
+    return ERR_OK;
+}
+
 ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::string, InnerBundleInfo> &newInfos,
     InnerBundleInfo &oldInfo, const InstallParam &installParam, int32_t &uid)
 {
@@ -1945,8 +1960,11 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     }
 
     SharedBundleInstaller sharedBundleInstaller(installParam, appType);
-    ErrCode result = sharedBundleInstaller.ParseFiles();
-    CHECK_RESULT(result, "parse cross-app shared bundles failed %{public}d");
+    std::vector<std::string> bundlePaths;
+    bool isLargeInstall = false;
+    ErrCode result = PrepareInstallPackages(
+        inBundlePaths, installParam, sharedBundleInstaller, bundlePaths, isLargeInstall);
+    CHECK_RESULT(result, "prepare install packages failed %{public}d");
 
     if (inBundlePaths.empty() && sharedBundleInstaller.NeedToInstall()) {
         result = sharedBundleInstaller.Install(sysEventInfo_);
@@ -1955,25 +1973,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         return result;
     }
 
-    userId_ = GetUserId(installParam.userId);
-    result = CheckUserId(userId_);
-    CHECK_RESULT(result, "userId check failed %{public}d");
-
-    std::vector<std::string> parsedPaths;
-    result = ParseHapPaths(installParam, inBundlePaths, parsedPaths);
-    CHECK_RESULT(result, "hap file parse failed %{public}d");
-
-    result = PrepareCompressedPreloadPaths(installParam, parsedPaths);
-    CHECK_RESULT(result, "decompress preload archives failed %{public}d");
-
-    std::vector<std::string> bundlePaths;
-    // check hap paths
-    result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths);
-    CHECK_RESULT(result, "hap file check failed %{public}d");
     UpdateInstallerState(InstallerState::INSTALL_BUNDLE_CHECKED);                  // ---- 5%
 
     // copy the haps to the dir which cannot be accessed from caller
-    result = CopyHapsToSecurityDir(installParam, bundlePaths);
+    result = CopyHapsToSecurityDir(installParam, bundlePaths, isLargeInstall);
     CHECK_RESULT(result, "copy file failed %{public}d");
 
     // check syscap
@@ -2011,7 +2014,7 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     // parse the bundle infos for all haps
     // key is bundlePath , value is innerBundleInfo
     std::unordered_map<std::string, InnerBundleInfo> newInfos;
-    result = ParseHapFiles(bundlePaths, installParam, appType, hapVerifyResults, newInfos);
+    result = ParseHapFiles(bundlePaths, installParam, appType, hapVerifyResults, newInfos, isLargeInstall);
     CHECK_RESULT(result, "parse haps file failed %{public}d");
 
     // BOPD mode blocks third-party app install/update; pre-install apps and system apps are allowed.
@@ -2174,9 +2177,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         DeleteInstallingBundleName(installParam);
     });
     beforeInstallBundleNameGuard.Dismiss();
-    // uninstall all sandbox app before
-    UninstallAllSandboxApps(bundleName_);
-    UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);              // ---- 50%
+    if (!isLargeInstall) {
+        UninstallAllSandboxApps(bundleName_);
+        UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
+    }
 
     // this state should always be set when return
     // DUAL_MODE: adoptedHiddenSingleModeInfo is hoisted above this guard on purpose — on an
@@ -2221,6 +2225,14 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
             RestoreAdoptedHiddenRecord();
         }
     });
+    if (isLargeInstall) {
+        if (isAppExist_ && versionCode_ == oldInfo.GetVersionCode()) {
+            result = CheckRetainedPcModules(newInfos, oldInfo);
+            CHECK_RESULT(result, "large update requires retained modules to be PC-only, err=%{public}d");
+        }
+        UninstallAllSandboxApps(bundleName_);
+        UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
+    }
     // Record the pre-update appId: it differs from the newly parsed one when the app is
     // re-signed on update, and app_control rows keyed by it need to be migrated afterwards.
     std::string oldAppId = oldInfo.GetAppId();
@@ -6681,10 +6693,11 @@ ErrCode BaseBundleInstaller::ParseHapFiles(
     const InstallParam &installParam,
     const Constants::AppType appType,
     std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes,
-    std::unordered_map<std::string, InnerBundleInfo> &infos)
+    std::unordered_map<std::string, InnerBundleInfo> &infos, bool isLargeInstall)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     InstallCheckParam checkParam;
+    checkParam.isLargeInstall = isLargeInstall;
     checkParam.isPreInstallApp = installParam.isPreInstallApp;
     checkParam.crowdtestDeadline = installParam.crowdtestDeadline;
     checkParam.specifiedDistributionType = installParam.specifiedDistributionType;
@@ -9510,8 +9523,42 @@ void BaseBundleInstaller::RemoveOldHapIfOTA(const InstallParam &installParam,
     }
 }
 
+ErrCode BaseBundleInstaller::PrepareInstallPackages(const std::vector<std::string> &inBundlePaths,
+    const InstallParam &installParam, SharedBundleInstaller &sharedBundleInstaller,
+    std::vector<std::string> &bundlePaths, bool &isLargeInstall)
+{
+    const bool sharedOnly = inBundlePaths.empty() && !installParam.sharedBundleDirPaths.empty();
+    if (!sharedOnly) {
+        userId_ = GetUserId(installParam.userId);
+        ErrCode result = CheckUserId(userId_);
+        CHECK_RESULT(result, "userId check failed %{public}d");
+
+        std::vector<std::string> parsedPaths;
+        result = ParseHapPaths(installParam, inBundlePaths, parsedPaths);
+        CHECK_RESULT(result, "hap file parse failed %{public}d");
+        result = PrepareCompressedPreloadPaths(installParam, parsedPaths);
+        CHECK_RESULT(result, "decompress preload archives failed %{public}d");
+        result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths, !installParam.isPreInstallApp);
+        CHECK_RESULT(result, "hap file check failed %{public}d");
+    }
+    int64_t totalSize = 0;
+    if (!installParam.isPreInstallApp) {
+        ErrCode result = BundleUtil::AccumulateInstallPackageSize(bundlePaths, totalSize);
+        CHECK_RESULT(result, "get install package size failed %{public}d");
+    }
+    ErrCode result = sharedBundleInstaller.PrepareFiles(totalSize);
+    CHECK_RESULT(result, "prepare cross-app shared bundles failed %{public}d");
+
+    isLargeInstall = installParam.isLargeAppInstall || BundleUtil::IsLargeInstallPackage(totalSize);
+    if (isLargeInstall && !installParam.isLargeAppInstall && !BundleUtil::CheckLargeInstallSpace(totalSize)) {
+        LOG_E(BMS_TAG_INSTALLER, "insufficient disk space for large install");
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
+    return sharedBundleInstaller.ParseFiles(isLargeInstall);
+}
+
 ErrCode BaseBundleInstaller::CopyHapsToSecurityDir(const InstallParam &installParam,
-    std::vector<std::string> &bundlePaths)
+    std::vector<std::string> &bundlePaths, bool isLargeInstall)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     if (!installParam.withCopyHaps) {
@@ -9519,7 +9566,7 @@ ErrCode BaseBundleInstaller::CopyHapsToSecurityDir(const InstallParam &installPa
         return ERR_OK;
     }
     for (size_t index = 0; index < bundlePaths.size(); ++index) {
-        if (!BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
+        if (!isLargeInstall && !BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
             LOG_E(BMS_TAG_INSTALLER, "install %{private}s failed insufficient disk memory", bundlePaths[index].c_str());
             return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
         }

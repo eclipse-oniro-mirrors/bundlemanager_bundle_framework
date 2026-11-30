@@ -46,6 +46,7 @@ public:
      * @return Returns ERR_OK if the files are parsed successfully; returns error code otherwise.
      */
     ErrCode ParseFiles(const InstallCheckParam &checkParam);
+    ErrCode PrepareFiles(int64_t &totalSize, bool checkTotalSize);
 
     ErrCode CheckWithInstalledInfo();
     /**
@@ -103,6 +104,9 @@ public:
 private:
     ErrCode CheckAppLabelInfo();
     ErrCode CheckAlternateModuleContents() const;
+    ErrCode CheckRetainedPcModules() const;
+    std::vector<std::string> inputPaths_;
+    bool isLargeInstall_ = false;
     ErrCode CheckAlternateModuleModules() const;
     ErrCode CheckBundleTypeWithInstalledVersion();
     ErrCode ExtractSharedBundles(const std::string &bundlePath, InnerBundleInfo &newInfo);

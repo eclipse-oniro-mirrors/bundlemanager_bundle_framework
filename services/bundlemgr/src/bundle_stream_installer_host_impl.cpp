@@ -526,16 +526,30 @@ static bool SelectApp(const std::vector<std::string> &filePaths)
     return ret;
 }
 
-bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &pathVec)
+static ErrCode CheckAppInstallSize(const std::vector<std::string> &filePaths, int64_t appSize,
+    bool &isLargeAppInstall)
+{
+    int64_t totalSize = 0;
+    ErrCode result = BundleUtil::AccumulateInstallPackageSize(filePaths, totalSize);
+    if (result != ERR_OK) {
+        return result;
+    }
+    isLargeAppInstall = BundleUtil::IsLargeInstallPackage(appSize) || BundleUtil::IsLargeInstallPackage(totalSize);
+    if (isLargeAppInstall && !BundleUtil::CheckLargeInstallSpace(totalSize)) {
+        APP_LOGE("insufficient disk space for extracted APP packages");
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
+    return ERR_OK;
+}
+
+bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &pathVec, bool &isLargeAppInstall)
 {
     sptr<IStatusReceiver> receiver;
     bool sharedBundlePathsEmpty;
-    bool isCallByShell;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         receiver = receiver_;
         sharedBundlePathsEmpty = installParam_.sharedBundleDirPaths.empty();
-        isCallByShell = installParam_.isCallByShell;
     }
     if (receiver == nullptr) {
         APP_LOGE("receiver is null");
@@ -556,7 +570,11 @@ bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &p
         receiver->OnFinished(ERR_APPEXECFWK_INSTALL_MORE_THAN_ONE_APP, "");
         return false;
     }
-    ErrCode result = BundleUtil::CheckFileSize(appPaths.front(), BundleFileUtil::GetMaxInstallPackageSize());
+    int64_t appSize = 0;
+    ErrCode result = BundleUtil::GetInstallPackageSize(appPaths.front(), appSize);
+    if (result == ERR_OK && appSize > BundleFileUtil::GetMaxInstallPackageSize()) {
+        result = ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+    }
     if (result != ERR_OK) {
         APP_LOGE("check staged app file size failed, err=%{public}d", result);
         receiver->OnFinished(result, "");
@@ -573,8 +591,10 @@ bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &p
 
     std::vector<std::string> filePaths;
     for (const auto &appPath : appPaths) {
-        if (!BundleUtil::DecompressToFile(appPath, pathVec.front(), filePaths)) {
-            receiver->OnFinished(ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED, "");
+        ErrCode extractError = ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
+        if (!BundleUtil::DecompressToFile(appPath, pathVec.front(), filePaths,
+            {}, PackageCheckMode::INSTALL, &extractError)) {
+            receiver->OnFinished(extractError, "");
             return false;
         }
         std::error_code ec;
@@ -583,6 +603,11 @@ bool BundleStreamInstallerHostImpl::InstallApp(const std::vector<std::string> &p
         }
     }
 
+    result = CheckAppInstallSize(filePaths, appSize, isLargeAppInstall);
+    if (result != ERR_OK) {
+        receiver->OnFinished(result, "");
+        return false;
+    }
     if (SelectApp(filePaths)) {
         receiver->OnFinished(ERR_APPEXECFWK_INSTALL_NO_SUITABLE_BUNDLES, "");
         return false;
@@ -632,7 +657,8 @@ bool BundleStreamInstallerHostImpl::Install()
         installParam_.withCopyHaps = true;
     }
 
-    if (!InstallApp(pathVec)) {
+    bool isLargeAppInstall = false;
+    if (!InstallApp(pathVec, isLargeAppInstall)) {
         APP_LOGE("install app failed");
         return false;
     }
@@ -641,6 +667,7 @@ bool BundleStreamInstallerHostImpl::Install()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         installParamCopy = installParam_;
+        installParamCopy.isLargeAppInstall = isLargeAppInstall;
         if (installParamCopy.isSelfUpdate) {
             installParamCopy.parameters.erase(ServiceConstants::BMS_PARA_INSTALL_ALLOW_DOWNGRADE);
         }

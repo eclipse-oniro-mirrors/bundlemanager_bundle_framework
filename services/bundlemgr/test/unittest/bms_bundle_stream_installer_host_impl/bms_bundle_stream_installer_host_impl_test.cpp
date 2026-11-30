@@ -786,7 +786,8 @@ HWTEST_F(bundle_stream_installer_host_impl_test, test_InstallApp_0100, Function 
     }
     std::vector<std::string> pathVec;
     pathVec.push_back("");
-    EXPECT_FALSE(bundleStreamInstaller_->InstallApp(pathVec));
+    bool isLargeAppInstall = false;
+    EXPECT_FALSE(bundleStreamInstaller_->InstallApp(pathVec, isLargeAppInstall));
 }
 
 /**
@@ -815,7 +816,8 @@ HWTEST_F(bundle_stream_installer_host_impl_test, test_InstallApp_0200, Function 
 
     std::vector<std::string> pathVec;
     pathVec.emplace_back(tempDir);
-    EXPECT_FALSE(bundleStreamInstaller_->InstallApp(pathVec));
+    bool isLargeAppInstall = false;
+    EXPECT_FALSE(bundleStreamInstaller_->InstallApp(pathVec, isLargeAppInstall));
     EXPECT_EQ(receiver->GetResultCode(), ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED);
 
     std::filesystem::remove_all(tempDir);
@@ -845,7 +847,8 @@ HWTEST_F(bundle_stream_installer_host_impl_test, test_InstallApp_0300, Function 
     appStream.close();
     ASSERT_EQ(truncate(appFile.c_str(), BundleFileUtil::GetMaxInstallPackageSize() + 1), 0);
 
-    EXPECT_FALSE(bundleStreamInstaller_->InstallApp({tempDir}));
+    bool isLargeAppInstall = false;
+    EXPECT_FALSE(bundleStreamInstaller_->InstallApp({tempDir}, isLargeAppInstall));
     EXPECT_EQ(receiver->GetResultCode(), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
 }
 }

@@ -273,7 +273,8 @@ ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &re
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     // there are three cases for bundlePaths:
@@ -293,7 +294,8 @@ ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, s
         if (stat(bundlePath.c_str(), &s) == 0) {
             std::string realPath = "";
             // it is a direction
-            if ((s.st_mode & S_IFDIR) && ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths)) != ERR_OK)) {
+            if ((s.st_mode & S_IFDIR) &&
+                ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths, rejectOversized)) != ERR_OK)) {
                 APP_LOGE("GetHapFilesFromBundlePath failed with bundlePath:%{public}s", bundlePaths.front().c_str());
                 return ret;
             }
@@ -393,25 +395,62 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
 
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
-    struct statfs diskInfo = { 0 };
-    if (statfs(diskPath.c_str(), &diskInfo) != 0) {
-        APP_LOGE("call statfs error:%{public}d", errno);
+    int64_t packageSize = 0;
+    if (GetInstallPackageSize(bundlePath, packageSize) != ERR_OK || packageSize > INT64_MAX - HALF_GB) {
         return false;
     }
-    int64_t freeSize = static_cast<int64_t>(diskInfo.f_bavail * diskInfo.f_bsize);
-    APP_LOGD("left free size in the disk path is %{public}" PRId64, freeSize);
+    const int64_t requiredSize = IsLargeInstallPackage(packageSize) ? packageSize + HALF_GB :
+        std::max(packageSize * SPACE_NEED_DOUBLE, HALF_GB);
+    return CheckSystemFreeSize(diskPath, requiredSize);
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    if (packageSize < 0 || packageSize > INT64_MAX - HALF_GB) {
+        return false;
+    }
+    return CheckSystemFreeSize(ServiceConstants::APP_INSTALL_PATH, packageSize + HALF_GB);
+}
+
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
     struct stat fileInfo = { 0 };
     if (stat(bundlePath.c_str(), &fileInfo) != 0) {
         APP_LOGE("call stat error:%{public}d", errno);
-        return false;
+        return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
     }
-    if (fileInfo.st_size > MAX_HAP_SIZE) {
-        return fileInfo.st_size + HALF_GB <= freeSize;
+    packageSize = fileInfo.st_size;
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    const int64_t limit = BundleFileUtil::GetMaxInstallPackageSize();
+    if (totalSize < 0 || totalSize > limit) {
+        return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
     }
-    if (std::max(fileInfo.st_size * SPACE_NEED_DOUBLE, HALF_GB) > freeSize) {
-        return false;
+    for (const auto &path : bundlePaths) {
+        if (!EndWith(path, ServiceConstants::INSTALL_FILE_SUFFIX) &&
+            !EndWith(path, ServiceConstants::HSP_FILE_SUFFIX)) {
+            continue;
+        }
+        int64_t packageSize = 0;
+        ErrCode result = GetInstallPackageSize(path, packageSize);
+        if (result != ERR_OK) {
+            return result;
+        }
+        if (packageSize < 0 || packageSize > limit - totalSize) {
+            APP_LOGE("install package total exceeds limit: %{public}" PRId64, limit);
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+        totalSize += packageSize;
     }
-    return true;
+    return ERR_OK;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return packageSize > MAX_HAP_SIZE;
 }
 
 bool BundleUtil::CheckSystemFreeSize(const std::string &path, int64_t size)
@@ -437,7 +476,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized)
 {
     APP_LOGD("GetHapFilesFromBundlePath with path is %{public}s", currentBundlePath.c_str());
     if (currentBundlePath.empty()) {
@@ -462,7 +501,14 @@ ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePa
         }
         const std::string hapFilePath = bundlePath + entry->d_name;
         std::string realPath = "";
-        if (CheckFilePath(hapFilePath, realPath) != ERR_OK) {
+        ErrCode result = CheckFilePath(hapFilePath, realPath);
+        if (rejectOversized && result == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE &&
+            (EndWith(hapFilePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            EndWith(hapFilePath, ServiceConstants::HSP_FILE_SUFFIX))) {
+            closedir(dir);
+            return result;
+        }
+        if (result != ERR_OK) {
             APP_LOGE("find invalid hap path %{public}s", hapFilePath.c_str());
             continue;
         }
@@ -1604,7 +1650,8 @@ std::vector<std::string> BundleUtil::FileTypeNormalize(const std::string &fileTy
 }
 
 static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::string &outFilePath,
-    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode)
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode,
+    ErrCode *sizeError)
 {
     const int64_t packageLimit = GetPackageSizeLimit(mode);
     const uint64_t maxChildSize = static_cast<uint64_t>(packageLimit);
@@ -1621,6 +1668,9 @@ static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::s
             BundleUtil::CheckFileType(filename, ServiceConstants::HSP_FILE_SUFFIX);
         if (isPackage && fileInfo.uncompressed_size > maxChildSize) {
             APP_LOGE("APP child package size exceeds limit");
+            if (sizeError != nullptr) {
+                *sizeError = ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+            }
             return false;
         }
 
@@ -1639,7 +1689,8 @@ static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::s
 }
 
 bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
-    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode)
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode,
+    ErrCode *sizeError)
 {
     mode_t rootMode = 0777;
     struct stat st;
@@ -1666,7 +1717,8 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         return false;
     }
 
-    return ExtractAppEntries(zipFile, globalInfo.number_entry, outFilePath, filePaths, filterSuffixes, mode);
+    return ExtractAppEntries(zipFile, globalInfo.number_entry, outFilePath, filePaths, filterSuffixes, mode,
+        sizeError);
 }
 
 ErrCode BundleUtil::GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias)

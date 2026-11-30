@@ -17,6 +17,7 @@
 
 #include "aot/aot_handler.h"
 #include "bundle_mgr_service.h"
+#include "bundle_util.h"
 #include "scope_guard.h"
 
 namespace OHOS {
@@ -32,12 +33,34 @@ SharedBundleInstaller::~SharedBundleInstaller()
     APP_LOGD("shared bundle installer instance is destroyed");
 }
 
+ErrCode SharedBundleInstaller::PrepareFiles(int64_t &totalSize)
+{
+    preparedInstallers_.clear();
+    for (const auto &path : installParam_.sharedBundleDirPaths) {
+        auto installer = std::make_shared<InnerSharedBundleInstaller>(path);
+        ErrCode result = installer->PrepareFiles(totalSize, !installParam_.isPreInstallApp);
+        CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
+        preparedInstallers_.emplace_back(installer);
+    }
+    return ERR_OK;
+}
+
 ErrCode SharedBundleInstaller::ParseFiles()
 {
-    ErrCode result = ERR_OK;
-    if (installParam_.sharedBundleDirPaths.empty()) {
-        APP_LOGI_NOFUNC("sharedBundleDirPaths is empty");
-        return result;
+    int64_t totalSize = 0;
+    ErrCode result = PrepareFiles(totalSize);
+    CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
+    const bool isLargeInstall = BundleUtil::IsLargeInstallPackage(totalSize);
+    if (isLargeInstall && !BundleUtil::CheckLargeInstallSpace(totalSize)) {
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
+    return ParseFiles(isLargeInstall);
+}
+
+ErrCode SharedBundleInstaller::ParseFiles(bool isLargeInstall)
+{
+    if (preparedInstallers_.empty()) {
+        return ERR_OK;
     }
 
     InstallCheckParam checkParam;
@@ -53,14 +76,15 @@ ErrCode SharedBundleInstaller::ParseFiles()
         installParam_.installInternaltestingBundlePermissionStatus;
     checkParam.isCallByShell = installParam_.isCallByShell;
     checkParam.isCheckDebugApp = installParam_.isCheckDebugApp;
+    checkParam.isLargeInstall = isLargeInstall;
 
-    for (const auto &path : installParam_.sharedBundleDirPaths) {
-        auto installer = std::make_shared<InnerSharedBundleInstaller>(path);
-        result = installer->ParseFiles(checkParam);
+    for (size_t i = 0; i < preparedInstallers_.size(); ++i) {
+        const auto &installer = preparedInstallers_[i];
+        ErrCode result = installer->ParseFiles(checkParam);
         if (result != ERR_OK) {
             APP_LOGE("parse file failed %{public}d", result);
             EventInfo eventInfo;
-            eventInfo.bundleName = path;
+            eventInfo.bundleName = installParam_.sharedBundleDirPaths[i];
             eventInfo.errCode = result;
             eventInfo.isPreInstallApp = installParam_.isPreInstallApp;
             EventReport::SendBundleSystemEvent(BundleEventType::INSTALL, eventInfo);
@@ -73,8 +97,9 @@ ErrCode SharedBundleInstaller::ParseFiles()
         innerInstallers_.emplace(installer->GetBundleName(), installer);
     }
 
+    preparedInstallers_.clear();
     APP_LOGI("parse shared bundles successfully");
-    return result;
+    return ERR_OK;
 }
 
 bool SharedBundleInstaller::CheckDependency(const InnerBundleInfo &innerBundleInfo) const

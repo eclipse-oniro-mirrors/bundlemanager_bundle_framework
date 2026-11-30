@@ -28,7 +28,8 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized)
 {
     return ERR_OK;
 }
@@ -48,6 +49,27 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
     return ERR_OK;
 }
 
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
+    packageSize = 0;
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    return ERR_OK;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return false;
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    return true;
+}
+
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
     return true;
@@ -64,7 +86,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized)
 {
     return ERR_OK;
 }
@@ -372,7 +394,8 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
     return -1;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized)
 {
     return -1;
 }
@@ -392,6 +415,26 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
     return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
 }
 
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
+    return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return false;
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    return false;
+}
+
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
     return false;
@@ -408,7 +451,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized)
 {
     return ERR_APPEXECFWK_INSTALL_FILE_PATH_EMPTY;
 }

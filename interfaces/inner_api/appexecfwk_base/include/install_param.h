@@ -271,6 +271,9 @@ public:
         return true;
     }
 
+    // Set by the stream installer after checking the extracted APP. Internal to the service.
+    bool isLargeAppInstall = false;
+
 private:
     bool CheckPermission() const;
 };

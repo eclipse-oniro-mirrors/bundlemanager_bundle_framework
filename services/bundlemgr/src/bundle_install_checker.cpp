@@ -75,7 +75,7 @@ constexpr const char* DEVICE_TYPE_OF_DEFAULT = "default";
 constexpr const char* DEVICE_TYPE_OF_PHONE = "phone";
 constexpr const char* DEVICE_TYPE_OF_2IN1 = "2in1";
 constexpr int64_t LEGACY_PACKAGE_SIZE_LIMIT = 4LL * 1024 * 1024 * 1024;
-constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
+using ServiceConstants::APP_INSTALL_PATH;
 constexpr const char* EXTERNAL_DRIVER_SOURCE = "externalDriverSource";
 
 const std::unordered_map<std::string, void (*)(AppPrivilegeCapability &appPrivilegeCapability)>
@@ -510,6 +510,10 @@ ErrCode BundleInstallChecker::ParseHapFiles(
             LOG_E(BMS_TAG_INSTALLER, "bundle parse failed %{public}d", result);
             return result;
         }
+        if (checkParam.isLargeInstall && !IsPcModule(newInfo.GetDeviceType(newInfo.GetCurrentModulePackage()))) {
+            LOG_E(BMS_TAG_INSTALLER, "large install requires a PC-only module");
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
         newInfo.SetOrganization(provisionInfo.organization);
 #ifndef X86_EMULATOR_MODE
         result = CheckBundleName(provisionInfo.bundleInfo.bundleName, newInfo.GetBundleName());
@@ -559,7 +563,7 @@ ErrCode BundleInstallChecker::ParseHapFiles(
         } else {
             newInfo.SetAppCrowdtestDeadline(Constants::INVALID_CROWDTEST_DEADLINE);
         }
-        if (!checkParam.isPreInstallApp) {
+        if (!checkParam.isPreInstallApp && !checkParam.isLargeInstall) {
             if ((result = CheckSystemSize(bundlePaths[i], checkParam.appType)) != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "install failed due to insufficient disk memory");
                 return result;
@@ -1005,12 +1009,16 @@ void BundleInstallChecker::SetPackInstallationFree(BundlePackInfo &bundlePackInf
     }
 }
 
+bool BundleInstallChecker::IsPcModule(const std::vector<std::string> &deviceTypes)
+{
+    return deviceTypes.size() == 1 && deviceTypes.front() == DEVICE_TYPE_OF_2IN1;
+}
+
 ErrCode BundleInstallChecker::CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
     int64_t deviceLimit)
 {
-    const auto deviceTypes = info.GetDeviceType(info.GetCurrentModulePackage());
-    const bool is2in1Only = deviceTypes.size() == 1 && deviceTypes.front() == DEVICE_TYPE_OF_2IN1;
-    const int64_t maxSize = is2in1Only ? deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
+    const int64_t maxSize = IsPcModule(info.GetDeviceType(info.GetCurrentModulePackage())) ?
+        deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
     return BundleUtil::CheckFileSize(bundlePath, maxSize);
 }
 

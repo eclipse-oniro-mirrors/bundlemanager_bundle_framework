@@ -829,6 +829,52 @@ HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
 }
 
 /**
+ * @tc.number: InstallPackageTotalSize_001
+ * @tc.name: Check the combined size of HAP and HSP files
+ * @tc.desc: Cover the 4 GiB boundary and the device-dependent request limit.
+ */
+HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
+{
+    constexpr int64_t gib = 1024LL * 1024 * 1024;
+    const int64_t limit = BundleFileUtil::GetMaxInstallPackageSize();
+
+    char hapPath[] = "/data/local/tmp/bms_package_total_XXXXXX.hap";
+    int hapFd = mkstemps(hapPath, 4);
+    ASSERT_GE(hapFd, 0);
+    ScopeGuard cleanupHap([&] {
+        close(hapFd);
+        unlink(hapPath);
+    });
+
+    char hspPath[] = "/data/local/tmp/bms_package_total_XXXXXX.hsp";
+    int hspFd = mkstemps(hspPath, 4);
+    ASSERT_GE(hspFd, 0);
+    ScopeGuard cleanupHsp([&] {
+        close(hspFd);
+        unlink(hspPath);
+    });
+
+    int64_t totalSize = 0;
+    ASSERT_EQ(ftruncate(hapFd, 3 * gib), 0);
+    ASSERT_EQ(ftruncate(hspFd, gib), 0);
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath}, totalSize), ERR_OK);
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hspPath}, totalSize), ERR_OK);
+    EXPECT_EQ(totalSize, 4 * gib);
+    EXPECT_FALSE(BundleUtil::IsLargeInstallPackage(totalSize));
+    EXPECT_TRUE(BundleUtil::IsLargeInstallPackage(totalSize + 1));
+
+    ASSERT_EQ(ftruncate(hapFd, limit - gib), 0);
+    totalSize = 0;
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath, hspPath}, totalSize), ERR_OK);
+    EXPECT_EQ(totalSize, limit);
+
+    ASSERT_EQ(ftruncate(hspFd, gib + 1), 0);
+    totalSize = 0;
+    EXPECT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath, hspPath}, totalSize),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+}
+
+/**
  * @tc.number: DecompressToFile_001
  * @tc.name: test DecompressToFile with mkdir failure
  * @tc.desc: 1. output directory parent does not exist
