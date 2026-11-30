@@ -727,4 +727,99 @@ HWTEST_F(BmsBinarySecurityWrapperTest, BmsBinarySecurityWrapperTest_025, Functio
 
     instance.handle_ = originalHandle;
 }
+
+namespace {
+// capture sink for the ProcessHapBinInstall stub func (plain function pointer,
+// no captures allowed); anonymous namespace keeps the symbol TU-local
+HapBinInstallParam g_lastHapBinInstallParam;
+}
+
+/**
+ * @tc.number: BmsBinarySecurityWrapperTest_037
+ * @tc.name: test ProcessHapBinInstall without a resolvable library
+ * @tc.desc: 1. point the wrapper at a handle that cannot resolve the SDK
+ *              symbols, so the real libsps_binary_security_sdk.z.so is never
+ *              dlopened even when the host happens to have it
+ *           2. verify the call fails closed with the permission error and
+ *              both the handle and the func pointer are restored afterwards
+ */
+HWTEST_F(BmsBinarySecurityWrapperTest, BmsBinarySecurityWrapperTest_037, Function | SmallTest | Level0)
+{
+    BinarySecurityWrapper& instance = BinarySecurityWrapper::GetInstance();
+
+    void* originalHandle = instance.handle_;
+    BinarySecurityWrapper::ProcessHapBinInstallFunc originalFunc = instance.processHapBinInstallFunc_;
+
+    instance.handle_ = dlopen(nullptr, RTLD_LAZY);
+    ASSERT_NE(instance.handle_, nullptr);
+    instance.processHapBinInstallFunc_ = nullptr;
+
+    HapBinInstallParam hapBinInstallParam;
+    hapBinInstallParam.bundleName = TEST_BUNDLE_NAME;
+    hapBinInstallParam.appIdentifier = TEST_APP_IDENTIFIER;
+    hapBinInstallParam.userId = TEST_USER_ID;
+    hapBinInstallParam.appIndex = TEST_APP_INDEX;
+    ErrCode ret = instance.ProcessHapBinInstall(hapBinInstallParam);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FAILED_VERIFY_BIN_PERMISSION);
+
+    // The failed resolve path unloads (dlclose's and nulls) the handle itself
+    // only when no other symbol is currently resolved; close our own handle
+    // just in case the wrapper kept it, then restore the saved state.
+    if (instance.handle_ != nullptr) {
+        dlclose(instance.handle_);
+    }
+    instance.processHapBinInstallFunc_ = originalFunc;
+    instance.handle_ = originalHandle;
+}
+
+/**
+ * @tc.number: BmsBinarySecurityWrapperTest_038
+ * @tc.name: test ProcessHapBinInstall passes the param struct through
+ * @tc.desc: 1. inject a stub func and take the read-lock fast path
+ *           2. verify the whole HapBinInstallParam incl. permMap reaches the sdk entry
+ */
+HWTEST_F(BmsBinarySecurityWrapperTest, BmsBinarySecurityWrapperTest_038, Function | SmallTest | Level0)
+{
+    BinarySecurityWrapper& instance = BinarySecurityWrapper::GetInstance();
+
+    void* originalHandle = instance.handle_;
+    BinarySecurityWrapper::ProcessHapBinInstallFunc originalFunc =
+        instance.processHapBinInstallFunc_;
+
+    auto stubFunc = [](const HapBinInstallParam &hapBinInstallParam) -> int32_t {
+        g_lastHapBinInstallParam = hapBinInstallParam;
+        return ERR_OK;
+    };
+    instance.handle_ = dlopen(nullptr, RTLD_LAZY);
+    ASSERT_NE(instance.handle_, nullptr);
+    instance.processHapBinInstallFunc_ = stubFunc;
+
+    HapBinInstallParam hapBinInstallParam;
+    hapBinInstallParam.bundleName = TEST_BUNDLE_NAME;
+    hapBinInstallParam.appIdentifier = TEST_APP_IDENTIFIER;
+    hapBinInstallParam.userId = TEST_USER_ID;
+    hapBinInstallParam.appIndex = TEST_APP_INDEX;
+    hapBinInstallParam.sessionId = 9;
+    BinFileInfo binFileInfo;
+    binFileInfo.path = "/data/app/el1/bundle/public/com.ohos.test/libs/arm64-v8a/test.bin";
+    binFileInfo.permissionControlMode = 1;
+    hapBinInstallParam.binFileInfos.push_back(binFileInfo);
+    hapBinInstallParam.permMap[0] = 1u << 5;
+
+    ErrCode ret = instance.ProcessHapBinInstall(hapBinInstallParam);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(g_lastHapBinInstallParam.bundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(g_lastHapBinInstallParam.appIdentifier, TEST_APP_IDENTIFIER);
+    EXPECT_EQ(g_lastHapBinInstallParam.userId, TEST_USER_ID);
+    EXPECT_EQ(g_lastHapBinInstallParam.appIndex, TEST_APP_INDEX);
+    EXPECT_EQ(g_lastHapBinInstallParam.sessionId, 9);
+    ASSERT_EQ(g_lastHapBinInstallParam.binFileInfos.size(), 1);
+    EXPECT_EQ(g_lastHapBinInstallParam.binFileInfos[0].path, binFileInfo.path);
+    EXPECT_EQ(g_lastHapBinInstallParam.binFileInfos[0].permissionControlMode, 1);
+    EXPECT_EQ(g_lastHapBinInstallParam.permMap[0], 1u << 5);
+
+    instance.UnloadLibrary();
+    instance.processHapBinInstallFunc_ = originalFunc;
+    instance.handle_ = originalHandle;
+}
 } // OHOS

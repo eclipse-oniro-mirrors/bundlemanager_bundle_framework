@@ -35,6 +35,9 @@ static constexpr int GRANT_STATUS = 100;
 constexpr const char* MOCK_DB_ERROR_PARAM = "persist.accesstoken.permission.dberror";
 // controllable per-permission results for VerifyAccessToken, empty by default (keeps original behavior)
 std::unordered_map<std::string, int> g_verifyAccessTokenResults;
+// registered permission -> opcode mappings for the TransferPermissionToOpcode
+// stub; permissions absent here are answered as unknown (transfer fails)
+std::unordered_map<std::string, uint32_t> g_permissionOpcodes;
 // runtime-controllable token type for GetTokenTypeFlag, defaults keep the
 // original compile-time behavior of each section
 #ifdef BUNDLE_PERMISSION_DEF_LIST
@@ -636,6 +639,40 @@ void SetTokenTypeFlagForTest(ATokenTypeEnum tokenType)
 void ResetVerifyAccessTokenResultsForTest()
 {
     g_verifyAccessTokenResults.clear();
+}
+
+bool AccessTokenKit::TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode)
+{
+    auto opcodeIter = g_permissionOpcodes.find(permissionName);
+    if (opcodeIter == g_permissionOpcodes.end()) {
+        return false;
+    }
+    permCode = opcodeIter->second;
+    return true;
+}
+
+// TransferOpcodeToPermission has no production caller in this component; the
+// stub is kept so the mock stays a faithful mirror of the real
+// accesstoken_kit.h API surface (test code may exercise either direction).
+bool AccessTokenKit::TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName)
+{
+    for (const auto &item : g_permissionOpcodes) {
+        if (item.second == permCode) {
+            permissionName = item.first;
+            return true;
+        }
+    }
+    return false;
+}
+
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode)
+{
+    g_permissionOpcodes[permissionName] = permCode;
+}
+
+void ResetPermissionOpcodesForTest()
+{
+    g_permissionOpcodes.clear();
 }
 
 // ---- SPM stubs: symbol-only with the default control values; the ON-mode

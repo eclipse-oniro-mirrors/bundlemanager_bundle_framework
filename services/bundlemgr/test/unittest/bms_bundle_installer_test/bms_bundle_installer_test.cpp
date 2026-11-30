@@ -69,6 +69,7 @@
 #include "module_profile.h"
 #include "parameter.h"
 #include "parameters.h"
+#include "permission_bitmap_helper.h"
 #include "plugin_installer.h"
 #include "scope_guard.h"
 #include "shared/shared_bundle_installer.h"
@@ -18503,6 +18504,77 @@ HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_007, Function | SmallTest | Lev
         static_cast<int32_t>(PermissionControlMode::INDEPENDENT));
     EXPECT_EQ(verifyBinParam.permissionControlModes[1],
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS));
+}
+
+namespace {
+// Attach one named request permission to the info's first module.
+void AddRequestPermission(InnerBundleInfo &info, const std::string &perm)
+{
+    RequestPermission request;
+    request.name = perm;
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(request);
+}
+
+// Set the installer identity fields shared by the ProcessBinFiles cases.
+void ConfigureInstaller(BaseBundleInstaller &installer, const std::string &appIdentifier)
+{
+    installer.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    installer.appIdentifier_ = appIdentifier;
+    installer.userId_ = USERID;
+}
+
+// Assert permMap words: the given (word, value) pairs must match and every
+// unlisted word must be zero.
+void ExpectPermMap(const uint32_t (&permMap)[BMS_PERMISSION_BITMAP_WORD_NUM],
+    std::initializer_list<std::pair<size_t, uint32_t>> expected)
+{
+    bool listed[BMS_PERMISSION_BITMAP_WORD_NUM] = {false};
+    for (const auto &word : expected) {
+        if (word.first < BMS_PERMISSION_BITMAP_WORD_NUM) {
+            listed[word.first] = true;
+            EXPECT_EQ(permMap[word.first], word.second);
+        } else {
+            ADD_FAILURE() << "word index out of range: " << word.first;
+        }
+    }
+    for (size_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        if (!listed[i]) {
+            EXPECT_EQ(permMap[i], 0u);
+        }
+    }
+}
+
+// Reset the capture, run ProcessBinFiles (fresh install when oldInfo is
+// null) and return the param captured from installd; opcodes are reset
+// before asserting on the captured value copy.
+VerifyBinParam RunBinFiles(const BaseBundleInstaller &installer,
+    const std::unordered_map<std::string, InnerBundleInfo> &infos, const InnerBundleInfo *oldInfo = nullptr)
+{
+    ResetProcessBinFilesParamForTest();
+    EXPECT_EQ(installer.ProcessBinFiles(infos, oldInfo), ERR_OK);
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    VerifyBinParam verifyBinParam;
+    EXPECT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    return verifyBinParam;
+}
+} // namespace
+
+/**
+ * @tc.number: ProcessBinUninstall_PermMap_0001
+ * @tc.name: test ProcessBinUninstall leaves the bitmap all-zero
+ * @tc.desc: verify the uninstall param carries no permission bits
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinUninstall_PermMap_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller baseBundleInstaller;
+    ConfigureInstaller(baseBundleInstaller, "uninstallAppId");
+    ResetProcessBinFilesParamForTest();
+
+    baseBundleInstaller.ProcessBinUninstall();
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    EXPECT_TRUE(verifyBinParam.isUninstall);
+    ExpectPermMap(verifyBinParam.permMap, {});
 }
 
 /**

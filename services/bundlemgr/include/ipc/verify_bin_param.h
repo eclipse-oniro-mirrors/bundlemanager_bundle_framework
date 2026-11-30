@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "message_parcel.h"
+#include "permission_bitmap_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -34,6 +35,10 @@ struct VerifyBinParam : public Parcelable {
     int32_t sessionId = 0;
     // true: notify BSS uninstall (no bin paths); false: install/register bins
     bool isUninstall = false;
+    // opcode bitmap of the bundle's requested permissions (all-zero means no
+    // permission); fixed word count, no length field - mirrors HapBinInstallParam
+    // of libsps_binary_security_sdk
+    uint32_t permMap[BMS_PERMISSION_BITMAP_WORD_NUM] = {0};
 
     bool ReadFromParcel(Parcel &parcel);
     virtual bool Marshalling(Parcel &parcel) const override;
