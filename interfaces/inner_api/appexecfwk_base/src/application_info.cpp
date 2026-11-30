@@ -760,14 +760,14 @@ bool ApplicationInfo::ReadFromParcel(Parcel &parcel)
     appPreloadPhase = static_cast<AppPreloadPhase>(parcel.ReadUint8());
     appSignType = Str16ToStr8(parcel.ReadString16());
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(StringVector, parcel, &allowListenBundleChangedEvent);
-    keepDataOnUninstall = parcel.ReadBool();
-    appUid = parcel.ReadInt32();
     int32_t nativeChildProcessPreloadSoListSize = 0;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, nativeChildProcessPreloadSoListSize);
     CONTAINER_SECURITY_VERIFY(parcel, nativeChildProcessPreloadSoListSize, &nativeChildProcessPreloadSoList);
     for (auto i = 0; i < nativeChildProcessPreloadSoListSize; i++) {
         nativeChildProcessPreloadSoList.emplace_back(parcel.ReadString());
     }
+    keepDataOnUninstall = parcel.ReadBool();
+    appUid = parcel.ReadInt32();
     return true;
 }
 
@@ -971,9 +971,12 @@ bool ApplicationInfo::Marshalling(Parcel &parcel) const
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint8, parcel, static_cast<uint8_t>(appPreloadPhase));
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(appSignType));
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(StringVector, parcel, allowListenBundleChangedEvent);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, nativeChildProcessPreloadSoList.size());
+    for (auto &item : nativeChildProcessPreloadSoList) {
+        WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String, parcel, item);
+    }
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, keepDataOnUninstall);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, appUid);
-    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(StringVector, parcel, nativeChildProcessPreloadSoList);
     return true;
 }
 
