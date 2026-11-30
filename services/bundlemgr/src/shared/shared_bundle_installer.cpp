@@ -38,7 +38,8 @@ ErrCode SharedBundleInstaller::PrepareFiles(int64_t &totalSize)
     preparedInstallers_.clear();
     for (const auto &path : installParam_.sharedBundleDirPaths) {
         auto installer = std::make_shared<InnerSharedBundleInstaller>(path);
-        ErrCode result = installer->PrepareFiles(totalSize, !installParam_.isPreInstallApp);
+        ErrCode result = installer->PrepareFiles(
+            totalSize, installParam_.isPreInstallApp, !installParam_.isPreInstallApp);
         CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
         preparedInstallers_.emplace_back(installer);
     }

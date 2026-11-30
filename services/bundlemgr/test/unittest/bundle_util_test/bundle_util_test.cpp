@@ -785,16 +785,11 @@ HWTEST_F(BundleUtilTest, CheckAppFilePath_005, TestSize.Level2)
 /**
  * @tc.number: PackageSizeLimit_001
  * @tc.name: Check package size limits for installation and archive query
- * @tc.desc: Exercise the device-specific limits using sparse files.
+ * @tc.desc: Verify the install request limit and archive query behavior using sparse files.
  */
 HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
 {
-    constexpr int64_t gib = 1024LL * 1024 * 1024;
-    constexpr int64_t legacyLimit = 4 * gib;
-    constexpr int64_t pcLimit = 200 * gib;
-    const bool isPc = OHOS::system::GetDeviceType() == "2in1";
-    const int64_t limit = isPc ? pcLimit : legacyLimit;
-    const ErrCode oversizedQuery = isPc ? ERR_OK : ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+    constexpr int64_t limit = 200LL * 1024 * 1024 * 1024;
     EXPECT_EQ(BundleFileUtil::GetMaxInstallPackageSize(), limit);
 
     char hapPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.hap";
@@ -812,7 +807,7 @@ HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
     ASSERT_EQ(ftruncate(fd, limit + 1), 0);
     EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
     EXPECT_FALSE(BundleFileUtil::CheckFilePath(hapPath, realPath));
-    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), oversizedQuery);
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
 
     char appPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.app";
     int appFd = mkstemps(appPath, 4);
@@ -825,18 +820,55 @@ HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
     EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
     ASSERT_EQ(ftruncate(appFd, limit + 1), 0);
     EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
-    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), oversizedQuery);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+}
+
+/**
+ * @tc.number: PreInstallPackageSize_001
+ * @tc.name: Check the preinstalled HAP and HSP size limit
+ * @tc.desc: Verify the inclusive 4 GiB boundary and preserve filtering during directory scans.
+ */
+HWTEST_F(BundleUtilTest, PreInstallPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char dir[] = "/data/local/tmp/bms_preinstall_limit_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    ScopeGuard cleanupDir([&] { rmdir(dir); });
+    for (const auto *fileName : { "test.hap", "test.hsp" }) {
+        const std::string path = std::string(dir) + "/" + fileName;
+        int fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanupFile([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        std::vector<std::string> realPaths;
+        ASSERT_EQ(ftruncate(fd, limit), 0);
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        realPaths.clear();
+        ASSERT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 1U);
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths, false, PackageCheckMode::PREINSTALL),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_TRUE(realPaths.empty());
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths), ERR_OK);
+    }
 }
 
 /**
  * @tc.number: InstallPackageTotalSize_001
  * @tc.name: Check the combined size of HAP and HSP files
- * @tc.desc: Cover the 4 GiB boundary and the device-dependent request limit.
+ * @tc.desc: Cover the 4 GiB boundary and the 200 GiB request limit.
  */
 HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
 {
     constexpr int64_t gib = 1024LL * 1024 * 1024;
-    const int64_t limit = BundleFileUtil::GetMaxInstallPackageSize();
+    constexpr int64_t limit = 200 * gib;
 
     char hapPath[] = "/data/local/tmp/bms_package_total_XXXXXX.hap";
     int hapFd = mkstemps(hapPath, 4);

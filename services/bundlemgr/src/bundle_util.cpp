@@ -108,6 +108,9 @@ constexpr const char *DEVICE_TYPE_DEFAULT = "default";
 
 int64_t GetPackageSizeLimit(PackageCheckMode mode)
 {
+    if (mode == PackageCheckMode::PREINSTALL) {
+        return MAX_HAP_SIZE;
+    }
     const int64_t installLimit = BundleFileUtil::GetMaxInstallPackageSize();
     return mode == PackageCheckMode::ARCHIVE_QUERY && installLimit > MAX_HAP_SIZE ? INT64_MAX : installLimit;
 }
@@ -274,7 +277,7 @@ ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &re
 }
 
 ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
-    bool rejectOversized)
+    bool rejectOversized, PackageCheckMode mode)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     // there are three cases for bundlePaths:
@@ -295,12 +298,12 @@ ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, s
             std::string realPath = "";
             // it is a direction
             if ((s.st_mode & S_IFDIR) &&
-                ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths, rejectOversized)) != ERR_OK)) {
+                ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths, rejectOversized, mode)) != ERR_OK)) {
                 APP_LOGE("GetHapFilesFromBundlePath failed with bundlePath:%{public}s", bundlePaths.front().c_str());
                 return ret;
             }
             // it is a file
-            if ((s.st_mode & S_IFREG) && (ret = CheckFilePath(bundlePaths.front(), realPath)) == ERR_OK) {
+            if ((s.st_mode & S_IFREG) && (ret = CheckFilePath(bundlePaths.front(), realPath, mode)) == ERR_OK) {
                 realPaths.emplace_back(realPath);
             }
             return ret;
@@ -311,7 +314,7 @@ ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, s
     } else {
         for (const std::string& bundlePath : bundlePaths) {
             std::string realPath = "";
-            ret = CheckFilePath(bundlePath, realPath);
+            ret = CheckFilePath(bundlePath, realPath, mode);
             if (ret != ERR_OK) {
                 return ret;
             }
@@ -476,7 +479,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList, bool rejectOversized)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     APP_LOGD("GetHapFilesFromBundlePath with path is %{public}s", currentBundlePath.c_str());
     if (currentBundlePath.empty()) {
@@ -501,7 +504,7 @@ ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePa
         }
         const std::string hapFilePath = bundlePath + entry->d_name;
         std::string realPath = "";
-        ErrCode result = CheckFilePath(hapFilePath, realPath);
+        ErrCode result = CheckFilePath(hapFilePath, realPath, mode);
         if (rejectOversized && result == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE &&
             (EndWith(hapFilePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
             EndWith(hapFilePath, ServiceConstants::HSP_FILE_SUFFIX))) {

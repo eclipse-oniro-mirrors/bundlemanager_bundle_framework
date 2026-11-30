@@ -2584,6 +2584,35 @@ HWTEST_F(BmsBundleInstallCheckerTest, CheckInstallPackageSize_0100, Function | S
 }
 
 /**
+ * @tc.number: ParsePreInstallPackageSize_0100
+ * @tc.name: Reject an oversized preinstall HAP or HSP before parsing
+ * @tc.desc: Use sparse files that also fail parsing to verify the size error takes precedence.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, ParsePreInstallPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    InstallCheckParam checkParam;
+    checkParam.isPreInstallApp = true;
+    for (const char *suffix : {".hap", ".hsp"}) {
+        std::string path = std::string("/data/local/tmp/bms_preinstall_parse_XXXXXX") + suffix;
+        const int fd = mkstemps(path.data(), 4);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanup([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        BundleInstallChecker installChecker;
+        std::vector<Security::Verify::HapVerifyResult> hapVerifyRes(1);
+        std::unordered_map<std::string, InnerBundleInfo> infos;
+        EXPECT_EQ(installChecker.ParseHapFiles({path}, checkParam, hapVerifyRes, infos),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_TRUE(infos.empty());
+    }
+}
+
+/**
  * @tc.number: BundleUserMgrHostImpl_0001
  * @tc.name: test BundleUserMgrHostImpl
  * @tc.desc: test OnCreateNewUser

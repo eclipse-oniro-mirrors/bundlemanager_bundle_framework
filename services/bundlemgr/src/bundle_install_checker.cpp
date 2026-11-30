@@ -494,6 +494,13 @@ ErrCode BundleInstallChecker::ParseHapFiles(
     LOG_D(BMS_TAG_INSTALLER, "Parse hap file");
     ErrCode result = ERR_OK;
     for (uint32_t i = 0; i < bundlePaths.size(); ++i) {
+        if (checkParam.isPreInstallApp) {
+            result = BundleUtil::CheckFileSize(bundlePaths[i], LEGACY_PACKAGE_SIZE_LIMIT);
+            if (result != ERR_OK) {
+                LOG_E(BMS_TAG_INSTALLER, "preinstall package size check failed %{public}d", result);
+                return result;
+            }
+        }
         InnerBundleInfo newInfo;
         BundlePackInfo packInfo;
         Security::Verify::ProvisionInfo provisionInfo = hapVerifyRes[i].GetProvisionInfo();

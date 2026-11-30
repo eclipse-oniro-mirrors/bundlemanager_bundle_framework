@@ -46,7 +46,7 @@ public:
      * @return Returns ERR_OK if the files are parsed successfully; returns error code otherwise.
      */
     ErrCode ParseFiles(const InstallCheckParam &checkParam);
-    ErrCode PrepareFiles(int64_t &totalSize, bool checkTotalSize);
+    ErrCode PrepareFiles(int64_t &totalSize, bool isPreInstallApp, bool checkTotalSize);
 
     ErrCode CheckWithInstalledInfo();
     /**

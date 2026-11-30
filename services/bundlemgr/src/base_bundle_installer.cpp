@@ -9538,7 +9538,8 @@ ErrCode BaseBundleInstaller::PrepareInstallPackages(const std::vector<std::strin
         CHECK_RESULT(result, "hap file parse failed %{public}d");
         result = PrepareCompressedPreloadPaths(installParam, parsedPaths);
         CHECK_RESULT(result, "decompress preload archives failed %{public}d");
-        result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths, !installParam.isPreInstallApp);
+        const auto mode = installParam.isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+        result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths, !installParam.isPreInstallApp, mode);
         CHECK_RESULT(result, "hap file check failed %{public}d");
     }
     int64_t totalSize = 0;

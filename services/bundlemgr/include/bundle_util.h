@@ -33,7 +33,8 @@ namespace OHOS {
 namespace AppExecFwk {
 enum class PackageCheckMode : uint8_t {
     INSTALL,
-    ARCHIVE_QUERY
+    ARCHIVE_QUERY,
+    PREINSTALL
 };
 
 enum class DirType : uint8_t {
@@ -66,7 +67,7 @@ public:
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
     static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
-        bool rejectOversized = false);
+        bool rejectOversized = false, PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file is the specific type file.
      * @param fileName Indicates the file path.
@@ -128,7 +129,8 @@ public:
      * @return Returns ERR_OK if the hap path obtained successfully; returns errcode otherwise.
      */
     static ErrCode GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-        std::vector<std::string>& hapFileList, bool rejectOversized = false);
+        std::vector<std::string>& hapFileList, bool rejectOversized = false,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief to obtain the current time.
      * @return Returns current time.

@@ -29,7 +29,7 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
 }
 
 ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
-    bool rejectOversized)
+    bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_OK;
 }
@@ -86,7 +86,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList, bool rejectOversized)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_OK;
 }
@@ -395,7 +395,7 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
 }
 
 ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
-    bool rejectOversized)
+    bool rejectOversized, PackageCheckMode mode)
 {
     return -1;
 }
@@ -451,7 +451,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList, bool rejectOversized)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_APPEXECFWK_INSTALL_FILE_PATH_EMPTY;
 }

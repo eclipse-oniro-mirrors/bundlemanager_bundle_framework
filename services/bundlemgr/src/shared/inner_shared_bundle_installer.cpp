@@ -53,10 +53,11 @@ InnerSharedBundleInstaller::~InnerSharedBundleInstaller()
     BundleUtil::DeleteTempDirs(toDeleteTempHspPath_);
 }
 
-ErrCode InnerSharedBundleInstaller::PrepareFiles(int64_t &totalSize, bool checkTotalSize)
+ErrCode InnerSharedBundleInstaller::PrepareFiles(int64_t &totalSize, bool isPreInstallApp, bool checkTotalSize)
 {
     inputPaths_.clear();
-    ErrCode result = BundleUtil::CheckFilePath({sharedBundlePath_}, inputPaths_, checkTotalSize);
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    ErrCode result = BundleUtil::CheckFilePath({sharedBundlePath_}, inputPaths_, checkTotalSize, mode);
     CHECK_RESULT(result, "hsp files check failed %{public}d");
     return checkTotalSize ? BundleUtil::AccumulateInstallPackageSize(inputPaths_, totalSize) : ERR_OK;
 }
@@ -66,7 +67,7 @@ ErrCode InnerSharedBundleInstaller::ParseFiles(const InstallCheckParam &checkPar
     APP_LOGD("parsing shared bundle files, path : %{private}s", sharedBundlePath_.c_str());
     if (inputPaths_.empty()) {
         int64_t totalSize = 0;
-        ErrCode result = PrepareFiles(totalSize, false);
+        ErrCode result = PrepareFiles(totalSize, checkParam.isPreInstallApp, false);
         CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
     }
     isLargeInstall_ = checkParam.isLargeInstall;
