@@ -154,6 +154,7 @@ bool ReadZip64Extra(const std::vector<uint8_t> &extra, bool needUncompressed, bo
         }
         pos += size;
     }
+    entry.hasZip64Extra = found;
     return found || !(needUncompressed || needCompressed || needOffset || needDisk);
 }
 
@@ -466,7 +467,6 @@ bool ZipFile::ReadCentralEntryFields(const CentralDirEntry &directoryEntry, uint
     }
     entry = ZipEntry(directoryEntry);
     entry.fileName = std::move(fileName);
-    entry.zip64Sizes = needSizes;
     if (readExtra && !ReadZip64Extra(extra, directoryEntry.uncompressedSize == ZIP32_SENTINEL,
         directoryEntry.compressedSize == ZIP32_SENTINEL, needOffset, needDisk, entry)) {
         return false;
@@ -697,9 +697,9 @@ bool ZipFile::CheckDataDescInternal(const ZipEntry &zipEntry, const LocalHeader 
     ZipEntry localEntry;
     localEntry.compressedSize = localHeader.compressedSize;
     localEntry.uncompressedSize = localHeader.uncompressedSize;
-    bool zip64Sizes = zipEntry.zip64Sizes || localHeader.compressedSize == ZIP32_SENTINEL ||
+    const bool localUsesZip64Sizes = localHeader.compressedSize == ZIP32_SENTINEL ||
         localHeader.uncompressedSize == ZIP32_SENTINEL;
-    if (hasZip64EndDirectory_ || zip64Sizes) {
+    if (hasZip64EndDirectory_ || zipEntry.hasZip64Extra || localUsesZip64Sizes) {
         std::vector<uint8_t> extra(localHeader.extraSize);
         uint64_t extraPos = fileStartPos_ + zipEntry.localHeaderOffset + sizeof(LocalHeader) + localHeader.nameSize;
         if (!SeekFile(file, extraPos) ||
@@ -719,6 +719,8 @@ bool ZipFile::CheckDataDescInternal(const ZipEntry &zipEntry, const LocalHeader 
             return false;
         }
         uint64_t descPos = GetEntryDataOffset(zipEntry, localHeader.extraSize) + zipEntry.compressedSize;
+        // An entry can use ZIP64 only for its offset and still have a 64-bit descriptor.
+        const bool zip64Sizes = zipEntry.hasZip64Extra || localEntry.hasZip64Extra;
         if (!CheckStreamingDescriptor(file, descPos, centralDirPos_, zip64Sizes, zipEntry)) {
             APP_LOGE("invalid ZIP data descriptor at offset %{public}llu", static_cast<unsigned long long>(descPos));
             return false;
