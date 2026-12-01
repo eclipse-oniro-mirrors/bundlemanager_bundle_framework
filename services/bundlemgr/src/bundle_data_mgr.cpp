@@ -17441,7 +17441,6 @@ ErrCode BundleDataMgr::GetExtensionSandboxDataDir(const std::string &bundleName,
         APP_LOGW("bundleName is empty");
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
-
     std::string dataDir;
     const auto ret = GetDirByBundleNameAndAppIndex(bundleName, appIndex, dataDir);
     if (ret != ERR_OK) {
@@ -17456,8 +17455,15 @@ ErrCode BundleDataMgr::GetExtensionSandboxDataDir(const std::string &bundleName,
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
     const auto &info = infoItem->second;
-    if (isDualModeCloneIndex && !info.IsDualModeCloneApp()) {
-        return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+    if (isDualModeCloneIndex) {
+        if (!info.IsDualModeCloneApp()) {
+            APP_LOGE("invalid dual-mode clone appIndex=%{public}d code=%{public}d", appIndex,
+                ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX);
+            return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+        }
+        APP_LOGE("extension sandbox dir unavailable for dual-mode clone appIndex=%{public}d code=%{public}d",
+            appIndex, ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST);
+        return ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST;
     }
     return info.GetExtensionSandboxDataDir(extensionName, dataDir, dir);
 }
