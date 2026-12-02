@@ -17,7 +17,6 @@
 
 #include <fstream>
 #include <sstream>
-#include <stack>
 #include <unordered_set>
 #include <utility>
 
@@ -42,17 +41,6 @@ constexpr int32_t MAX_RPCID_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 static constexpr const char* ROUTER_MAP = "routerMap";
 static constexpr const char* ROUTER_MAP_DATA = "data";
 static constexpr const char* ROUTER_ITEM_KEY_CUSTOM_DATA = "customData";
-static constexpr const uint16_t DATA_MAX_LENGTH = 4096;
-// nesting depth cap for routerMap customData; json DOM copy/dump/destroy are all
-// recursive, an over-deep customData would overflow the thread stack
-static constexpr uint32_t MAX_ROUTER_CUSTOM_DATA_DEPTH = 1000;
-// lower-bound size contribution of each construct in a json dump() output, used by
-// the customData pre-check: brackets, separators, quotes and scalar placeholders
-static constexpr uint64_t DUMP_BRACKETS_SIZE = 2;       // '['...']' / '{'...'}'
-static constexpr uint64_t DUMP_SEPARATOR_SIZE = 1;      // ',' between elements
-static constexpr uint64_t DUMP_QUOTES_SIZE = 2;         // '"'...'"'
-static constexpr uint64_t DUMP_KEY_DECORATION_SIZE = 3; // '"' + key + '"' + ':'
-static constexpr uint64_t DUMP_MIN_SCALAR_SIZE = 1;     // number/bool/null placeholder
 constexpr const char* NO_DISABLING_CONFIG_KEY = "residentProcessInExtremeMemory";
 constexpr const char* NO_DISABLING_KEY_BUNDLE_NAME = "bundleName";
 constexpr const char* INSTALL_LIST_KEY = "install_list";
@@ -139,71 +127,6 @@ bool IsValidDedupSha256(const std::string &sha256)
     return true;
 }
 
-// Pushes every child of a container node onto the pending-nodes stack and adds the
-// container's own lower-bound dump contribution to minDumpSize. Returns false when the
-// lower bound already exceeds DATA_MAX_LENGTH (the exact check would reject as well).
-bool ProcessContainerNode(const nlohmann::json &node, uint32_t depth, uint64_t &minDumpSize,
-    std::stack<std::pair<const nlohmann::json *, uint32_t>> &nodes)
-{
-    minDumpSize += DUMP_BRACKETS_SIZE; // '['...']' / '{'...'}'
-    bool firstChild = true;
-    for (auto it = node.begin(); it != node.end(); ++it, firstChild = false) {
-        if (!firstChild) {
-            minDumpSize += DUMP_SEPARATOR_SIZE; // ',' between elements
-        }
-        if (node.is_object()) {
-            minDumpSize += it.key().size() + DUMP_KEY_DECORATION_SIZE; // '"' + key + '"' + ':'
-        }
-        nodes.push(std::make_pair(&(*it), depth + 1));
-        if (minDumpSize > DATA_MAX_LENGTH) {
-            APP_LOGE("customData in routerMap profile is too large");
-            return false;
-        }
-    }
-    return true;
-}
-
-// Iteratively checks the nesting depth and the lower bound of the serialized size of
-// customData. Must stay non-recursive (explicit stack): json DOM copy/dump/destroy are
-// all recursive, so the check itself may not add another recursion over hostile input.
-// Returns true only when depth <= MAX_ROUTER_CUSTOM_DATA_DEPTH and the serialized form
-// cannot exceed DATA_MAX_LENGTH; callers still need the exact dump() check afterwards.
-bool IsRouterItemCustomDataWithinLimits(const nlohmann::json &customData)
-{
-    // node under inspection + its nesting depth (root = 1)
-    std::stack<std::pair<const nlohmann::json *, uint32_t>> nodes;
-    nodes.push(std::make_pair(&customData, 1));
-    // lower bound of the dump() output: never larger than the real serialized size,
-    // so exceeding DATA_MAX_LENGTH here proves the exact check would reject it too
-    uint64_t minDumpSize = 0;
-    while (!nodes.empty()) {
-        const nlohmann::json *node = nodes.top().first;
-        uint32_t depth = nodes.top().second;
-        nodes.pop();
-        if (depth > MAX_ROUTER_CUSTOM_DATA_DEPTH) {
-            APP_LOGE("customData in routerMap profile is nested deeper than %{public}u",
-                MAX_ROUTER_CUSTOM_DATA_DEPTH);
-            return false;
-        }
-        if (node->is_object() || node->is_array()) {
-            if (!ProcessContainerNode(*node, depth, minDumpSize, nodes)) {
-                return false;
-            }
-            continue;
-        }
-        if (node->is_string()) {
-            minDumpSize += node->get_ref<const std::string &>().size() + DUMP_QUOTES_SIZE; // quotes
-        } else {
-            minDumpSize += DUMP_MIN_SCALAR_SIZE; // number/bool/null dump to at least one character
-        }
-        if (minDumpSize > DATA_MAX_LENGTH) {
-            APP_LOGE("customData in routerMap profile is too large");
-            return false;
-        }
-    }
-    return true;
-}
-
 // Fills routerItem.customData from the object's "customData" field when present and
 // within limits; over-deep or oversized values are dropped and the field stays empty.
 void FillRouterItemCustomData(const nlohmann::json &object, RouterItem &routerItem)
@@ -213,13 +136,14 @@ void FillRouterItemCustomData(const nlohmann::json &object, RouterItem &routerIt
     }
     const nlohmann::json &customData = object.at(ROUTER_ITEM_KEY_CUSTOM_DATA);
     // reject over-deep / oversized subtrees before the recursive dump(),
-    // otherwise a hostile profile could overflow the stack or exhaust memory;
-    // the rejection reason is logged inside IsRouterItemCustomDataWithinLimits
-    if (!IsRouterItemCustomDataWithinLimits(customData)) {
+    // otherwise a hostile profile could overflow the stack or exhaust memory
+    if (!BundleUtil::IsJsonNestedWithinDepth(customData)) {
+        APP_LOGE("customData in routerMap profile is nested deeper than %{public}u",
+            BundleUtil::JSON_MAX_NESTING_DEPTH);
         return;
     }
-    std::string dumpStr = customData.dump();
-    if (dumpStr.size() > DATA_MAX_LENGTH) {
+    std::string dumpStr;
+    if (!BundleUtil::IsJsonDumpWithinLength(customData, dumpStr)) {
         APP_LOGE("customData in routerMap profile is too long");
         return;
     }
