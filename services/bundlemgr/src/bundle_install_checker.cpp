@@ -1024,8 +1024,9 @@ bool BundleInstallChecker::IsPcModule(const std::vector<std::string> &deviceType
 ErrCode BundleInstallChecker::CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
     int64_t deviceLimit)
 {
-    const int64_t maxSize = IsPcModule(info.GetDeviceType(info.GetCurrentModulePackage())) ?
-        deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
+    const bool allowLargePackage = !info.HasDriverExtension() &&
+        IsPcModule(info.GetDeviceType(info.GetCurrentModulePackage()));
+    const int64_t maxSize = allowLargePackage ? deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
     return BundleUtil::CheckFileSize(bundlePath, maxSize);
 }
 

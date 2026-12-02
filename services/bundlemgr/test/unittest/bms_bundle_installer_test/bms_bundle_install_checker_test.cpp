@@ -2584,6 +2584,38 @@ HWTEST_F(BmsBundleInstallCheckerTest, CheckInstallPackageSize_0100, Function | S
 }
 
 /**
+ * @tc.number: CheckDriverPackageSize_0100
+ * @tc.name: Check the driver package size limit
+ * @tc.desc: A driver extension keeps the 4 GiB limit on a 2in1 module.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, CheckDriverPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t LEGACY_LIMIT = 4LL * 1024 * 1024 * 1024;
+    constexpr int64_t PC_LIMIT = 200LL * 1024 * 1024 * 1024;
+    char path[] = "/data/local/tmp/bms_driver_size_XXXXXX.hap";
+    const int fd = mkstemps(path, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(path);
+    });
+
+    BundleInstallChecker installChecker;
+    InnerBundleInfo info;
+    info.SetCurrentModulePackage(MODULE_PACKAGE);
+    info.FetchInnerModuleInfos()[MODULE_PACKAGE].deviceTypes = {"2in1"};
+    InnerExtensionInfo driverExtension;
+    driverExtension.type = ExtensionAbilityType::DRIVER;
+    info.AddModuleExtensionInfos({{"driver", driverExtension}});
+
+    ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT), 0);
+    EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT + 1), 0);
+    EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+}
+
+/**
  * @tc.number: ParsePreInstallPackageSize_0100
  * @tc.name: Reject an oversized preinstall HAP or HSP before parsing
  * @tc.desc: Use sparse files that also fail parsing to verify the size error takes precedence.

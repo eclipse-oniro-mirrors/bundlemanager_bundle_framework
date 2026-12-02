@@ -60,6 +60,11 @@ ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> 
     return ERR_OK;
 }
 
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    return ERR_OK;
+}
+
 bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
 {
     return false;
@@ -423,6 +428,11 @@ ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t
 ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
 {
     return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
+}
+
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    return ERR_OK;
 }
 
 bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)

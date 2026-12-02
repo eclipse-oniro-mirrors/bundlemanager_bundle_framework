@@ -34,7 +34,8 @@ namespace AppExecFwk {
 enum class PackageCheckMode : uint8_t {
     INSTALL,
     ARCHIVE_QUERY,
-    PREINSTALL
+    PREINSTALL,
+    LEGACY_INSTALL
 };
 
 enum class DirType : uint8_t {
@@ -112,6 +113,7 @@ public:
     static ErrCode GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize);
     static ErrCode AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize);
     static bool IsLargeInstallPackage(int64_t packageSize);
+    static ErrCode CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths);
 
     static bool CheckSystemFreeSize(const std::string &path, int64_t size);
 

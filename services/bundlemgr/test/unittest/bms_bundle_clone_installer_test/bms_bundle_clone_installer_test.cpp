@@ -15,7 +15,9 @@
 
 #define private public
 
+#include <cstdlib>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include "bundle_clone_installer.h"
 
@@ -60,7 +62,7 @@ public:
     static void TearDownTestCase();
     void SetUp() override;
     void TearDown() override;
-    void SetInnerBundleInfo(const std::string &bundleName);
+    void SetInnerBundleInfo(const std::string &bundleName, const std::string &hapPath = "");
     void SetInnerBundleInfoWithPolicy(const std::string &bundleName, DeviceModeDistributionPolicy policy);
     BundlePackInfo CreateBundlePackInfo(const std::string &bundleName);
     void DeleteBundle(const std::string &bundleName);
@@ -104,7 +106,7 @@ BundlePackInfo BmsBundleCloneInstallerTest::CreateBundlePackInfo(const std::stri
     return packInfo;
 }
 
-void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleName)
+void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleName, const std::string &hapPath)
 {
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
     if (dataMgr == nullptr) {
@@ -127,6 +129,7 @@ void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleNa
     moduleInfo.moduleName = MODULE_NAME_TEST;
     moduleInfo.name = MODULE_NAME_TEST;
     moduleInfo.modulePackage = MODULE_NAME_TEST;
+    moduleInfo.hapPath = hapPath;
 
     std::map<std::string, InnerModuleInfo> innerModuleInfoMap;
     innerModuleInfoMap[MODULE_NAME_TEST] = moduleInfo;
@@ -235,6 +238,44 @@ void BmsBundleCloneInstallerTest::SetUserIdToDataMgr(const std::int32_t userId)
     }
     dataMgr->AddUserId(userId);
 }
+/**
+ * @tc.number: CloneInstall_PackageSizeError_0100
+ * @tc.name: Distinguish an oversized clone host package from a missing package
+ * @tc.desc: Reject a package above 4 GiB as unsupported and propagate stat failures.
+ */
+HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_PackageSizeError_0100, TestSize.Level1)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char hapPath[] = "/data/local/tmp/bms_clone_size_XXXXXX.hap";
+    const int fd = mkstemps(hapPath, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(hapPath);
+    });
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+
+    SetBundleDataMgr();
+    SetInnerBundleInfo(BUNDLE_NAME, hapPath);
+    ScopeGuard deleteGuard([this] { DeleteBundle(BUNDLE_NAME); });
+    SetUserIdToDataMgr(installer);
+
+    int32_t appIndex = -1;
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_CLONE_INSTALL_INVALID_APP_INDEX);
+
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    appIndex = 0;
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE);
+    EXPECT_EQ(appIndex, 0);
+
+    ASSERT_EQ(unlink(hapPath), 0);
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED);
+    EXPECT_EQ(appIndex, 0);
+}
+
 /**
  * @tc.number: BmsBundleCloneInstallerTest_001
  * @tc.name: BmsBundleCloneInstallerTest

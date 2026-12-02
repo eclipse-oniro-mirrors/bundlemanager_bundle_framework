@@ -894,6 +894,11 @@ HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
     EXPECT_EQ(totalSize, 4 * gib);
     EXPECT_FALSE(BundleUtil::IsLargeInstallPackage(totalSize));
     EXPECT_TRUE(BundleUtil::IsLargeInstallPackage(totalSize + 1));
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}), ERR_OK);
+    ASSERT_EQ(ftruncate(hspFd, gib + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    ASSERT_EQ(ftruncate(hspFd, gib), 0);
 
     ASSERT_EQ(ftruncate(hapFd, limit - gib), 0);
     totalSize = 0;
@@ -904,6 +909,74 @@ HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
     totalSize = 0;
     EXPECT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath, hspPath}, totalSize),
         ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+}
+
+/**
+ * @tc.number: LegacyInstallPackageSize_001
+ * @tc.name: LegacyInstallPackageSize
+ * @tc.desc: Legacy install entries reject an HSP above 4 GiB.
+ */
+HWTEST_F(BundleUtilTest, LegacyInstallPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char path[] = "/data/local/tmp/bms_legacy_install_XXXXXX.hsp";
+    int fd = mkstemps(path, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(path);
+    });
+    std::string realPath;
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::LEGACY_INSTALL), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::LEGACY_INSTALL),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::INSTALL), ERR_OK);
+}
+
+/**
+ * @tc.number: LegacyInstallDirectoryPackageSize_001
+ * @tc.name: Reject oversized packages by type during directory scans
+ * @tc.desc: Reject oversized HAP and HSP files regardless of suffix casing.
+ */
+HWTEST_F(BundleUtilTest, LegacyInstallDirectoryPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char dir[] = "/data/local/tmp/bms_legacy_install_dir_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    ScopeGuard cleanupDir([&] { rmdir(dir); });
+
+    const std::string validPath = std::string(dir) + "/valid.hsp";
+    const int validFd = open(validPath.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    ASSERT_GE(validFd, 0);
+    ScopeGuard cleanupValid([&] {
+        close(validFd);
+        unlink(validPath.c_str());
+    });
+
+    for (const char *name : {"test.hsp", "test.HSP", "test.HsP", "test.HAP"}) {
+        const std::string path = std::string(dir) + "/" + name;
+        const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanupFile([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        std::vector<std::string> realPaths;
+        ASSERT_EQ(ftruncate(fd, limit), 0);
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, true, PackageCheckMode::LEGACY_INSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 2U);
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, true, PackageCheckMode::LEGACY_INSTALL),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 1U);
+    }
 }
 
 /**

@@ -66,8 +66,7 @@ static std::string g_deviceUdid;
 // hmdfs and sharefs config
 constexpr const char* BUNDLE_ID_FILE = "appid";
 // single max hap size
-constexpr int64_t ONE_GB = 1024 * 1024 * 1024;
-constexpr int64_t MAX_HAP_SIZE = ONE_GB * 4;  // 4GB
+constexpr int64_t MAX_HAP_SIZE = BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT;
 constexpr const char* PROC_FILE_PATH = "/sys/fs/hmfs/userdata/orphan_nodes_info";
 constexpr double MAX_INSTALL_NEED_FDUSED_RATE = 0.8;
 constexpr int8_t ORPHAN_DATA_SIZE = 2;
@@ -108,7 +107,7 @@ constexpr const char *DEVICE_TYPE_DEFAULT = "default";
 
 int64_t GetPackageSizeLimit(PackageCheckMode mode)
 {
-    if (mode == PackageCheckMode::PREINSTALL) {
+    if (mode == PackageCheckMode::PREINSTALL || mode == PackageCheckMode::LEGACY_INSTALL) {
         return MAX_HAP_SIZE;
     }
     const int64_t installLimit = BundleFileUtil::GetMaxInstallPackageSize();
@@ -451,6 +450,27 @@ ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> 
     return ERR_OK;
 }
 
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    int64_t totalSize = 0;
+    for (const auto &path : bundlePaths) {
+        if (path.empty()) {
+            continue;
+        }
+        int64_t packageSize = 0;
+        ErrCode result = GetInstallPackageSize(path, packageSize);
+        if (result != ERR_OK) {
+            return result;
+        }
+        if (packageSize < 0 || packageSize > MAX_HAP_SIZE - totalSize) {
+            APP_LOGE("App instance package total exceeds 4 GiB");
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+        totalSize += packageSize;
+    }
+    return ERR_OK;
+}
+
 bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
 {
     return packageSize > MAX_HAP_SIZE;
@@ -506,8 +526,8 @@ ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePa
         std::string realPath = "";
         ErrCode result = CheckFilePath(hapFilePath, realPath, mode);
         if (rejectOversized && result == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE &&
-            (EndWith(hapFilePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
-            EndWith(hapFilePath, ServiceConstants::HSP_FILE_SUFFIX))) {
+            (CheckFileType(hapFilePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            CheckFileType(hapFilePath, ServiceConstants::HSP_FILE_SUFFIX))) {
             closedir(dir);
             return result;
         }

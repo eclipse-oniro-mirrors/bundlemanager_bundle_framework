@@ -1240,6 +1240,28 @@ static ErrCode CheckRetainedPcModules(const std::unordered_map<std::string, Inne
     return ERR_OK;
 }
 
+static ErrCode CheckCloneUpdatePackageSize(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
+    const InnerBundleInfo &oldInfo, bool replaceModules)
+{
+    if (oldInfo.GetCloneBundleAppIndexes().empty()) {
+        return ERR_OK;
+    }
+    std::vector<std::string> hapPaths;
+    std::set<std::string> incomingModules;
+    for (const auto &item : newInfos) {
+        hapPaths.emplace_back(item.first);
+        incomingModules.emplace(item.second.GetCurrentModulePackage());
+    }
+    if (!replaceModules) {
+        for (const auto &[modulePackage, moduleInfo] : oldInfo.GetInnerModuleInfos()) {
+            if (incomingModules.count(modulePackage) == 0) {
+                hapPaths.emplace_back(moduleInfo.hapPath);
+            }
+        }
+    }
+    return BundleUtil::CheckAppInstancePackageSize(hapPaths);
+}
+
 ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::string, InnerBundleInfo> &newInfos,
     InnerBundleInfo &oldInfo, const InstallParam &installParam, int32_t &uid)
 {
@@ -1376,6 +1398,8 @@ ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::s
         result = CheckVersionCompatibility(oldInfo);
         CheckInstallAllowDowngrade(installParam, oldInfo, result);
         CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
+        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+        CHECK_RESULT(result, "clone update package size check failed %{public}d");
         // to check native file between oldInfo and newInfos.
         result = CheckNativeFileWithOldInfo(oldInfo, newInfos);
         CHECK_RESULT(result, "Check native so between oldInfo and newInfos failed %{public}d");
@@ -2177,11 +2201,6 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         DeleteInstallingBundleName(installParam);
     });
     beforeInstallBundleNameGuard.Dismiss();
-    if (!isLargeInstall) {
-        UninstallAllSandboxApps(bundleName_);
-        UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
-    }
-
     // this state should always be set when return
     // DUAL_MODE: adoptedHiddenSingleModeInfo is hoisted above this guard on purpose — on an
     // adopted failure exit the adoption guard (declared later, destructed FIRST) has already
@@ -2225,14 +2244,21 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
             RestoreAdoptedHiddenRecord();
         }
     });
+    if (isAppExist_ && !oldInfo.GetCloneBundleAppIndexes().empty()) {
+        result = CheckVersionCompatibility(oldInfo);
+        CheckInstallAllowDowngrade(installParam, oldInfo, result);
+        CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
+        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+        CHECK_RESULT(result, "clone update package size check failed %{public}d");
+    }
     if (isLargeInstall) {
         if (isAppExist_ && versionCode_ == oldInfo.GetVersionCode()) {
             result = CheckRetainedPcModules(newInfos, oldInfo);
             CHECK_RESULT(result, "large update requires retained modules to be PC-only, err=%{public}d");
         }
-        UninstallAllSandboxApps(bundleName_);
-        UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
     }
+    UninstallAllSandboxApps(bundleName_);
+    UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
     // Record the pre-update appId: it differs from the newly parsed one when the app is
     // re-signed on update, and app_control rows keyed by it need to be migrated afterwards.
     std::string oldAppId = oldInfo.GetAppId();
