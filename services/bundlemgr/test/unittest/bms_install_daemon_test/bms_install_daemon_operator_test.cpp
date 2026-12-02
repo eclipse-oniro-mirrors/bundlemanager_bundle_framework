@@ -3561,6 +3561,146 @@ HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_18500, Function | Sm
 }
 
 /**
+ * @tc.number: InstalldOperatorTest_20300
+ * @tc.name: test GetBundleUserDataPaths with valid parameters
+ * @tc.desc: 1. calling GetBundleUserDataPaths with valid bundleName, appIndex, userId
+ *           2. verify base roots plus install-time uid-owned roots are collected
+ *           3. verify no collected path contains another (scan roots must not overlap)
+ */
+HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_20300, Function | SmallTest | Level0)
+{
+    InstalldOperator installdOperator;
+    std::string bundleName = "com.example.test";
+    int32_t appIndex = 0;
+    int32_t userId = 100;
+    std::vector<std::string> dataDirPaths;
+
+    bool ret = installdOperator.GetBundleUserDataPaths(bundleName, appIndex, userId, dataDirPaths);
+
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(dataDirPaths.size(), static_cast<size_t>(23));
+    bool hasShaderCachePath = false;
+    bool hasArkProfilePath = false;
+    bool hasNonAccountPath = false;
+    bool hasPrintServicePath = false;
+    bool hasAsanLogPath = false;
+    for (const auto &path : dataDirPaths) {
+        if (path == "/data/app/el1/100/system_optimize/com.example.test/shader_cache/") {
+            hasShaderCachePath = true;
+        }
+        if (path == "/data/app/el1/100/aot_compiler/ark_profile/com.example.test") {
+            hasArkProfilePath = true;
+        }
+        if (path == "/data/service/el2/100/hmdfs/non_account/data/com.example.test") {
+            hasNonAccountPath = true;
+        }
+        if (path == "/data/service/el1/100/print_service/data/com.example.test") {
+            hasPrintServicePath = true;
+        }
+        if (path == "/data/local/app-logs/100/com.example.test/log") {
+            hasAsanLogPath = true;
+        }
+    }
+    EXPECT_TRUE(hasShaderCachePath);
+    EXPECT_TRUE(hasArkProfilePath);
+    EXPECT_TRUE(hasNonAccountPath);
+    EXPECT_TRUE(hasPrintServicePath);
+    EXPECT_TRUE(hasAsanLogPath);
+    for (size_t i = 0; i < dataDirPaths.size(); i++) {
+        for (size_t j = i + 1; j < dataDirPaths.size(); j++) {
+            const std::string &shorter = (dataDirPaths[i].size() <= dataDirPaths[j].size())
+                ? dataDirPaths[i] : dataDirPaths[j];
+            const std::string &longer = (dataDirPaths[i].size() <= dataDirPaths[j].size())
+                ? dataDirPaths[j] : dataDirPaths[i];
+            EXPECT_FALSE(shorter == longer);
+            bool contains = longer.rfind(shorter, 0) == 0 && longer.size() > shorter.size() &&
+                longer[shorter.size()] == '/';
+            EXPECT_FALSE(contains);
+        }
+    }
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_20400
+ * @tc.name: test GetBundleUserDataPaths with invalid parameters
+ * @tc.desc: 1. calling GetBundleUserDataPaths with empty bundleName or negative userId
+ *           2. verify function returns false and output is empty
+ */
+HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_20400, Function | SmallTest | Level0)
+{
+    InstalldOperator installdOperator;
+    std::vector<std::string> dataDirPaths;
+
+    EXPECT_FALSE(installdOperator.GetBundleUserDataPaths("", 0, 100, dataDirPaths));
+    EXPECT_TRUE(dataDirPaths.empty());
+
+    EXPECT_FALSE(installdOperator.GetBundleUserDataPaths("com.example.test", 0, -1, dataDirPaths));
+    EXPECT_TRUE(dataDirPaths.empty());
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_20500
+ * @tc.name: test GetBundleUserDataPaths with appIndex > 0 (clone app)
+ * @tc.desc: 1. calling GetBundleUserDataPaths with appIndex = 1
+ *           2. verify additional roots also use the clone decorated dir name
+ */
+HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_20500, Function | SmallTest | Level0)
+{
+    InstalldOperator installdOperator;
+    std::string bundleName = "com.example.test";
+    int32_t appIndex = 1;
+    int32_t userId = 100;
+    std::vector<std::string> dataDirPaths;
+
+    bool ret = installdOperator.GetBundleUserDataPaths(bundleName, appIndex, userId, dataDirPaths);
+
+    EXPECT_TRUE(ret);
+    bool hasCloneShaderCachePath = false;
+    bool hasCloneArkProfilePath = false;
+    for (const auto &path : dataDirPaths) {
+        if (path == "/data/app/el1/100/system_optimize/+clone-1+com.example.test/shader_cache/") {
+            hasCloneShaderCachePath = true;
+        }
+        if (path == "/data/app/el1/100/aot_compiler/ark_profile/+clone-1+com.example.test") {
+            hasCloneArkProfilePath = true;
+        }
+    }
+    EXPECT_TRUE(hasCloneShaderCachePath);
+    EXPECT_TRUE(hasCloneArkProfilePath);
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_20600
+ * @tc.name: test GetBundleUserDataPaths is a superset of GetBundleDataDirPaths
+ * @tc.desc: 1. calling GetBundleDataDirPaths and GetBundleUserDataPaths with same parameters
+ *           2. verify every base root is collected and stale entries are cleared
+ */
+HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_20600, Function | SmallTest | Level0)
+{
+    InstalldOperator installdOperator;
+    std::string bundleName = "com.example.test";
+    int32_t appIndex = 0;
+    int32_t userId = 100;
+    std::vector<std::string> baseDirPaths;
+    EXPECT_TRUE(installdOperator.GetBundleDataDirPaths(bundleName, appIndex, userId, baseDirPaths));
+    EXPECT_EQ(baseDirPaths.size(), static_cast<size_t>(18));
+
+    std::vector<std::string> userDataPaths;
+    userDataPaths.emplace_back("/stale/dummy/path");
+    EXPECT_TRUE(installdOperator.GetBundleUserDataPaths(bundleName, appIndex, userId, userDataPaths));
+
+    bool hasStalePath = std::any_of(userDataPaths.begin(), userDataPaths.end(),
+        [](const std::string &path) { return path == "/stale/dummy/path"; });
+    EXPECT_FALSE(hasStalePath);
+    for (const auto &path : baseDirPaths) {
+        bool found = std::any_of(userDataPaths.begin(), userDataPaths.end(),
+            [&path](const std::string &item) { return item == path; });
+        EXPECT_TRUE(found);
+    }
+    EXPECT_EQ(userDataPaths.size(), baseDirPaths.size() + 5);
+}
+
+/**
  * @tc.number: InstalldOperatorTest_18600
  * @tc.name: test AnonymizePath with single segment filename
  * @tc.desc: 1. calling AnonymizePath with single filename
