@@ -3037,6 +3037,119 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0140, Func
 }
 
 /**
+ * @tc.number: SetDefaultApplicationRestoreData_0150
+ * @tc.name: restore merges instead of replacing the whole slot (residual types are kept)
+ * @tc.desc: the current slot holds IMAGE/VIDEO; the backup only carries a valid BROWSER. After the
+ *           restore all three must exist: the restored BROWSER is added and the residual IMAGE/VIDEO
+ *           are preserved, proving the write is a merge and not a full-slot overwrite.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0150, Function | SmallTest | Level1)
+{
+    ResetBrowserPermissionConfigForTest();
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, BUNDLE_NAME, BROWSER_USER_ID);
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element image;
+    image.bundleName = "image.app";
+    Element video;
+    video.bundleName = "video.app";
+    fakeDb->Put(BROWSER_USER_ID, "IMAGE", image);
+    fakeDb->Put(BROWSER_USER_ID, "VIDEO", video);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+    std::map<std::string, Element> infos;
+    Element browser;
+    browser.bundleName = BUNDLE_NAME;
+    browser.moduleName = MODULE_NAME;
+    browser.abilityName = ABILITY_NAME;
+    browser.type = BROWSER;
+    infos[BROWSER] = browser;
+    auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
+    EXPECT_EQ(ret, ERR_OK);
+    Element got;
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
+    EXPECT_EQ(got.bundleName, BUNDLE_NAME);
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, "IMAGE", got));
+    EXPECT_EQ(got.bundleName, "image.app");
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, "VIDEO", got));
+    EXPECT_EQ(got.bundleName, "video.app");
+}
+
+/**
+ * @tc.number: SetDefaultApplicationRestoreData_0160
+ * @tc.name: a valid restored value takes precedence over the existing value of the same type
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0160, Function | SmallTest | Level1)
+{
+    ResetBrowserPermissionConfigForTest();
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, BUNDLE_NAME, BROWSER_USER_ID);
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element oldBrowser;
+    oldBrowser.bundleName = "old.browser";
+    fakeDb->Put(BROWSER_USER_ID, BROWSER, oldBrowser);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+    std::map<std::string, Element> infos;
+    Element browser;
+    browser.bundleName = BUNDLE_NAME;
+    browser.moduleName = MODULE_NAME;
+    browser.abilityName = ABILITY_NAME;
+    browser.type = BROWSER;
+    infos[BROWSER] = browser;
+    auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
+    EXPECT_EQ(ret, ERR_OK);
+    Element got;
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
+    EXPECT_EQ(got.bundleName, BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: SetDefaultApplicationRestoreData_0170
+ * @tc.name: an invalid restored entry leaves the existing value of that type untouched
+ * @tc.desc: the backup carries an invalid BROWSER (bundle not installed); it must not replace the
+ *           current valid BROWSER, and must not delete it either.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0170, Function | SmallTest | Level1)
+{
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element oldBrowser;
+    oldBrowser.bundleName = "old.browser";
+    fakeDb->Put(BROWSER_USER_ID, BROWSER, oldBrowser);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
+    std::map<std::string, Element> infos;
+    Element invalid;
+    invalid.bundleName = "not.installed";
+    invalid.moduleName = MODULE_NAME;
+    invalid.abilityName = ABILITY_NAME;
+    infos[BROWSER] = invalid;
+    auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
+    EXPECT_EQ(ret, ERR_OK);
+    Element got;
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
+    EXPECT_EQ(got.bundleName, "old.browser");
+}
+
+/**
  * @tc.number: ParseElement_0100
  * @tc.name: a non-object element value is rejected without parsing
  * @tc.desc: F1/HIST-5 regression guard: parsing a non-object element used to throw inside
@@ -3516,6 +3629,55 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, RestoreDefaultApps_Mixed_0001, Function | S
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
     EXPECT_EQ(got.bundleName, BUNDLE_NAME);
     EXPECT_FALSE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, "IMAGE", got));
+}
+
+/**
+ * @tc.number: RestoreDefaultApps_ResidualKept_0001
+ * @tc.name: restore keeps residual types and only replaces validated restored ones
+ * @tc.desc: the current slot holds IMAGE/VIDEO plus a stale BROWSER; the backup carries a valid
+ *           BROWSER and an invalid IMAGE. After the full restore path the valid BROWSER replaces the
+ *           stale one, the residual VIDEO stays, and the invalid IMAGE entry does not clobber the
+ *           existing IMAGE (restore is a per-type merge, not a whole-slot replacement).
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, RestoreDefaultApps_ResidualKept_0001, Function | SmallTest | Level1)
+{
+    ResetBrowserPermissionConfigForTest();
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, BUNDLE_NAME, BROWSER_USER_ID);
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element staleBrowser;
+    staleBrowser.bundleName = "stale.browser";
+    fakeDb->Put(BROWSER_USER_ID, BROWSER, staleBrowser);
+    Element image;
+    image.bundleName = "image.app";
+    fakeDb->Put(BROWSER_USER_ID, "IMAGE", image);
+    Element video;
+    video.bundleName = "video.app";
+    fakeDb->Put(BROWSER_USER_ID, "VIDEO", video);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+    nlohmann::json infos = nlohmann::json::object();
+    infos[BROWSER] = MakeElementJson(BUNDLE_NAME, BROWSER);
+    infos["IMAGE"] = MakeElementJson("not.installed", BROWSER); // valid format, not installed
+    nlohmann::json arr = nlohmann::json::array();
+    arr.push_back(MakeDefaultAppsItem(BROWSER_USER_ID, infos));
+    auto ret = BundleBackupService::GetInstance()->RestoreDefaultApps(BROWSER_USER_ID, arr);
+    EXPECT_EQ(ret, ERR_OK);
+    Element got;
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
+    EXPECT_EQ(got.bundleName, BUNDLE_NAME);
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, "IMAGE", got));
+    EXPECT_EQ(got.bundleName, "image.app");
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, "VIDEO", got));
+    EXPECT_EQ(got.bundleName, "video.app");
 }
 
 /**
