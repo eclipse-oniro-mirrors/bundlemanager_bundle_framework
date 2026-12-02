@@ -193,6 +193,10 @@ void OverlayDataMgr::BuildInternalOverlayConnection(const std::string &moduleNam
 
 ErrCode OverlayDataMgr::GetBundleDir(const std::string &moduleHapPath, std::string &bundleDir) const
 {
+    if (moduleHapPath.empty()) {
+        APP_LOGW("moduleHapPath is empty");
+        return ERR_BUNDLEMANAGER_OVERLAY_INSTALLATION_FAILED_INVALID_BUNDLE_DIR;
+    }
     bundleDir = moduleHapPath;
     if (moduleHapPath.back() == ServiceConstants::FILE_SEPARATOR_CHAR) {
         bundleDir = moduleHapPath.substr(0, moduleHapPath.length() - 1);
