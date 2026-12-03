@@ -1585,11 +1585,11 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
     return true;
 }
 
-bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, std::string &dumpStr,
-    uint64_t maxLength, uint32_t maxDepth)
+bool BundleUtil::DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
+    uint64_t maxLength)
 {
     dumpStr.clear();
-    if (!IsJsonWithinDepthAndSizeLimit(json, maxDepth, maxLength)) {
+    if (!IsJsonWithinDepthAndSizeLimit(json, JSON_MAX_NESTING_DEPTH, maxLength)) {
         return false;
     }
     std::string serialized = json.dump();

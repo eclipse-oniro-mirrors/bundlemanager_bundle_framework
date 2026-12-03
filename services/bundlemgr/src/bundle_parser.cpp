@@ -143,7 +143,7 @@ void FillRouterItemCustomData(const nlohmann::json &object, RouterItem &routerIt
         return;
     }
     std::string dumpStr;
-    if (!BundleUtil::IsJsonDumpWithinLength(customData, dumpStr)) {
+    if (!BundleUtil::DumpJsonWithinLimits(customData, dumpStr)) {
         APP_LOGE("customData in routerMap profile is too long");
         return;
     }

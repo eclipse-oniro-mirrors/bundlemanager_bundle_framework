@@ -292,17 +292,18 @@ public:
      * @brief Serialize the json when its serialized length is within maxLength.
      *        dump() recurses per nesting level and re-escapes control characters
      *        (each inflates to 6 bytes), so an iterative lower-bound pre-check
-     *        with the maxDepth cap rejects oversized or over-deep input before
-     *        dump() runs; the exact length is verified after dump().
+     *        rejects oversized input before dump() runs and the exact length is
+     *        verified after dump(); a fixed internal nesting cap guards the
+     *        recursive dump() against stack overflow (depth policy belongs to
+     *        IsJsonNestedWithinDepth).
      * @param json Indicates the json value to serialize.
      * @param dumpStr Indicates the serialized string when within limits.
      * @param maxLength Indicates the max serialized length allowed.
-     * @param maxDepth Indicates the max nesting depth allowed for the dump.
      * @return Returns true if within limits and dumpStr holds the serialization;
      *         returns false otherwise (dumpStr is empty).
      */
-    static bool IsJsonDumpWithinLength(const nlohmann::json &json, std::string &dumpStr,
-        uint64_t maxLength = JSON_MAX_DUMP_LENGTH, uint32_t maxDepth = JSON_MAX_NESTING_DEPTH);
+    static bool DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
+        uint64_t maxLength = JSON_MAX_DUMP_LENGTH);
     static std::vector<std::string> FileTypeNormalize(const std::string &fileType);
     static std::string Sha256File(const std::string& filePath);
     static ErrCode GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias);

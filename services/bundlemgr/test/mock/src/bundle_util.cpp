@@ -371,8 +371,8 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
     return true;
 }
 
-bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, std::string &dumpStr,
-    uint64_t maxLength, uint32_t maxDepth)
+bool BundleUtil::DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
+    uint64_t maxLength)
 {
     dumpStr.clear();
     return true;
@@ -727,8 +727,8 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
     return false;
 }
 
-bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, std::string &dumpStr,
-    uint64_t maxLength, uint32_t maxDepth)
+bool BundleUtil::DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
+    uint64_t maxLength)
 {
     dumpStr.clear();
     return false;
