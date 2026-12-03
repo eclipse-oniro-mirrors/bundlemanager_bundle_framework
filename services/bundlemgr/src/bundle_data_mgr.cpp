@@ -850,6 +850,7 @@ ErrCode BundleDataMgr::FilterBundleListByDeviceModeDistributionPolicies(
     }
 
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    bootReconcileNames_.reset();
     // Migrate first, persist last; on save failure re-run the migration body with the
     // baseline set: filterable policies re-place by set membership and different-package
     // entries rotate a second time — the per-call rotation is an involution, so the two
@@ -1092,6 +1093,13 @@ bool BundleDataMgr::UpdateBundleInstallState(const std::string &bundleName,
     // Dual-mode: the caller passes the effective name (prefixed for clone apps); use it directly
     // as the installStates_ key.
     auto item = installStates_.find(bundleName);
+    if (auto names = bootReconcileNames_.lock()) {
+        std::string name = bundleName;
+        if (DualModeHelper::IsDualModeCloneKey(bundleName)) {
+            DualModeHelper::ParseDualModeBundleName(bundleName, name);
+        }
+        names->erase(name);
+    }
     if (item == installStates_.end()) {
         if (state == InstallState::INSTALL_START) {
             installStates_.emplace(bundleName, state);
@@ -12619,6 +12627,105 @@ void BundleDataMgr::SaveOverlayInfo(const std::string &bundleName, InnerBundleIn
         return;
     }
     infoItem->second = innerBundleInfo;
+}
+
+std::shared_ptr<std::set<std::string>> BundleDataMgr::BeginBootReconcile(std::vector<std::string> &names)
+{
+    auto eligible = std::make_shared<std::set<std::string>>();
+    std::unique_lock lock(bundleInfoMutex_);
+    if (!bootReconcileNames_.expired()) {
+        return nullptr;
+    }
+    std::vector<std::string> ordinary;
+    for (const auto &[name, info] : bundleInfos_) {
+        auto type = info.GetApplicationBundleType();
+        if (type == BundleType::SHARED || type == BundleType::SKILL ||
+            (info.GetAppIndex() != 0 && !info.IsDualModeCloneApp()) || info.GetInnerBundleUserInfos().empty()) {
+            continue;
+        }
+        eligible->insert(name);
+        (info.IsSystemApp() ? names : ordinary).push_back(name);
+    }
+    names.insert(names.end(), ordinary.begin(), ordinary.end());
+    bootReconcileNames_ = eligible;
+    return eligible;
+}
+
+bool BundleDataMgr::IsBootReconcileEligible(const std::string &name) const
+{
+    std::shared_lock lock(bundleInfoMutex_);
+    auto names = bootReconcileNames_.lock();
+    return names && names->count(name);
+}
+
+bool BundleDataMgr::ReadBootReconcileInfo(const std::string &name, InnerBundleInfo &info) const
+{
+    std::shared_lock lock(bundleInfoMutex_);
+    auto names = bootReconcileNames_.lock();
+    auto it = bundleInfos_.find(name);
+    if (!names || !names->count(name) || it == bundleInfos_.end()) {
+        return false;
+    }
+    const auto &record = it->second;
+    if (record.GetInnerBundleUserInfos().empty()) {
+        return false;
+    }
+    auto key = record.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name;
+    {
+        std::lock_guard stateLock(stateMutex_);
+        auto state = installStates_.find(key);
+        if (state == installStates_.end() || (state->second != InstallState::INSTALL_SUCCESS &&
+            state->second != InstallState::UPDATING_SUCCESS)) {
+            return false;
+        }
+    }
+    info = record;
+    return true;
+}
+
+bool BundleDataMgr::SaveBootReconcileIdentity(const std::string &name, int32_t userId,
+    const InnerBundleUserInfo &expected, int32_t uid, int32_t appUid, Security::AccessToken::AccessTokenIDEx token)
+{
+    std::unique_lock packageLock(GetBundleMutex(name), std::try_to_lock);
+    if (!packageLock.owns_lock() || !dataStorage_) {
+        return false;
+    }
+    InnerBundleInfo visible;
+    if (!ReadBootReconcileInfo(name, visible) || !visible.HasInnerBundleUserInfo(userId)) {
+        return false;
+    }
+    auto key = visible.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name;
+    // Foreground installs must not wait for the RDB operation. The conditional
+    // UPDATE matches both the stored identity and the original serialized row.
+    packageLock.unlock();
+    InnerBundleUserInfo replacement;
+    replacement.uid = uid;
+    replacement.appUid = appUid;
+    replacement.accessTokenId = token.tokenIdExStruct.tokenID;
+    replacement.accessTokenIdEx = token.tokenIDEx;
+    if (!IsBootReconcileEligible(name) || !dataStorage_->ReplaceInstalledIdentity(key, expected, replacement)) {
+        return false;
+    }
+    // A mode switch can move this same record into the hidden map while RDB is busy.
+    // Reflect only the already committed fields in its current location.
+    std::unique_lock lock(bundleInfoMutex_);
+    auto *records = &bundleInfos_;
+    auto it = records->find(name);
+    if (it == records->end() || it->second.IsDualModeCloneApp() != visible.IsDualModeCloneApp()) {
+        records = &tempBundleInfos_;
+        it = records->find(name);
+    }
+    InnerBundleUserInfo current;
+    if (it == records->end() || it->second.IsDualModeCloneApp() != visible.IsDualModeCloneApp() ||
+        !it->second.GetInnerBundleUserInfo(userId, current) || !current.HasSameInstalledIdentity(expected)) {
+        return false;
+    }
+    current.ReplaceIdentity(replacement);
+    it->second.AddInnerBundleUserInfo(current);
+    if (records == &bundleInfos_ && expected.uid != uid) {
+        InsertBundleIdMapEntry(uid, key);
+    }
+    return true;
 }
 
 void BundleDataMgr::GetBundleNameList(const int32_t userId, std::vector<std::string>& bundleNameList)

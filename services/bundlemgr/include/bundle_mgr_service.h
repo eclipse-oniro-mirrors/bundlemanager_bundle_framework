@@ -199,6 +199,7 @@ private:
 private:
     bool ready_ = false;
     bool registerToService_ = false;
+    std::shared_ptr<void> bootReconcileLifetime_;
     bool notifyBundleScanStatus = false;
     std::shared_ptr<BMSEventHandler> handler_;
     std::shared_ptr<BundleDataMgr> dataMgr_;

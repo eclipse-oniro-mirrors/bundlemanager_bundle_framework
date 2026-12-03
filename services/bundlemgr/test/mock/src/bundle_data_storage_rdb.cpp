@@ -37,6 +37,20 @@ bool BundleDataStorageRdb::LoadAllData(std::map<std::string, InnerBundleInfo> &i
     return true;
 }
 
+bool BundleDataStorageRdb::ReplaceInstalledIdentity(const std::string &key, const InnerBundleUserInfo &expected,
+    const InnerBundleUserInfo &replacement)
+{
+    auto it = INNER_BUNDLE_INFOS.find(key);
+    InnerBundleUserInfo user;
+    if (it == INNER_BUNDLE_INFOS.end() || !it->second.GetInnerBundleUserInfo(expected.bundleUserInfo.userId, user) ||
+        !user.HasSameInstalledIdentity(expected)) {
+        return false;
+    }
+    user.ReplaceIdentity(replacement);
+    it->second.AddInnerBundleUserInfo(user);
+    return true;
+}
+
 bool BundleDataStorageRdb::SaveStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
     INNER_BUNDLE_INFOS[innerBundleInfo.GetBundleName()] = innerBundleInfo;

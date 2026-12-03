@@ -226,6 +226,28 @@ const std::string NameAndUserIdToKey(const std::string &bundleName, int32_t user
 }
 }  // namespace
 
+bool InnerBundleInfo::ReplacePersistedIdentity(nlohmann::json &record, const InnerBundleUserInfo &expected,
+    const InnerBundleUserInfo &replacement)
+{
+    auto users = record.find(INNER_BUNDLE_USER_INFOS);
+    if (users == record.end() || !users->is_object()) {
+        return false;
+    }
+    auto userId = expected.bundleUserInfo.userId;
+    auto entry = users->find(NameAndUserIdToKey(expected.bundleName, userId));
+    if (entry == users->end() || !entry->is_object()) {
+        return false;
+    }
+    auto current = entry->get<InnerBundleUserInfo>();
+    if (current.bundleName != expected.bundleName || current.bundleUserInfo.userId != userId ||
+        !current.HasSameInstalledIdentity(expected)) {
+        return false;
+    }
+    current.ReplaceIdentity(replacement);
+    current.WriteIdentityFields(*entry);
+    return true;
+}
+
 void from_json(const nlohmann::json &jsonObject, InnerAbilityInfo &innerAbilityInfo)
 {
     AbilityFromJson(jsonObject, innerAbilityInfo);

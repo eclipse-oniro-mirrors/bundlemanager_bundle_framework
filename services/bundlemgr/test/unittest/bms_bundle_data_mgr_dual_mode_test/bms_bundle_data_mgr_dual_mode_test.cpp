@@ -19,6 +19,9 @@
 
 #include <gtest/gtest.h>
 
+#include "access_token_error.h"
+#include "accesstoken_kit.h"
+#include "bundle_boot_reconcile.h"
 #include "bundle_constants.h"
 #include "bundle_info.h"
 #include "bundle_mgr_service.h"
@@ -148,6 +151,233 @@ void BmsBundleDataMgrDualModeTest::AddInnerBundleInfo(const std::string &bundleN
     innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
 
     dataMgr->bundleInfos_.emplace(bundleName, innerBundleInfo);
+}
+
+/**
+ * @tc.name: BootReconcileVisibleInstallOnly
+ * @tc.desc: Filter out unsupported bundles at collection, prioritize system apps and skip an invalidated package.
+ */
+HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileVisibleInstallOnly, Function | SmallTest | Level1)
+{
+    BundleDataMgr db;
+    AddInnerBundleInfo(TEST_BUNDLE_NAME);
+    auto info = GetBundleDataMgr()->bundleInfos_.at(TEST_BUNDLE_NAME);
+    info.SetDualModeCloneApp(true);
+    db.bundleInfos_.emplace(TEST_BUNDLE_NAME, info);
+    db.tempBundleInfos_.emplace(TEST_TEMP_BUNDLE_NAME, info);
+    db.installStates_[DualModeHelper::GetDualModeBundleName(TEST_BUNDLE_NAME)] = InstallState::INSTALL_SUCCESS;
+    const auto systemName = TEST_BUNDLE_NAME + ".system";
+    InnerBundleInfo systemInfo;
+    ApplicationInfo systemApp;
+    systemApp.bundleName = systemName;
+    systemApp.isSystemApp = true;
+    systemInfo.SetBaseApplicationInfo(systemApp);
+    InnerBundleUserInfo systemUser;
+    systemUser.bundleName = systemName;
+    systemUser.bundleUserInfo.userId = TEST_USER_ID + 1;
+    systemInfo.AddInnerBundleUserInfo(systemUser);
+    db.bundleInfos_.emplace(systemName, systemInfo);
+    db.installStates_[systemName] = InstallState::UPDATING_START;
+    const auto addBundle = [&db](const std::string &name, BundleType type, int32_t appIndex, bool hasUser) {
+        InnerBundleInfo record;
+        ApplicationInfo app;
+        app.bundleName = name;
+        app.bundleType = type;
+        record.SetBaseApplicationInfo(app);
+        record.SetAppIndex(appIndex);
+        if (hasUser) {
+            InnerBundleUserInfo user;
+            user.bundleName = name;
+            user.bundleUserInfo.userId = TEST_USER_ID;
+            record.AddInnerBundleUserInfo(user);
+        }
+        db.bundleInfos_.emplace(name, record);
+        db.installStates_[name] = InstallState::INSTALL_SUCCESS;
+    };
+    const auto sharedName = TEST_BUNDLE_NAME + ".shared";
+    const auto skillName = TEST_BUNDLE_NAME + ".skill";
+    const auto cloneName = TEST_BUNDLE_NAME + ".clone";
+    const auto noUserName = TEST_BUNDLE_NAME + ".noUser";
+    addBundle(sharedName, BundleType::SHARED, 0, true);
+    addBundle(skillName, BundleType::SKILL, 0, true);
+    addBundle(cloneName, BundleType::APP, 1, true);
+    addBundle(noUserName, BundleType::APP, 0, false);
+
+    std::vector<std::string> names;
+    auto round = db.BeginBootReconcile(names);
+    ASSERT_NE(round, nullptr);
+    ASSERT_EQ(names, (std::vector<std::string> {systemName, TEST_BUNDLE_NAME}));
+    EXPECT_FALSE(db.IsBootReconcileEligible(TEST_TEMP_BUNDLE_NAME));
+    EXPECT_FALSE(db.IsBootReconcileEligible(sharedName));
+    EXPECT_FALSE(db.IsBootReconcileEligible(skillName));
+    EXPECT_FALSE(db.IsBootReconcileEligible(cloneName));
+    EXPECT_FALSE(db.IsBootReconcileEligible(noUserName));
+    InnerBundleInfo visible;
+    EXPECT_FALSE(db.ReadBootReconcileInfo(systemName, visible));
+    ASSERT_TRUE(db.ReadBootReconcileInfo(TEST_BUNDLE_NAME, visible));
+    EXPECT_TRUE(visible.IsDualModeCloneApp());
+    ASSERT_TRUE(db.UpdateBundleInstallState(DualModeHelper::GetDualModeBundleName(TEST_BUNDLE_NAME),
+        InstallState::UPDATING_START));
+    EXPECT_FALSE(db.IsBootReconcileEligible(TEST_BUNDLE_NAME));
+}
+
+/**
+ * @tc.name: BootReconcileChangesOnlyIdentity
+ * @tc.desc: Keep additional groups, user settings and installation timestamps during repair.
+ */
+HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileChangesOnlyIdentity, Function | SmallTest | Level1)
+{
+    InnerBundleUserInfo original;
+    original.uid = 10001;
+    original.gids = {original.uid, 42};
+    original.installTime = 123;
+    InnerBundleUserInfo expected = original;
+    InnerBundleUserInfo replacement;
+    replacement.uid = 10002;
+    replacement.appUid = 10003;
+    replacement.accessTokenIdEx = (1ULL << 32) | 5;
+    replacement.accessTokenId = 5;
+    original.ReplaceIdentity(replacement);
+    EXPECT_FALSE(original.HasSameInstalledIdentity(expected));
+    EXPECT_EQ(original.gids, (std::vector<int32_t> {10002, 42}));
+    EXPECT_EQ(original.installTime, expected.installTime);
+    EXPECT_EQ(original.accessTokenIdEx, replacement.accessTokenIdEx);
+    EXPECT_EQ(original.appUid, replacement.appUid);
+}
+
+/**
+ * @tc.name: BootReconcilePatchesOnlySelectedPersistedUser
+ * @tc.desc: Preserve other users and unknown persisted fields, reject stale identity on replay.
+ */
+HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcilePatchesOnlySelectedPersistedUser, Function | SmallTest | Level1)
+{
+    AddInnerBundleInfo(TEST_BUNDLE_NAME);
+    auto info = GetBundleDataMgr()->bundleInfos_.at(TEST_BUNDLE_NAME);
+    InnerBundleUserInfo original;
+    ASSERT_TRUE(info.GetInnerBundleUserInfo(TEST_USER_ID, original));
+    auto otherUser = original;
+    otherUser.bundleUserInfo.userId++;
+    info.AddInnerBundleUserInfo(otherUser);
+    nlohmann::json record;
+    info.ToJson(record);
+    const auto otherKey = TEST_BUNDLE_NAME + "_" + std::to_string(otherUser.bundleUserInfo.userId);
+    auto &users = record.at("innerBundleUserInfos");
+    auto other = users.at(otherKey);
+    auto &entry = users.at(TEST_BUNDLE_NAME + "_" + std::to_string(TEST_USER_ID));
+    entry["extra"] = "preserved";
+    auto replacement = original;
+    replacement.accessTokenId = 9;
+    replacement.accessTokenIdEx = (1ULL << 32) | 9;
+    ASSERT_TRUE(InnerBundleInfo::ReplacePersistedIdentity(record, original, replacement));
+    EXPECT_EQ(entry.at("accessTokenIdEx").get<uint64_t>(), replacement.accessTokenIdEx);
+    EXPECT_EQ(entry.at("extra").get<std::string>(), "preserved");
+    EXPECT_EQ(users.at(otherKey), other);
+    EXPECT_FALSE(InnerBundleInfo::ReplacePersistedIdentity(record, original, replacement));
+}
+
+/**
+ * @tc.name: BootReconcileBatchRetryAndAbort
+ * @tc.desc: Exercise the boot worker with 51 installed bundles, list failure and transport/business errors.
+ */
+HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileBatchRetryAndAbort, Function | SmallTest | Level1)
+{
+    namespace AT = OHOS::Security::AccessToken;
+    const int32_t userId = TEST_USER_ID;
+    BundleDataMgr db;
+    std::vector<AT::HapTokenIdentity> identities;
+    for (int32_t i = 0; i < 51; ++i) {
+        auto name = TEST_BUNDLE_NAME + std::to_string(i);
+        InnerBundleInfo info;
+        ApplicationInfo app;
+        app.bundleName = name;
+        info.SetBaseApplicationInfo(app);
+        InnerModuleInfo module;
+        module.hapPath = "/data/app/" + name + "/entry.hap";
+        info.InsertInnerModuleInfo("entry", module);
+        InnerBundleUserInfo user;
+        user.bundleName = name;
+        user.bundleUserInfo.userId = userId;
+        user.uid = userId * Constants::BASE_USER_RANGE + 10001 + i;
+        user.appUid = user.uid;
+        user.accessTokenId = static_cast<uint32_t>(i + 1);
+        user.accessTokenIdEx = user.accessTokenId;
+        info.AddInnerBundleUserInfo(user);
+        db.bundleInfos_.emplace(name, info);
+        db.installStates_[name] = InstallState::INSTALL_SUCCESS;
+        AT::HapTokenIdentity identity {};
+        identity.baseInfo.bundleName = name;
+        identity.baseInfo.userID = userId;
+        identity.identity.tokenId = user.accessTokenIdEx;
+        identity.identity.uid = user.uid;
+        identity.identity.appUid = user.appUid;
+        identities.push_back(identity);
+    }
+    auto lifetime = std::make_shared<bool>(true);
+    AT::SetBootReconcileResponses(AT::ERR_SERVICE_ABNORMAL, {}, {});
+    ReconcileBundlesOnBoot(db, lifetime);
+    EXPECT_EQ(AT::GetBootReconcileQueryCount(), 1);
+    EXPECT_TRUE(AT::GetBootReconcileBatchSizes().empty());
+
+    AT::SetBootReconcileResponses(ERR_OK, identities, {AT::ERROR_IPC_REQUEST_FAIL, ERR_OK});
+    ReconcileBundlesOnBoot(db, lifetime);
+    EXPECT_EQ(AT::GetBootReconcileQueryCount(), 1);
+    EXPECT_EQ(AT::GetBootReconcileBatchSizes(), (std::vector<size_t> {50, 50, 1}));
+
+    AT::SetBootReconcileResponses(ERR_OK, identities, {AT::ERR_PARAM_INVALID});
+    ReconcileBundlesOnBoot(db, lifetime);
+    EXPECT_EQ(AT::GetBootReconcileBatchSizes(), (std::vector<size_t> {50, 1}));
+    AT::SetBootReconcileResponses(AT::ERR_SERVICE_ABNORMAL, {}, {});
+}
+
+/**
+ * @tc.name: BootReconcileRepairsEachInstalledUser
+ * @tc.desc: Match two ATM identities for one bundle and submit the shared paths once.
+ */
+HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileRepairsEachInstalledUser, Function | SmallTest | Level1)
+{
+    namespace AT = OHOS::Security::AccessToken;
+    BundleDataMgr db;
+    const auto name = TEST_BUNDLE_NAME + ".reconcile.users";
+    InnerBundleInfo info;
+    ApplicationInfo app;
+    app.bundleName = name;
+    info.SetBaseApplicationInfo(app);
+    InnerModuleInfo module;
+    module.hapPath = "/data/app/" + name + "/entry.hap";
+    info.InsertInnerModuleInfo("entry", module);
+    std::vector<AT::HapTokenIdentity> identities;
+    for (int32_t userId : {TEST_USER_ID, TEST_USER_ID + 1}) {
+        InnerBundleUserInfo user;
+        user.bundleName = name;
+        user.bundleUserInfo.userId = userId;
+        user.uid = userId * Constants::BASE_USER_RANGE + 10001;
+        user.appUid = user.uid;
+        info.AddInnerBundleUserInfo(user);
+        AT::HapTokenIdentity identity {};
+        identity.baseInfo.bundleName = name;
+        identity.baseInfo.userID = userId;
+        identity.identity.uid = user.uid;
+        identity.identity.appUid = user.appUid;
+        identity.identity.tokenId = static_cast<uint64_t>(userId);
+        identities.push_back(identity);
+    }
+    ASSERT_TRUE(db.dataStorage_->SaveStorageBundleInfo(info));
+    db.bundleInfos_.emplace(name, info);
+    db.installStates_[name] = InstallState::INSTALL_SUCCESS;
+    AT::SetBootReconcileResponses(ERR_OK, identities, {});
+    auto lifetime = std::make_shared<bool>(true);
+    ReconcileBundlesOnBoot(db, lifetime);
+    EXPECT_EQ(AT::GetBootReconcileQueryCount(), 1);
+    EXPECT_EQ(AT::GetBootReconcileBatchSizes(), std::vector<size_t> {1});
+    AT::SetBootReconcileResponses(AT::ERR_SERVICE_ABNORMAL, {}, {});
+
+    const auto &repaired = db.bundleInfos_.at(name);
+    for (const auto &identity : identities) {
+        InnerBundleUserInfo user;
+        EXPECT_TRUE(repaired.GetInnerBundleUserInfo(identity.baseInfo.userID, user));
+        EXPECT_EQ(user.accessTokenIdEx, identity.identity.tokenId);
+    }
+    EXPECT_TRUE(db.dataStorage_->DeleteStorageBundleInfo(info));
 }
 
 /**

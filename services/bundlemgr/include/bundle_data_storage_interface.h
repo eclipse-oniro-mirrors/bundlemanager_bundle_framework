@@ -51,6 +51,10 @@ public:
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
     virtual bool DeleteStorageBundleInfo(const InnerBundleInfo &innerBundleInfo) = 0;
+    virtual bool ReplaceInstalledIdentity(const std::string &, const InnerBundleUserInfo &, const InnerBundleUserInfo &)
+    {
+        return false;
+    }
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

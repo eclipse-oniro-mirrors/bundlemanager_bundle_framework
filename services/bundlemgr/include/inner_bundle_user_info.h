@@ -69,6 +69,26 @@ struct InnerBundleUserInfo {
     std::unordered_map<std::string, IpcGroupInfo> ipcGroupInfos;
 
     BundleUserInfo bundleUserInfo;
+    void WriteIdentityFields(nlohmann::json &record) const;
+
+    bool HasSameInstalledIdentity(const InnerBundleUserInfo &other) const
+    {
+        return uid == other.uid && appUid == other.appUid && accessTokenId == other.accessTokenId &&
+            accessTokenIdEx == other.accessTokenIdEx && installTime == other.installTime && updateTime == other.updateTime;
+    }
+
+    void ReplaceIdentity(const InnerBundleUserInfo &source)
+    {
+        for (auto &gid : gids) {
+            if (gid == uid) {
+                gid = source.uid;
+            }
+        }
+        uid = source.uid;
+        appUid = source.appUid;
+        accessTokenId = source.accessTokenId;
+        accessTokenIdEx = source.accessTokenIdEx;
+    }
 
     bool operator() (const InnerBundleUserInfo& info) const
     {
