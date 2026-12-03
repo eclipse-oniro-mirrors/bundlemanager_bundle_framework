@@ -24,6 +24,7 @@
 #include "bundle_memory_guard.h"
 #include "skills_installer/skills_package_info.h"
 #include "ipc/copy_hap_to_install_path_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "ipc/verify_bin_param.h"
 #include "mem_mgr_client.h"
@@ -368,6 +369,15 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::GET_ENTERPRISE_CERT_INFO):
             result = this->HandleGetEnterpriseCertInfo(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::CREATE_RECONCILE_CACHE):
+            result = this->HandleCreateReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::REMOVE_RECONCILE_CACHE):
+            result = this->HandleRemoveReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::PARSE_RECONCILE_CACHE):
+            result = this->HandleParseReconcileCache(data, reply);
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::CREATE_BUNDLE_DATA_DIR_WITH_VECTOR):
             result = this->HandleCreateBundleDataDirWithVector(data, reply);
@@ -1777,6 +1787,43 @@ bool InstalldHost::HandleGetEnterpriseCertInfo(MessageParcel &data, MessageParce
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     if (result == ERR_OK && !reply.WriteParcelable(&certInfo)) {
         LOG_E(BMS_TAG_INSTALLD, "write cert info failed");
+        return false;
+    }
+    return true;
+}
+
+bool InstalldHost::HandleCreateReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::unique_ptr<ReconcileCacheParam> param(data.ReadParcelable<ReconcileCacheParam>());
+    if (param == nullptr) {
+        LOG_E(BMS_TAG_INSTALLD, "readParcelable reconcile cache param failed");
+        WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, ERR_APPEXECFWK_PARCEL_ERROR);
+        return false;
+    }
+    ErrCode result = CreateReconcileCache(*param);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRemoveReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RemoveReconcileCache(bundleName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleParseReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    ReconcileCacheParam param;
+    ErrCode result = ParseReconcileCache(bundleName, param);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    if (result != ERR_OK) {
+        return true;
+    }
+    if (!reply.WriteParcelable(&param)) {
+        LOG_E(BMS_TAG_INSTALLD, "write reconcile cache param failed");
         return false;
     }
     return true;
