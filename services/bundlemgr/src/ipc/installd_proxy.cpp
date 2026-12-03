@@ -158,6 +158,7 @@ ErrCode InnerGetVectorFromParcelIntelligent(MessageParcel &reply, std::vector<T>
     MessageParcel tempParcel;
     if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
         LOG_E(BMS_TAG_INSTALLD, "ParseFrom failed");
+        free(buffer);
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ParseVectorFromParcel(tempParcel, parcelableInfos);

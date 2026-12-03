@@ -2072,12 +2072,17 @@ int64_t InstalldOperator::GetDiskUsage(const std::string &dir, bool isRealPath)
         LOG_D(BMS_TAG_INSTALLD, "GetDiskUsage path invalid");
         return 0;
     }
-    char tmpPath[PATH_MAX] = {0};
-    if (!isRealPath && realpath(dir.c_str(), tmpPath) == nullptr) {
-        LOG_D(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", dir.c_str());
-        return 0;
+    std::string filePath;
+    if (isRealPath) {
+        filePath = dir;
+    } else {
+        char tmpPath[PATH_MAX] = {0};
+        if (realpath(dir.c_str(), tmpPath) == nullptr) {
+            LOG_D(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", dir.c_str());
+            return 0;
+        }
+        filePath = tmpPath;
     }
-    std::string filePath = tmpPath;
     uint64_t size = OHOS::GetFolderDiskUsage(filePath);
     if (size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
         LOG_E(BMS_TAG_INSTALLD, "GetFolderDiskUsage overflow:%{public}s", filePath.c_str());
@@ -2871,7 +2876,8 @@ ErrCode InstalldOperator::CheckEncryption(const CheckEncryptionParam &checkEncry
     hapInfo.versionCode = checkEncryptionParam.versionCode;
     hapInfo.type = installBundleType;
     hapInfo.libCompressed = isCompressNativeLibrary;
-    if (auto ret = EnforceEncryption(entryMap, hapInfo, isEncryption) != ERR_OK) {
+    ErrCode ret = EnforceEncryption(entryMap, hapInfo, isEncryption);
+    if (ret != ERR_OK) {
         return ret;
     }
 #endif
@@ -4712,7 +4718,7 @@ bool InstalldOperator::GetOriginalBundleName(const std::string &bundleName,
         return false;
     }
     char head = tempBundleName.at(0);
-    if (!isalpha(head)) {
+    if (!isalpha(static_cast<unsigned char>(head))) {
         LOG_NOFUNC_E(BMS_TAG_INSTALLD, "invalid name -n %{public}s isalpha false", tempBundleName.c_str());
         return false;
     }

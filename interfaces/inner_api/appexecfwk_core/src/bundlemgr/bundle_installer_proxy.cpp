@@ -720,12 +720,10 @@ ErrCode BundleInstallerProxy::CopySignatureFileToService(sptr<IBundleStreamInsta
         std::string realPath;
         if (param.first.empty() || !BundleFileUtil::CheckFilePath(param.second, realPath)) {
             LOG_E(BMS_TAG_INSTALLER, "CheckFilePath signature file dir %{public}s failed", param.second.c_str());
-            DestoryBundleStreamInstaller(streamInstaller->GetInstallerId());
             return ERR_BUNDLEMANAGER_INSTALL_CODE_SIGNATURE_FILE_IS_INVALID;
         }
         ErrCode res = WriteSignatureFileToStream(streamInstaller, realPath, param.first);
         if (res != ERR_OK) {
-            DestoryBundleStreamInstaller(streamInstaller->GetInstallerId());
             LOG_E(BMS_TAG_INSTALLER, "WriteSignatureFileToStream failed due to %{public}d", res);
             return ERR_BUNDLEMANAGER_INSTALL_CODE_SIGNATURE_FILE_IS_INVALID;
         }
