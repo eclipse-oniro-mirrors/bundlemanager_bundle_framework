@@ -20969,6 +20969,120 @@ HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeForUpdate_0002, Function |
 }
 
 /**
+ * @tc.number: CheckDistributionTypeTransition_0001
+ * @tc.name: test sideload to app_gallery transition allowed
+ * @tc.desc: Verify sideload(developer_id+APP) -> app_gallery returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0002
+ * @tc.name: test app_gallery to sideload transition allowed
+ * @tc.desc: Verify app_gallery -> sideload(developer_id+APP) returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0002, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0003
+ * @tc.name: test sideload to enterprise transition blocked
+ * @tc.desc: Verify sideload(developer_id+APP) -> enterprise returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0003, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0004
+ * @tc.name: test enterprise to sideload transition blocked
+ * @tc.desc: Verify enterprise -> sideload(developer_id+APP) returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0004, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0005
+ * @tc.name: test same distribution type allowed
+ * @tc.desc: Verify same sideload type returns ERR_OK (no transition)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0005, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0006
+ * @tc.name: test app_gallery to enterprise transition allowed
+ * @tc.desc: Verify app_gallery -> enterprise returns ERR_OK (neither is sideload)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0006, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0007
+ * @tc.name: test developer_id without APP type not treated as sideload
+ * @tc.desc: Verify developer_id+SHARED -> enterprise returns ERR_OK (not sideload because BundleType != APP)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0007, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::SHARED);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
  * @tc.number: CheckInstallPermission_0700
  * @tc.name: test CheckInstallPermission
  * @tc.desc: 1.Test CheckInstallPermission
@@ -22591,5 +22705,79 @@ HWTEST_F(BmsBundleInstallerTest, DedupSoLink_1500, Function | SmallTest | Level0
         ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
     EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
     OHOS::ForceRemoveDirectory(codeRoot + uncompressedName);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0100
+ * @tc.name: test CheckSideloadSignTimeValidity with non-sideload distribution type
+ * @tc.desc: Non-DEVELOPER distribution apps are skipped, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0100, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/data/test/non_sideload.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::APP_GALLERY;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0200
+ * @tc.name: test CheckSideloadSignTimeValidity with empty hapVerifyRes
+ * @tc.desc: Empty hapVerifyRes means no haps to check, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0200, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0300
+ * @tc.name: test CheckSideloadSignTimeValidity with sideload distribution and invalid path
+ * @tc.desc: For a DEVELOPER distribution app whose bundle path does not exist,
+ *           GetHapSignTime fails and the method returns the signature verification
+ *           failure error code.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0300, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/nonexistent/sideload_app.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0400
+ * @tc.name: test CheckSideloadSignTimeValidity skips DEVELOPER entries when path index is out of range
+ * @tc.desc: When hapVerifyRes has more entries than bundlePaths, the extra DEVELOPER entries
+ *           are skipped by the loop bound and the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0400, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
 }
 } // OHOS

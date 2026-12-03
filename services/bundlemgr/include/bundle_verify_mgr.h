@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_VERIFY_MGR_H
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_VERIFY_MGR_H
 
+#include <cstdint>
 #include <unordered_map>
 
 #include "appexecfwk_errors.h"
@@ -35,6 +36,7 @@ public:
     static void DisableDebug();
     static ErrCode ParseHapProfile(const std::string &filePath, Security::Verify::HapVerifyResult &hapVerifyResult,
         bool readFile = false);
+    static ErrCode GetHapSignTime(const std::string &bundlePath, int64_t &signTime);
 
     /**
      * @brief Convert the access token service error code returned by SPM sign
