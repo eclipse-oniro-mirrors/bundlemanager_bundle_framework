@@ -2142,7 +2142,14 @@ ErrCode InstalldHostImpl::GetDiskUsageFromPath(const std::vector<std::string> &p
         }
     }
 
-    statSize = InstalldOperator::GetDiskUsageFromPath(validPath, timeoutMs);
+    if (scene == BundleDirScene::GET_BUNDLE_CACHE_DISK_USAGE) {
+        // Cache size accounts for directory contents only: CleanBundleDataDir keeps the cache
+        // dir itself, so the root dir's own inode usage must not be counted, and an emptied
+        // cache dir reports 0 (consistent with GetCacheDiskUsageFromPath / GetAppCacheSize).
+        statSize = InstalldOperator::GetCacheDiskUsageFromPath(validPath, timeoutMs);
+    } else {
+        statSize = InstalldOperator::GetDiskUsageFromPath(validPath, timeoutMs);
+    }
     return ERR_OK;
 }
 
@@ -5324,8 +5331,17 @@ ErrCode InstalldHostImpl::ProcessBinFiles(const VerifyBinParam &verifyBinParam)
     std::string realName = verifyBinParam.bundleName;
     int32_t appIndex = InstalldOperator::GetAppIndexByBundleName(realName);
 #ifdef SECURITY_PRIVACY_SERVER_ENABLE
-    auto result = BinarySecurityWrapper::GetInstance().ProcessHapBinInstall(realName,
-        verifyBinParam.appIdentifier, verifyBinParam.userId, infos, appIndex, verifyBinParam.sessionId);
+    HapBinInstallParam hapBinInstallParam;
+    hapBinInstallParam.bundleName = realName;
+    hapBinInstallParam.appIdentifier = verifyBinParam.appIdentifier;
+    hapBinInstallParam.userId = verifyBinParam.userId;
+    hapBinInstallParam.appIndex = appIndex;
+    hapBinInstallParam.sessionId = verifyBinParam.sessionId;
+    hapBinInstallParam.binFileInfos = std::move(infos);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        hapBinInstallParam.permMap[i] = verifyBinParam.permMap[i];
+    }
+    auto result = BinarySecurityWrapper::GetInstance().ProcessHapBinInstall(hapBinInstallParam);
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLD, "ProcessHapBinInstall failed %{public}d", result);
         return ERR_APPEXECFWK_INSTALL_FAILED_VERIFY_BIN_PERMISSION;

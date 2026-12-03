@@ -26,6 +26,7 @@
 #include <libxml/tree.h>
 #include <libxml/xmlstring.h>
 
+#include "bundle_file_util.h"
 #include "bundle_service_constants.h"
 #include "bundle_util.h"
 #ifdef CONFIG_POLOCY_ENABLE
@@ -37,6 +38,7 @@
 #include "histogram_util.h"
 #undef private
 #include "parameters.h"
+#include "scope_guard.h"
 #include "xml_util.h"
 
 using namespace testing::ext;
@@ -781,6 +783,52 @@ HWTEST_F(BundleUtilTest, CheckAppFilePath_005, TestSize.Level2)
 }
 
 /**
+ * @tc.number: PackageSizeLimit_001
+ * @tc.name: Check package size limits for installation and archive query
+ * @tc.desc: Exercise the device-specific limits using sparse files.
+ */
+HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
+{
+    constexpr int64_t gib = 1024LL * 1024 * 1024;
+    constexpr int64_t legacyLimit = 4 * gib;
+    constexpr int64_t pcLimit = 200 * gib;
+    const bool isPc = OHOS::system::GetDeviceType() == "2in1";
+    const int64_t limit = isPc ? pcLimit : legacyLimit;
+    const ErrCode oversizedQuery = isPc ? ERR_OK : ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+    EXPECT_EQ(BundleFileUtil::GetMaxInstallPackageSize(), limit);
+
+    char hapPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.hap";
+    int fd = mkstemps(hapPath, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanupHap([&] {
+        close(fd);
+        unlink(hapPath);
+    });
+    std::string realPath;
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath), ERR_OK);
+    EXPECT_TRUE(BundleFileUtil::CheckFilePath(hapPath, realPath));
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_FALSE(BundleFileUtil::CheckFilePath(hapPath, realPath));
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), oversizedQuery);
+
+    char appPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.app";
+    int appFd = mkstemps(appPath, 4);
+    ASSERT_GE(appFd, 0);
+    ScopeGuard cleanupApp([&] {
+        close(appFd);
+        unlink(appPath);
+    });
+    ASSERT_EQ(ftruncate(appFd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+    ASSERT_EQ(ftruncate(appFd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), oversizedQuery);
+}
+
+/**
  * @tc.number: DecompressToFile_001
  * @tc.name: test DecompressToFile with mkdir failure
  * @tc.desc: 1. output directory parent does not exist
@@ -1026,6 +1074,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0100, TestSize.Level2)
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_FALSE(ret);
     if (isEnableHmos) {
@@ -1033,6 +1085,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0100, TestSize.Level2)
     }
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1051,6 +1106,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0200, TestSize.Level2)
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (isEnableHmos) {
@@ -1058,6 +1117,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0200, TestSize.Level2)
     }
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1076,6 +1138,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0300, TestSize.Level2)
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (!isEnableHmos) {
@@ -1083,6 +1149,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0300, TestSize.Level2)
     }
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1101,6 +1170,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0400, TestSize.Level2)
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (!isEnableHmos) {
@@ -1108,6 +1181,137 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0400, TestSize.Level2)
     }
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0500
+ * @tc.name: test the IsVmEnabled with VM enabled.
+ * @tc.desc: test the IsVmEnabled when only VM is true.
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0500, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0600
+ * @tc.name: test the IsVmEnabled with HMOS and VM both enabled.
+ * @tc.desc: test the IsVmEnabled when HMOS and VM are both true (dual mode).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0600, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0700
+ * @tc.name: test the IsVmEnabled with FUSION and VM enabled.
+ * @tc.desc: test the IsVmEnabled when FUSION and VM are true, HMOS is false (FTT).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0700, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0800
+ * @tc.name: test the IsVmEnabled with all three enabled.
+ * @tc.desc: test the IsVmEnabled when HMOS, FUSION and VM are all true (TTT).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0800, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
     }
 }
 

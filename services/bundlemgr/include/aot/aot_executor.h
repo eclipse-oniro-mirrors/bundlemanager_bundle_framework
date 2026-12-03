@@ -47,7 +47,7 @@ private:
     bool CheckArgs(const AOTArgs &aotArgs) const;
     std::string GetAbcRelativePath(const std::string &moduleArkTSMode) const;
     bool GetAbcFileInfo(const std::string &hapPath, const std::string &moduleArkTSMode,
-        uint32_t &offset, uint32_t &length) const;
+        uint64_t &offset, uint64_t &length) const;
     ErrCode PrepareArgs(const AOTArgs &aotArgs, AOTArgs &completeArgs) const;
     ErrCode EnforceCodeSign(const std::string &anFileName, const std::vector<uint8_t> &signData) const;
     bool MkdirWithAuth(const std::filesystem::path &basePath, const std::filesystem::path &targetPath,

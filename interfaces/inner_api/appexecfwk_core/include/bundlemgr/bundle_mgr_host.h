@@ -958,6 +958,8 @@ private:
 
     ErrCode HandleCreateBundleDataDirWithEl(MessageParcel &data, MessageParcel &reply);
 
+    ErrCode HandleCreateBundleDataDirByBundleName(MessageParcel &data, MessageParcel &reply);
+
     ErrCode HandleMigrateData(MessageParcel &data, MessageParcel &reply);
     /**
      * @brief Handles the GetAllBundleNames function called from a IBundleMgr proxy object.
@@ -1071,6 +1073,7 @@ private:
     ErrCode HandleGetAllLocalPluginInfoForSelf(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetDirByBundleNameAndAppIndex(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetAllBundleDirs(MessageParcel &data, MessageParcel &reply);
+    ErrCode HandleGetExtensionSandboxDataDir(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleRegisterPluginEventCallback(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleUnregisterPluginEventCallback(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleSetAppDistributionTypes(MessageParcel &data, MessageParcel &reply);

@@ -134,6 +134,7 @@ group("unittest") {
       "unittest/bms_hap_module_info_test:unittest",
       "unittest/bms_host_impl_permission_test:unittest",
       "unittest/bms_idle_condition_mgr_test:unittest",
+      "unittest/bms_bundle_stats_cache_test:unittest",
       "unittest/bms_install_daemon_test:unittest",
       "unittest/bms_install_exception_mgr_test:unittest",
       "unittest/bms_installd_client_test:unittest",

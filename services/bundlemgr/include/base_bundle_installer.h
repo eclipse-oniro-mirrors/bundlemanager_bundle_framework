@@ -80,6 +80,9 @@ public:
     void SetCallingUid(int32_t callingUid);
     void SetCallingTokenId(const Security::AccessToken::AccessTokenID callerToken);
 
+    static ErrCode InstallNormalAppControl(const std::string& installAppId, const std::string& appIdentifier,
+        int32_t userId, bool isPreInstallApp = false);
+
 protected:
     bool otaInstall_ = false;
     enum class InstallerState : uint8_t {
@@ -207,6 +210,13 @@ protected:
      */
     ErrCode InstallBundleByBundleName(const std::string &bundleName, const InstallParam &installParam);
     /**
+     * @brief Reinstall an installed application by bundle name without re-parsing HAP package.
+     * @param bundleName Indicates the bundleName of the installed application.
+     * @param userId Indicates the target user id.
+     * @return Returns ERR_OK on success; returns error code otherwise.
+     */
+    ErrCode InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId);
+    /**
      * @brief Reset install properties.
      */
     void ResetInstallProperties();
@@ -307,11 +317,23 @@ private:
     /**
      * @brief The process of installing a native bundle.
      * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
-     * @param uid Indicates the uid of the application.
+     * @param userId Indicates the user id the native bundle installs for.
+     * @param removeDir Indicates whether to remove the module hnps dir after install.
      * @return Returns ERR_OK if the native bundle install successfully; returns error code otherwise.
      */
     ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir = true);
     ErrCode ProcessBundleInstallNative(const InnerBundleInfo &info, const std::unordered_set<int32_t> &userIds);
+    /**
+     * @brief Encode the installing module's requested permissions into the
+     *        install param's permission bitmap (name -> opcode via
+     *        AccessTokenKit). HNP is entry-only (the parser drops hnpPackages
+     *        of non-entry modules) and the fill is current-module scoped, so
+     *        the bitmap carries exactly the installing entry module's
+     *        requested permissions; no cross-module state is merged in.
+     * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
+     * @param installHnpParam Indicates the install param whose bitmap is filled.
+     */
+    void FillHnpPermissionBitmap(const InnerBundleInfo &info, InstallHnpParam &installHnpParam) const;
     /**
      * @brief The process of uninstalling a native bundle.
      * @param info Indicates the InnerBundleInfo parsed from the config.json in the HAP package.
@@ -487,7 +509,13 @@ private:
     std::vector<std::pair<std::string, PermissionControlMode>> GetBinFilePaths(const InnerBundleInfo &info,
         const std::string &nativeLibraryPath) const;
 
-    ErrCode ProcessBinFiles(const std::unordered_map<std::string, InnerBundleInfo> &infos) const;
+    // Soft-fail union into verifyBinParam.permMap: the install batch's
+    // requested permissions plus the retained modules' (oldInfo minus the
+    // modules this batch replaces), i.e. the app's terminal state — retained
+    // modules are not lost and a shrinking module update does not keep its
+    // removed bits; oldInfo == nullptr for fresh installs.
+    ErrCode ProcessBinFiles(const std::unordered_map<std::string, InnerBundleInfo> &infos,
+        const InnerBundleInfo *oldInfo = nullptr) const;
 
     // Soft-fail notify BSS bin uninstall via ProcessBinFiles(isUninstall=true).
     void ProcessBinUninstall() const;
@@ -630,9 +658,6 @@ private:
         const std::unordered_map<std::string, InnerBundleInfo> &infos) const;
 
     bool UninstallAppControl(const std::string &appId, const std::string &appIdentifier, int32_t userId);
-
-    ErrCode InstallNormalAppControl(const std::string &installAppId,
-        const std::string &appIdentifier, int32_t userId, bool isPreInstallApp = false);
 
     ErrCode CreateBundleCodeDir(InnerBundleInfo &info) const;
     ErrCode CreateBundleDataDir(InnerBundleInfo &info) const;
@@ -1129,6 +1154,8 @@ private:
         const InnerBundleInfo &newBundleInfo);
     bool GetTempBundleInfo(InnerBundleInfo &info) const;
     bool InitTempBundleFromCache(InnerBundleInfo &info, bool &isAppExist, std::string bundleName = "");
+    // Requires the bundle mutex and the freshly fetched install state.
+    ErrCode CheckReinstallTarget(const InnerBundleInfo &oldInfo, const InstallParam &installParam) const;
     ErrCode UpdateAppEncryptedStatus(const std::string &bundleName, bool isExisted, int32_t appIndex);
     void CheckPreBundle(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
         const InstallParam &installParam, bool isRecover);
@@ -1177,7 +1204,7 @@ private:
     void RollbackHnpInstall(const std::string &bundleName, const std::unordered_set<int32_t> &userIds);
     void VerifyDelayedAging(InnerBundleInfo &bundleInfo, int32_t uid);
 #ifdef BUNDLE_FRAMEWORK_APP_CONTROL
-    ErrCode CheckInstallPermission(const std::string &appId, const std::string &appIdentifier,
+    static ErrCode CheckInstallPermission(const std::string &appId, const std::string &appIdentifier,
         const std::vector<std::string> &allowedAppIds, const std::vector<std::string> &disallowedAppIds);
 #endif
     ErrCode ProcessPluginFilesWhenUpdate(const InnerBundleInfo &oldInfo,

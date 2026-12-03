@@ -80,7 +80,7 @@ std::string AOTExecutor::GetAbcRelativePath(const std::string &moduleArkTSMode) 
 }
 
 bool AOTExecutor::GetAbcFileInfo(const std::string &hapPath, const std::string &moduleArkTSMode,
-    uint32_t &offset, uint32_t &length) const
+    uint64_t &offset, uint64_t &length) const
 {
     BundleExtractor extractor(hapPath);
     if (!extractor.Init()) {
@@ -96,7 +96,8 @@ bool AOTExecutor::GetAbcFileInfo(const std::string &hapPath, const std::string &
         APP_LOGE("GetFileInfo failed");
         return false;
     }
-    APP_LOGD("GetFileInfo success, offset : %{public}u, length : %{public}u", offset, length);
+    APP_LOGD("GetFileInfo success, offset : %{public}llu, length : %{public}llu",
+        static_cast<unsigned long long>(offset), static_cast<unsigned long long>(length));
     return true;
 }
 

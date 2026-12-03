@@ -1771,7 +1771,7 @@ bool BundleMgrHostImpl::GetBundleArchiveInfo(
     if (hapFilePath.find(ServiceConstants::SANDBOX_DATA_PATH) == std::string::npos &&
         hapFilePath.find(ServiceConstants::APP_INSTALL_SANDBOX_PATH) == std::string::npos) {
         std::string realPath;
-        auto ret = BundleUtil::CheckFilePath(hapFilePath, realPath);
+        auto ret = BundleUtil::CheckFilePath(hapFilePath, realPath, PackageCheckMode::ARCHIVE_QUERY);
         if (ret != ERR_OK) {
             APP_LOGE("GetBundleArchiveInfo file path %{private}s invalid", hapFilePath.c_str());
             return false;
@@ -1819,7 +1819,7 @@ ErrCode BundleMgrHostImpl::GetBundleArchiveInfoV9(
     }
     if (BundleUtil::CheckFileType(hapFilePath, ServiceConstants::APP_FILE_SUFFIX)) {
         std::string realPath;
-        auto ret = BundleUtil::CheckAppFilePath(hapFilePath, realPath);
+        auto ret = BundleUtil::CheckAppFilePath(hapFilePath, realPath, PackageCheckMode::ARCHIVE_QUERY);
         if (ret != ERR_OK) {
             APP_LOGE("GetBundleArchiveInfoV9 app file path %{private}s invalid", hapFilePath.c_str());
             return ERR_BUNDLE_MANAGER_INVALID_HAP_PATH;
@@ -1827,7 +1827,7 @@ ErrCode BundleMgrHostImpl::GetBundleArchiveInfoV9(
         return GetBundleArchiveInfoFromApp(realPath, flags, bundleInfo);
     }
     std::string realPath;
-    ErrCode ret = BundleUtil::CheckFilePath(hapFilePath, realPath);
+    ErrCode ret = BundleUtil::CheckFilePath(hapFilePath, realPath, PackageCheckMode::ARCHIVE_QUERY);
     if (ret != ERR_OK) {
         APP_LOGE("GetBundleArchiveInfoV9 file path %{private}s invalid", hapFilePath.c_str());
         return ERR_BUNDLE_MANAGER_INVALID_HAP_PATH;
@@ -1895,7 +1895,7 @@ ErrCode BundleMgrHostImpl::GetBundleArchiveInfoBySandBoxPath(const std::string &
         return GetBundleArchiveInfoFromApp(tempHapFile, flags, bundleInfo, tempHapPath);
     }
     std::string realPath;
-    auto ret = BundleUtil::CheckFilePath(tempHapFile, realPath);
+    auto ret = BundleUtil::CheckFilePath(tempHapFile, realPath, PackageCheckMode::ARCHIVE_QUERY);
     if (ret != ERR_OK) {
         APP_LOGE("CheckFilePath failed");
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
@@ -6633,6 +6633,22 @@ ErrCode BundleMgrHostImpl::CreateBundleDataDirWithEl(int32_t userId, DataDirEl d
     return dataMgr->CreateBundleDataDirWithEl(userId, dirEl);
 }
 
+ErrCode BundleMgrHostImpl::CreateBundleDataDirByBundleName(
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    if (!BundlePermissionMgr::IsCallingUidValid(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLER, "IsCallingUidValid failed");
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_INSTALLER, "DataMgr is nullptr");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    return dataMgr->CreateBundleDataDirByBundleName(bundleName, userId, appIndex);
+}
+
 ErrCode BundleMgrHostImpl::UpdateAppEncryptedStatus(const std::string &bundleName, bool isExisted, int32_t appIndex)
 {
     if (!BundlePermissionMgr::IsCallingUidValid(Constants::CODE_PROTECT_UID)) {
@@ -7681,7 +7697,8 @@ ErrCode BundleMgrHostImpl::GetAllBundleNames(const uint32_t flags, int32_t userI
         std::vector<BundleInfo> bundleInfos;
         ErrCode res = bmsExtensionClient->GetBundleInfos((flags &
             static_cast<uint32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_ONLY_WITH_LAUNCHER_ABILITY)) |
-            static_cast<uint32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_FUSION), bundleInfos, userId);
+            static_cast<uint32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_FUSION) |
+            static_cast<uint32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_VM), bundleInfos, userId);
         if (res == ERR_OK) {
             std::for_each(bundleInfos.begin(), bundleInfos.end(), [&bundleNames](const auto& bundleInfo) {
                 bundleNames.push_back(bundleInfo.name);
@@ -8321,6 +8338,42 @@ ErrCode BundleMgrHostImpl::GetAllBundleDirs(int32_t userId, std::vector<BundleDi
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
     return dataMgr->GetAllBundleDirs(userId, bundleDirs);
+}
+
+ErrCode BundleMgrHostImpl::GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir)
+{
+    dir.clear();
+    const int32_t callingUid = IPCSkeleton::GetCallingUid();
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        APP_LOGE_NOFUNC("GetExtensionSandboxDataDir dataMgr is nullptr");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    std::string bundleName;
+    int32_t appIndex = Constants::MAIN_APP_INDEX;
+    if (dataMgr->GetBundleNameAndIndexForUid(callingUid, bundleName, appIndex) != ERR_OK) {
+        APP_LOGE_NOFUNC("GetExtensionSandboxDataDir invalid calling uid %{public}d", callingUid);
+        return ERR_BUNDLE_MANAGER_INVALID_UID;
+    }
+    if (bundleName.empty() || extensionName.empty()) {
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    int32_t userId = AccountHelper::GetCurrentActiveUserId();
+    if (userId == Constants::INVALID_USERID) {
+        APP_LOGE_NOFUNC("GetExtensionSandboxDataDir GetCurrentActiveUserId failed code=%{public}d",
+            ERR_BUNDLE_MANAGER_INVALID_USER_ID);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    if (BundleUtil::GetUserIdByUid(callingUid) != userId ||
+        dataMgr->GetUidByBundleName(bundleName, userId, appIndex) != callingUid) {
+        APP_LOGE_NOFUNC("GetExtensionSandboxDataDir caller is not installed for current user");
+        return ERR_BUNDLE_MANAGER_INVALID_UID;
+    }
+    if (!dataMgr->HasUserId(userId)) {
+        APP_LOGE_NOFUNC("GetExtensionSandboxDataDir invalid user %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    return dataMgr->GetExtensionSandboxDataDir(bundleName, extensionName, appIndex, dir);
 }
 
 ErrCode BundleMgrHostImpl::SetAppDistributionTypes(std::set<AppDistributionTypeEnum> &appDistributionTypeEnums)
@@ -9341,7 +9394,8 @@ bool BundleMgrHostImpl::DecompressAppFile(
         ServiceConstants::INSTALL_FILE_SUFFIX,
         ServiceConstants::HSP_FILE_SUFFIX
     };
-    if (!BundleUtil::DecompressToFile(appFilePath, tempDir, hapPaths, filterSuffixes)) {
+    if (!BundleUtil::DecompressToFile(
+        appFilePath, tempDir, hapPaths, filterSuffixes, PackageCheckMode::ARCHIVE_QUERY)) {
         APP_LOGE("decompress app file failed");
         return false;
     }
@@ -9666,7 +9720,7 @@ ErrCode BundleMgrHostImpl::ParseAppFileForArchiveInfo(
 {
     APP_LOGD("start ParseAppFileForArchiveInfo");
     std::string realPath;
-    ErrCode ret = BundleUtil::CheckAppFilePath(appFilePath, realPath);
+    ErrCode ret = BundleUtil::CheckAppFilePath(appFilePath, realPath, PackageCheckMode::ARCHIVE_QUERY);
     if (ret != ERR_OK) {
         APP_LOGE("app file path %{private}s invalid", appFilePath.c_str());
         return ERR_BUNDLE_MANAGER_INVALID_HAP_PATH;
@@ -9710,7 +9764,7 @@ ErrCode BundleMgrHostImpl::ParseHapFileForArchiveInfo(
         return ParseAppFileForArchiveInfo(filePath, innerBundleInfo, realHapPath, outTempDir);
     }
     std::string realPath;
-    ErrCode ret = BundleUtil::CheckFilePath(filePath, realPath);
+    ErrCode ret = BundleUtil::CheckFilePath(filePath, realPath, PackageCheckMode::ARCHIVE_QUERY);
     if (ret != ERR_OK) {
         APP_LOGE("file path %{private}s invalid", filePath.c_str());
         return ERR_BUNDLE_MANAGER_INVALID_HAP_PATH;

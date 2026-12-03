@@ -30,7 +30,7 @@
 namespace OHOS {
 namespace AppExecFwk {
 namespace BMSFuzzTestUtil {
-// InstallHnpParam: 7 fields, native install parameter
+// InstallHnpParam: native install parameter incl. the permission bitmap
 inline void GenerateInstallHnpParam(FuzzedDataProvider& fdp, InstallHnpParam& p)
 {
     p.userId = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
@@ -41,6 +41,13 @@ inline void GenerateInstallHnpParam(FuzzedDataProvider& fdp, InstallHnpParam& p)
     p.appIdentifier = GenAttackAwareString(fdp, ATTACK_CERT_BYPASS);
     p.hnpPaths = GenerateStringArray(fdp);
     p.isSideloadApp = fdp.ConsumeBool();
+    // Bitmap words are always fuzzed; the len is biased to mostly-valid values
+    // with occasional out-of-range ones so both the parcel guard
+    // (len > BMS_PERMISSION_BITMAP_WORD_NUM) and the operator guard get hit.
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        p.permissionBitmap[i] = fdp.ConsumeIntegral<uint32_t>();
+    }
+    p.permissionBitmapLen = fdp.ConsumeIntegral<uint8_t>() % (BMS_PERMISSION_BITMAP_WORD_NUM + 4);
 }
 
 // CreateDirParam: full field coverage with attack vector injection
@@ -89,13 +96,16 @@ inline void GenerateSkillsPackageParam(FuzzedDataProvider& fdp, SkillsPackagePar
     p.skillNameList = GenerateStringArray(fdp);
 }
 
-// VerifyBinParam: 4 fields
+// VerifyBinParam: bin verification parameter incl. the permission bitmap
 inline void GenerateVerifyBinParam(FuzzedDataProvider& fdp, VerifyBinParam& p)
 {
     p.bundleName = GenAttackAwareString(fdp, ATTACK_PATH_TRAVERSAL);
     p.appIdentifier = GenAttackAwareString(fdp, ATTACK_CERT_BYPASS);
     p.userId = GenerateRandomUser(fdp);
     p.binFilePaths = GenerateStringArray(fdp);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        p.permMap[i] = fdp.ConsumeIntegral<uint32_t>();
+    }
 }
 
 // HspInfo: 7 fields

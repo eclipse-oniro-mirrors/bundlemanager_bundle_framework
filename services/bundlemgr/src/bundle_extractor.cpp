@@ -72,7 +72,7 @@ bool BundleExtractor::ExtractModuleProfile(std::ostream &dest) const
     return false;
 }
 
-uint32_t BundleExtractor::GetProfileUncompressedSize() const
+uint64_t BundleExtractor::GetProfileUncompressedSize() const
 {
     const char *profileName = IsNewVersion() ? MODULE_PROFILE_NAME : BUNDLE_PROFILE_NAME;
     ZipEntry zipEntry;
@@ -83,7 +83,7 @@ uint32_t BundleExtractor::GetProfileUncompressedSize() const
     return zipEntry.uncompressedSize;
 }
 
-uint32_t BundleExtractor::GetMaxProfileUncompressedSize()
+uint64_t BundleExtractor::GetMaxProfileUncompressedSize()
 {
     // the available memory obtained from memmgr is in unit of KB
     int32_t availableMemoryKb = 0;
@@ -94,7 +94,7 @@ uint32_t BundleExtractor::GetMaxProfileUncompressedSize()
         return 0;
     }
 
-    return static_cast<uint32_t>(availableMemoryKb * MAX_AVAILABLE_MEMORY_RATIO);
+    return static_cast<uint64_t>(availableMemoryKb * MAX_AVAILABLE_MEMORY_RATIO);
 }
 
 bool BundleExtractor::IsProfileSizeAllowed() const
@@ -107,17 +107,19 @@ bool BundleExtractor::IsProfileSizeAllowed() const
     }
 
     // the declared size in the zip header is in unit of byte, convert it to KB for the comparison
-    auto profileUncompressedSizeKb = static_cast<uint32_t>((GetProfileUncompressedSize() + KILOBYTE - 1) / KILOBYTE);
+    uint64_t profileSize = GetProfileUncompressedSize();
+    uint64_t profileUncompressedSizeKb = profileSize / KILOBYTE + (profileSize % KILOBYTE != 0);
     if (profileUncompressedSizeKb > maxProfileSizeKb) {
-        APP_LOGE("profile uncompressed size(%{public}u KB) exceeds the max allowed size(%{public}u KB)",
-            profileUncompressedSizeKb, maxProfileSizeKb);
+        APP_LOGE("profile uncompressed size(%{public}llu KB) exceeds the max allowed size(%{public}llu KB)",
+            static_cast<unsigned long long>(profileUncompressedSizeKb),
+            static_cast<unsigned long long>(maxProfileSizeKb));
         return false;
     }
 
     return true;
 }
 
-uint32_t BundleExtractor::GetDedupFilesUncompressedSize() const
+uint64_t BundleExtractor::GetDedupFilesUncompressedSize() const
 {
     ZipEntry zipEntry;
     if (!zipFile_.GetEntry(ServiceConstants::DEDUP_FILES_NAME, zipEntry)) {
@@ -132,13 +134,13 @@ uint32_t BundleExtractor::GetDedupFilesUncompressedSize() const
 bool BundleExtractor::IsDedupFilesSizeAllowed(uint32_t maxSize) const
 {
     // a HAP without dedupfiles.json keeps the normal install flow
-    uint32_t dedupFilesSize = GetDedupFilesUncompressedSize();
+    uint64_t dedupFilesSize = GetDedupFilesUncompressedSize();
     if (dedupFilesSize == 0) {
         return true;
     }
     if (dedupFilesSize > maxSize) {
-        APP_LOGE("dedupfiles.json uncompressed size(%{public}u bytes) exceeds the max allowed size"
-            "(%{public}u bytes)", dedupFilesSize, maxSize);
+        APP_LOGE("dedupfiles.json uncompressed size(%{public}llu bytes) exceeds the max allowed size"
+            "(%{public}u bytes)", static_cast<unsigned long long>(dedupFilesSize), maxSize);
         return false;
     }
 

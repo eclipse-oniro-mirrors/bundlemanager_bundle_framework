@@ -1846,8 +1846,8 @@ HWTEST_F(BmsBundleDefaultAppTest, AOT_EXECUTOR_0100, Function | SmallTest | Leve
     EXPECT_EQ(ret, false);
 
     std::string hapPath = "/data/test.hap";
-    uint32_t offset = 0;
-    uint32_t length = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
     ret = AOTExecutor::GetInstance().GetAbcFileInfo(hapPath, Constants::ARKTS_MODE_DYNAMIC, offset, length);
     EXPECT_EQ(ret, false);
 
