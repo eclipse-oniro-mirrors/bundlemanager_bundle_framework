@@ -8513,6 +8513,60 @@ HWTEST_F(BmsBundleKitServiceTest, GetApplicationInfosImpl_0100, Function | Small
 }
 
 /**
+ * @tc.number: GetApplicationInfos_CrossUserDenied_0100
+ * @tc.name: test GetApplicationInfos cross-user permission denied
+ * @tc.desc: 1.system app and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call GetApplicationInfos with non-zero userId
+ *           4.return false (permission denied by cross-user check)
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetApplicationInfos_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetHapApiVersion(0);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<ApplicationInfo> appInfos;
+    bool ret = hostImpl->GetApplicationInfos(0, DEFAULT_USERID, appInfos);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, false);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: GetApplicationInfos_CrossUserNonSystemAppSkip_0100
+ * @tc.name: test GetApplicationInfos non-system app skips cross-user check
+ * @tc.desc: 1.non-system app with API9+ and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call GetApplicationInfos with non-zero userId
+ *           4.cross-user check skipped for non-system app, proceeds to normal query
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetApplicationInfos_CrossUserNonSystemAppSkip_0100,
+    Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(false);
+    SetVerifyCallingBundleSdkVersionForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetHapApiVersion(0);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<ApplicationInfo> appInfos;
+    bool ret = hostImpl->GetApplicationInfos(0, DEFAULT_USERID, appInfos);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, true);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
  * @tc.number: GetBundleInfoImpl_0100
  * @tc.name: test GetBundleInfo with dataMgr nullptr
  * @tc.desc: 1. test GetBundleInfo when dataMgr nullptr
@@ -8848,6 +8902,60 @@ HWTEST_F(BmsBundleKitServiceTest, GetBundleInfosImpl_0300, Function | SmallTest 
     int32_t flag = static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_EXCLUDE_EXT);
     bool ret = hostImpl->GetBundleInfos(flag, bundleInfos, DEFAULT_USERID);
     EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: GetBundleInfos_CrossUserDenied_0100
+ * @tc.name: test GetBundleInfos cross-user permission denied
+ * @tc.desc: 1.system app and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call GetBundleInfos with non-zero userId
+ *           4.return false (permission denied by cross-user check)
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetBundleInfos_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetHapApiVersion(0);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<BundleInfo> bundleInfos;
+    bool ret = hostImpl->GetBundleInfos(0, bundleInfos, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, false);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: GetBundleInfos_CrossUserNonSystemAppSkip_0100
+ * @tc.name: test GetBundleInfos non-system app skips cross-user check
+ * @tc.desc: 1.non-system app with API9+ and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call GetBundleInfos with non-zero userId
+ *           4.cross-user check skipped for non-system app, proceeds to normal query
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetBundleInfos_CrossUserNonSystemAppSkip_0100,
+    Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(false);
+    SetVerifyCallingBundleSdkVersionForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetHapApiVersion(0);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<BundleInfo> bundleInfos;
+    bool ret = hostImpl->GetBundleInfos(0, bundleInfos, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, true);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
 }
 
 /**
@@ -13905,6 +14013,349 @@ HWTEST_F(BmsBundleKitServiceTest, GetCliSandboxAppIndexes_0300, Function | Small
     std::vector<int32_t> appIndexes;
     ErrCode ret = hostImpl->GetCliSandboxAppIndexes(BUNDLE_NAME_DEMO, appIndexes, DEFAULT_USERID);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: QueryAllAbilityInfos_CrossUserDenied_0100
+ * @tc.name: test QueryAllAbilityInfos cross-user permission denied
+ * @tc.desc: 1.system app and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call QueryAllAbilityInfos
+ *           4.return false (permission denied by cross-user check)
+ */
+HWTEST_F(BmsBundleKitServiceTest, QueryAllAbilityInfos_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    Want want;
+    ElementName name;
+    name.SetAbilityName(ABILITY_NAME_TEST);
+    name.SetBundleName(BUNDLE_NAME_TEST);
+    want.SetElement(name);
+    std::vector<AbilityInfo> abilityInfos;
+    bool ret = hostImpl->QueryAllAbilityInfos(want, DEFAULT_USERID, abilityInfos);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, false);
+}
+
+/**
+ * @tc.number: QueryAllAbilityInfos_CrossUserGranted_0100
+ * @tc.name: test QueryAllAbilityInfos cross-user permission granted
+ * @tc.desc: 1.system app, privileged permission and cross-user permission all ok
+ *           2.call QueryAllAbilityInfos with non-zero userId
+ *           3.return true (cross-user check passed, proceeds to normal query)
+ */
+HWTEST_F(BmsBundleKitServiceTest, QueryAllAbilityInfos_CrossUserGranted_0100, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    Want want;
+    ElementName name;
+    name.SetAbilityName(ABILITY_NAME_TEST);
+    name.SetBundleName(BUNDLE_NAME_TEST);
+    want.SetElement(name);
+    std::vector<AbilityInfo> abilityInfos;
+    bool ret = hostImpl->QueryAllAbilityInfos(want, DEFAULT_USERID, abilityInfos);
+    SetNativeTokenTypeForTest(true);
+    EXPECT_EQ(ret, true);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: GetCloneBundleInfo_CrossUserDenied_0100
+ * @tc.name: test GetCloneBundleInfo cross-user permission denied
+ * @tc.desc: 1.system app, privileged permission and bundle self calling ok
+ *           2.cross-user permission denied
+ *           3.call GetCloneBundleInfo
+ *           4.return ERR_BUNDLE_MANAGER_PERMISSION_DENIED
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneBundleInfo_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    int32_t flags = 1;
+    int32_t appIndex = 1;
+    BundleInfo bundleInfo;
+    ErrCode ret = hostImpl->GetCloneBundleInfo(
+        BUNDLE_NAME_DEMO, flags, appIndex, bundleInfo, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: GetCloneAppIndexes_CrossUserDenied_0100
+ * @tc.name: test GetCloneAppIndexes cross-user permission denied
+ * @tc.desc: 1.system app, privileged permission and bundle self calling ok
+ *           2.cross-user permission denied
+ *           3.call GetCloneAppIndexes
+ *           4.return ERR_BUNDLE_MANAGER_PERMISSION_DENIED
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneAppIndexes_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCloneAppIndexes(BUNDLE_NAME_DEMO, appIndexes, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: GetCliSandboxAppIndexes_CrossUserDenied_0100
+ * @tc.name: test GetCliSandboxAppIndexes cross-user permission denied
+ * @tc.desc: 1.system app, privileged permission and bundle self calling ok
+ *           2.cross-user permission denied
+ *           3.call GetCliSandboxAppIndexes
+ *           4.return ERR_BUNDLE_MANAGER_PERMISSION_DENIED
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCliSandboxAppIndexes_CrossUserDenied_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCliSandboxAppIndexes(BUNDLE_NAME_DEMO, appIndexes, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: GetCloneBundleInfo_CrossUserGranted_0100
+ * @tc.name: test GetCloneBundleInfo cross-user permission granted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling and cross-user permission all ok
+ *           2.call GetCloneBundleInfo with non-zero userId
+ *           3.cross-user check passed, proceeds to DataMgr (which is null) → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneBundleInfo_CrossUserGranted_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    int32_t flags = 1;
+    int32_t appIndex = 1;
+    BundleInfo bundleInfo;
+    ErrCode ret = hostImpl->GetCloneBundleInfo(
+        BUNDLE_NAME_DEMO, flags, appIndex, bundleInfo, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: GetCloneAppIndexes_CrossUserGranted_0100
+ * @tc.name: test GetCloneAppIndexes cross-user permission granted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling and cross-user permission all ok
+ *           2.call GetCloneAppIndexes with non-zero userId
+ *           3.cross-user check passed, proceeds to DataMgr (which is null) → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneAppIndexes_CrossUserGranted_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCloneAppIndexes(BUNDLE_NAME_DEMO, appIndexes, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: GetCliSandboxAppIndexes_CrossUserGranted_0100
+ * @tc.name: test GetCliSandboxAppIndexes cross-user permission granted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling and cross-user permission all ok
+ *           2.call GetCliSandboxAppIndexes with non-zero userId
+ *           3.cross-user check passed, proceeds to DataMgr (which is null) → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCliSandboxAppIndexes_CrossUserGranted_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCliSandboxAppIndexes(BUNDLE_NAME_DEMO, appIndexes, DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: GetCloneBundleInfo_CrossUserDefaultUserExempted_0100
+ * @tc.name: test GetCloneBundleInfo with userId=0 (Constants::DEFAULT_USERID) exempted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling ok
+ *           2.cross-user permission denied but userId=0 (DEFAULT_USERID) is exempted
+ *           3.call GetCloneBundleInfo with userId=0
+ *           4.cross-user check passed (exempted), proceeds to DataMgr → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneBundleInfo_CrossUserDefaultUserExempted_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    int32_t flags = 1;
+    int32_t appIndex = 1;
+    BundleInfo bundleInfo;
+    ErrCode ret = hostImpl->GetCloneBundleInfo(
+        BUNDLE_NAME_DEMO, flags, appIndex, bundleInfo, Constants::DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: GetCloneAppIndexes_CrossUserDefaultUserExempted_0100
+ * @tc.name: test GetCloneAppIndexes with userId=0 (Constants::DEFAULT_USERID) exempted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling ok
+ *           2.cross-user permission denied but userId=0 (DEFAULT_USERID) is exempted
+ *           3.call GetCloneAppIndexes with userId=0
+ *           4.cross-user check passed (exempted), proceeds to DataMgr → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCloneAppIndexes_CrossUserDefaultUserExempted_0100, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCloneAppIndexes(BUNDLE_NAME_DEMO, appIndexes, Constants::DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: GetCliSandboxAppIndexes_CrossUserDefaultUserExempted_0100
+ * @tc.name: test GetCliSandboxAppIndexes with userId=0 (Constants::DEFAULT_USERID) exempted
+ * @tc.desc: 1.system app, privileged permission, bundle self calling ok
+ *           2.cross-user permission denied but userId=0 (DEFAULT_USERID) is exempted
+ *           3.call GetCliSandboxAppIndexes with userId=0
+ *           4.cross-user check passed (exempted), proceeds to DataMgr → INTERNAL_ERROR
+ */
+HWTEST_F(BmsBundleKitServiceTest, GetCliSandboxAppIndexes_CrossUserDefaultUserExempted_0100,
+    Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    DataMgrGuard guard;
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetIsBundleSelfCallingForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<int32_t> appIndexes;
+    ErrCode ret = hostImpl->GetCliSandboxAppIndexes(BUNDLE_NAME_DEMO, appIndexes, Constants::DEFAULT_USERID);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: QueryAllAbilityInfos_CrossUserDefaultUserExempted_0100
+ * @tc.name: test QueryAllAbilityInfos with userId=0 (Constants::DEFAULT_USERID) exempted
+ * @tc.desc: 1.system app, privileged permission ok
+ *           2.cross-user permission denied but userId=0 (DEFAULT_USERID) is exempted
+ *           3.call QueryAllAbilityInfos with userId=0
+ *           4.cross-user check passed (exempted), proceeds to normal query
+ */
+HWTEST_F(BmsBundleKitServiceTest, QueryAllAbilityInfos_CrossUserDefaultUserExempted_0100,
+    Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    Want want;
+    ElementName name;
+    name.SetAbilityName(ABILITY_NAME_TEST);
+    name.SetBundleName(BUNDLE_NAME_TEST);
+    want.SetElement(name);
+    std::vector<AbilityInfo> abilityInfos;
+    bool ret = hostImpl->QueryAllAbilityInfos(want, Constants::DEFAULT_USERID, abilityInfos);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, true);
+}
+
+/**
+ * @tc.number: QueryAllAbilityInfos_CrossUserNonSystemAppSkip_0100
+ * @tc.name: test QueryAllAbilityInfos non-system app skips cross-user check
+ * @tc.desc: 1.non-system app with API9+ and privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call QueryAllAbilityInfos with non-zero userId
+ *           4.cross-user check skipped for non-system app, proceeds to normal query
+ */
+HWTEST_F(BmsBundleKitServiceTest, QueryAllAbilityInfos_CrossUserNonSystemAppSkip_0100,
+    Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    SetSystemAppForTest(false);
+    SetVerifyCallingBundleSdkVersionForTest(true);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    Want want;
+    ElementName name;
+    name.SetAbilityName(ABILITY_NAME_TEST);
+    name.SetBundleName(BUNDLE_NAME_TEST);
+    want.SetElement(name);
+    std::vector<AbilityInfo> abilityInfos;
+    bool ret = hostImpl->QueryAllAbilityInfos(want, DEFAULT_USERID, abilityInfos);
+    SetNativeTokenTypeForTest(true);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, true);
+    EXPECT_EQ(ret, true);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
 }
 
 /**
