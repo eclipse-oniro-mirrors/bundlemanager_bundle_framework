@@ -541,6 +541,7 @@ ErrCode BaseBundleInstaller::InstallBundle(
     }
     if (result == ERR_OK) {
         OnSingletonChange(newInstallParam.GetKillProcess());
+        NotifyHapInstalledToExtension(dataMgr_, bundleName_, bundleType_, userId_);
     } else {
         RestoreHaps(bundlePaths, newInstallParam);
     }
@@ -680,6 +681,10 @@ ErrCode BaseBundleInstaller::InstallBundleByBundleName(
         }
     }
 
+    if (result == ERR_OK) {
+        NotifyHapInstalledToExtension(dataMgr_, originalName, bundleType_, userId_);
+    }
+
     SendBundleSystemEvent(
         bundleName,
         BundleEventType::INSTALL,
@@ -729,6 +734,10 @@ ErrCode BaseBundleInstaller::Recover(
             (void)NotifyAppSkillStatus(appSkillNotifyBundleName_, oldAppSkillNotifyItems_, newAppSkillNotifyItems_,
                 appSkillNotifyUserId_);
         }
+    }
+
+    if (result == ERR_OK) {
+        NotifyHapInstalledToExtension(dataMgr_, bundleName, bundleType_, userId_);
     }
 
     auto recoverInstallParam = installParam;
@@ -791,6 +800,9 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
     }
 
     if (result == ERR_OK) {
+        if (!isUninstalledFromBmsExtension) {
+            NotifyHapUninstalledToExtension(bundleName, userId_);
+        }
         UtdHandler::UninstallUtdAsync(bundleName, userId_);
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
         if (!installParam.isRemoveUser) {
@@ -1168,6 +1180,15 @@ ErrCode BaseBundleInstaller::UninstallBundle(
         // removal (last module / only user) is carried by the pre-DB deletes
         // inside RemoveBundle / RemoveBundleUserData. Best-effort (INV-3).
         HandleReconcileCache();
+    }
+
+    // Notify when the module uninstall removed the application (fully or for this user).
+    if (result == ERR_OK && !isUninstalledFromBmsExtension && InitDataMgr()) {
+        InnerBundleInfo info;
+        bool bundleExists = dataMgr_->QueryInnerBundleInfo(bundleName, info);
+        if (!bundleExists || !info.HasInnerBundleUserInfo(userId_)) {
+            NotifyHapUninstalledToExtension(bundleName, userId_);
+        }
     }
 
     SendBundleSystemEvent(bundleName, BundleEventType::UNINSTALL, installParam, sysEventInfo_.preBundleScene, result);
@@ -10517,6 +10538,35 @@ ErrCode BaseBundleInstaller::UninstallBundleFromBmsExtension(const std::string &
     LOG_E(BMS_TAG_INSTALLER, "uninstall bundle(%{public}s) from bms extension faile due to errcode %{public}d",
         bundleName.c_str(), ret);
     return ret;
+}
+
+void BaseBundleInstaller::NotifyHapInstalledToExtension(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::string &bundleName, BundleType bundleType, int32_t userId)
+{
+    // Notification scope contract: module uninstall (application still installed), orphan cleanup,
+    // clone/sandbox install, quick fix, SHARED and APP_SERVICE_FWK bundles are not notified.
+    if (bundleType == BundleType::SHARED || bundleType == BundleType::APP_SERVICE_FWK) {
+        return;
+    }
+    if (dataMgr == nullptr) {
+        LOG_NOFUNC_W(BMS_TAG_INSTALLER, "NotifyHapInstalledToExtension dataMgr is null, bundleName: %{public}s",
+            bundleName.c_str());
+        return;
+    }
+    BundleInfo bundleInfo;
+    if (!dataMgr->GetBundleInfo(bundleName, BundleFlag::GET_BUNDLE_DEFAULT, bundleInfo, userId)) {
+        LOG_NOFUNC_W(BMS_TAG_INSTALLER, "NotifyHapInstalledToExtension get bundle info failed, bundleName: %{public}s",
+            bundleName.c_str());
+        return;
+    }
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, userId);
+}
+
+void BaseBundleInstaller::NotifyHapUninstalledToExtension(const std::string &bundleName, int32_t userId)
+{
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    bmsExtensionDataMgr.NotifyHapUninstalled(bundleName, userId);
 }
 
 ErrCode BaseBundleInstaller::CheckBundleInBmsExtension(const std::string &bundleName, int32_t userId)

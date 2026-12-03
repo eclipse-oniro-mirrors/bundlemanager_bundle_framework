@@ -19,6 +19,7 @@
 #include "app_log_tag_wrapper.h"
 #include "bms_extension_data_mgr.h"
 #include "bms_extension_profile.h"
+#include "bundle_constants.h"
 #include "bundle_mgr_ext_register.h"
 #include "parameter.h"
 
@@ -911,6 +912,56 @@ ErrCode BmsExtensionDataMgr::CanOpenLink(const std::string &link, bool &canOpen)
     ErrCode ret = bundleMgrExtPtr->CanOpenLink(link, canOpen);
     if (ret != ERR_OK) {
         APP_LOGE("CanOpenLink in bms-extension failed");
+    }
+    return ret;
+}
+
+ErrCode BmsExtensionDataMgr::NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId)
+{
+    if (bundleInfo.name.empty() || userId < Constants::DEFAULT_USERID) {
+        LOG_NOFUNC_W(BMS_TAG_EXT, "NotifyHapInstalled skipped, invalid bundleName or userId: %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    if (Init() != ERR_OK || handler_ == nullptr) {
+        LOG_NOFUNC_W(BMS_TAG_EXT, "NotifyHapInstalled access bms-extension failed");
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    auto bundleMgrExtPtr =
+        BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+    if (bundleMgrExtPtr == nullptr) {
+        LOG_NOFUNC_E(BMS_TAG_EXT, "NotifyHapInstalled create class: %{public}s failed",
+            bmsExtension_.bmsExtensionBundleMgr.extensionName.c_str());
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    LOG_NOFUNC_I(BMS_TAG_EXT, "EXT NotifyHapInstalled -n %{public}s -u %{public}d", bundleInfo.name.c_str(), userId);
+    ErrCode ret = bundleMgrExtPtr->NotifyHapInstalled(bundleInfo, userId);
+    if (ret != ERR_OK) {
+        LOG_NOFUNC_E(BMS_TAG_EXT, "NotifyHapInstalled in bms-extension failed, ret:%{public}d", ret);
+    }
+    return ret;
+}
+
+ErrCode BmsExtensionDataMgr::NotifyHapUninstalled(const std::string &bundleName, int32_t userId)
+{
+    if (bundleName.empty() || userId < Constants::DEFAULT_USERID) {
+        LOG_NOFUNC_W(BMS_TAG_EXT, "NotifyHapUninstalled skipped, invalid bundleName or userId: %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    if (Init() != ERR_OK || handler_ == nullptr) {
+        LOG_NOFUNC_W(BMS_TAG_EXT, "NotifyHapUninstalled access bms-extension failed");
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    auto bundleMgrExtPtr =
+        BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+    if (bundleMgrExtPtr == nullptr) {
+        LOG_NOFUNC_E(BMS_TAG_EXT, "NotifyHapUninstalled create class: %{public}s failed",
+            bmsExtension_.bmsExtensionBundleMgr.extensionName.c_str());
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    LOG_NOFUNC_I(BMS_TAG_EXT, "EXT NotifyHapUninstalled -n %{public}s -u %{public}d", bundleName.c_str(), userId);
+    ErrCode ret = bundleMgrExtPtr->NotifyHapUninstalled(bundleName, userId);
+    if (ret != ERR_OK) {
+        LOG_NOFUNC_E(BMS_TAG_EXT, "NotifyHapUninstalled in bms-extension failed, ret:%{public}d", ret);
     }
     return ret;
 }

@@ -45,11 +45,14 @@
 #include "app_service_fwk/app_service_fwk_installer.h"
 #include "asset_dl_wrapper.h"
 #include "bms_extension_test_env.h"
+#include "bms_extension_data_mgr.h"
 #include "bundle_constants.h"
 #include "bundle_extractor.h"
 #include "bundle_info.h"
 #include "bundle_installer.h"
 #include "bundle_installer_host.h"
+#include "bundle_mgr_ext.h"
+#include "bundle_mgr_ext_register.h"
 #include "bundle_mgr_service.h"
 #include "bundle_multiuser_installer.h"
 #include "bundle_permission_mgr.h"
@@ -7779,6 +7782,537 @@ HWTEST_F(BmsBundleInstallerTest, CheckBundleInBmsExtension, Function | SmallTest
     UnInstallBundle(BUNDLE_BACKUP_NAME);
 }
 
+class MockBundleMgrExtForAppStatus : public BundleMgrExt {
+public:
+    bool CheckApiInfo(const BundleInfo& bundleInfo) override
+    {
+        return true;
+    }
+    ErrCode NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId) override
+    {
+        lastInstalledBundleName = bundleInfo.name;
+        lastInstalledUserId = userId;
+        installedCallCount++;
+        return installedRetCode;
+    }
+    ErrCode NotifyHapUninstalled(const std::string &bundleName, int32_t userId) override
+    {
+        lastUninstalledBundleName = bundleName;
+        lastUninstalledUserId = userId;
+        uninstalledCallCount++;
+        return uninstalledRetCode;
+    }
+
+    static void ResetCallCount()
+    {
+        installedCallCount = 0;
+        uninstalledCallCount = 0;
+        installedRetCode = ERR_OK;
+        uninstalledRetCode = ERR_OK;
+    }
+
+    static int32_t installedCallCount;
+    static int32_t uninstalledCallCount;
+    static ErrCode installedRetCode;
+    static ErrCode uninstalledRetCode;
+    static std::string lastInstalledBundleName;
+    static int32_t lastInstalledUserId;
+    static std::string lastUninstalledBundleName;
+    static int32_t lastUninstalledUserId;
+};
+int32_t MockBundleMgrExtForAppStatus::installedCallCount = 0;
+int32_t MockBundleMgrExtForAppStatus::uninstalledCallCount = 0;
+ErrCode MockBundleMgrExtForAppStatus::installedRetCode = ERR_OK;
+ErrCode MockBundleMgrExtForAppStatus::uninstalledRetCode = ERR_OK;
+std::string MockBundleMgrExtForAppStatus::lastInstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastInstalledUserId = Constants::INVALID_USERID;
+std::string MockBundleMgrExtForAppStatus::lastUninstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastUninstalledUserId = Constants::INVALID_USERID;
+
+const std::string APP_STATUS_EXT_NAME = "test_appstatus_ext";
+
+static void RegisterAppStatusExtension()
+{
+    BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(APP_STATUS_EXT_NAME,
+        []() -> std::shared_ptr<BundleMgrExt> {
+            return std::make_shared<MockBundleMgrExtForAppStatus>();
+        });
+}
+
+/**
+ * @tc.number: NotifyHapInstalledToExtension_0100
+ * @tc.name: test NotifyHapInstalled with empty bundleName
+ * @tc.desc: 1.extension registered + empty bundleName in BundleInfo → guard, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapInstalledToExtension_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapInstalledToExtension_0200
+ * @tc.name: test NotifyHapInstalled with invalid userId
+ * @tc.desc: 1.extension registered + INVALID_USERID → guard, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapInstalledToExtension_0200, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bundleInfo.name = BUNDLE_NAME;
+    bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, Constants::INVALID_USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapInstalledToExtension_0300
+ * @tc.name: test NotifyHapInstalled success
+ * @tc.desc: 1.extension registered → NotifyHapInstalled called with expected bundleName and userId
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapInstalledToExtension_0300, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bundleInfo.name = BUNDLE_NAME;
+    ErrCode ret = bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledBundleName, BUNDLE_NAME);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledUserId, USERID);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapInstalledToExtension_0400
+ * @tc.name: test NotifyHapInstalled with unregistered extension name
+ * @tc.desc: 1.handler set + extension name not registered → GetBundleMgrExt returns nullptr, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapInstalledToExtension_0400, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = "test_appstatus_ext_not_registered";
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bundleInfo.name = BUNDLE_NAME;
+    ErrCode ret = bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_NE(ret, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapUninstalledToExtension_0100
+ * @tc.name: test NotifyHapUninstalledToExtension with empty bundleName
+ * @tc.desc: 1.extension registered + empty bundleName → guard, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapUninstalledToExtension_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BaseBundleInstaller installer;
+    BaseBundleInstaller::NotifyHapUninstalledToExtension("", USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapUninstalledToExtension_0200
+ * @tc.name: test NotifyHapUninstalledToExtension with invalid userId
+ * @tc.desc: 1.extension registered + INVALID_USERID → guard, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapUninstalledToExtension_0200, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BaseBundleInstaller installer;
+    BaseBundleInstaller::NotifyHapUninstalledToExtension(BUNDLE_NAME, Constants::INVALID_USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapUninstalledToExtension_0300
+ * @tc.name: test NotifyHapUninstalledToExtension success
+ * @tc.desc: 1.extension registered → NotifyHapUninstalled called with expected bundleName and userId
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapUninstalledToExtension_0300, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BaseBundleInstaller installer;
+    BaseBundleInstaller::NotifyHapUninstalledToExtension(BUNDLE_NAME, USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledBundleName, BUNDLE_NAME);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledUserId, USERID);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapUninstalledToExtension_0400
+ * @tc.name: test NotifyHapUninstalledToExtension with unregistered extension name
+ * @tc.desc: 1.handler set + extension name not registered → GetBundleMgrExt returns nullptr, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapUninstalledToExtension_0400, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = "test_appstatus_ext_not_registered";
+
+    BaseBundleInstaller installer;
+    BaseBundleInstaller::NotifyHapUninstalledToExtension(BUNDLE_NAME, USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    ErrCode ret = bmsExtensionDataMgr.NotifyHapUninstalled(BUNDLE_NAME, USERID);
+    EXPECT_NE(ret, ERR_OK);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapInstalledToExtension_0500
+ * @tc.name: test NotifyHapInstalledToExtension with gated bundle type and null dataMgr
+ * @tc.desc: 1.extension registered + bundleType is SHARED/APP_SERVICE_FWK → type gate, no extension call;
+ *           2.valid bundleType + null dataMgr → guard, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapInstalledToExtension_0500, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BaseBundleInstaller::NotifyHapInstalledToExtension(nullptr, BUNDLE_NAME, BundleType::SHARED, USERID);
+    BaseBundleInstaller::NotifyHapInstalledToExtension(nullptr, BUNDLE_NAME, BundleType::APP_SERVICE_FWK, USERID);
+    BaseBundleInstaller::NotifyHapInstalledToExtension(nullptr, BUNDLE_NAME, BundleType::APP, USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyAppStatus_GetInfoFailDegrade_0100
+ * @tc.name: test NotifyHapInstalledToExtension with bundle info fetch failure
+ * @tc.desc: 1.extension registered + bundleName not in dataMgr → GetBundleInfo fails → skip, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyAppStatus_GetInfoFailDegrade_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    auto dataMgr = GetBundleDataMgr();
+    EXPECT_NE(dataMgr, nullptr);
+    BaseBundleInstaller::NotifyHapInstalledToExtension(dataMgr, "com.example.not.installed.bundle",
+        BundleType::APP, USERID);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapExt_HandlerNull_0100
+ * @tc.name: test NotifyHapInstalled/NotifyHapUninstalled without extension handler
+ * @tc.desc: 1.extension not loaded (handler_ is null) → Init fails, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapExt_HandlerNull_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = nullptr;
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bundleInfo.name = BUNDLE_NAME;
+    ErrCode installRet = bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_EQ(installRet, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    ErrCode uninstallRet = bmsExtensionDataMgr.NotifyHapUninstalled(BUNDLE_NAME, USERID);
+    EXPECT_EQ(uninstallRet, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyHapExt_ExtFail_0100
+ * @tc.name: test NotifyHapInstalled/NotifyHapUninstalled propagate extension result
+ * @tc.desc: 1.extension returns success → ret is ERR_OK;
+ *           2.extension returns failure → ret is propagated to caller, call still counted
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyHapExt_ExtFail_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    BmsExtensionDataMgr bmsExtensionDataMgr;
+    BundleInfo bundleInfo;
+    bundleInfo.name = BUNDLE_NAME;
+    ErrCode installOk = bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_EQ(installOk, ERR_OK);
+    ErrCode uninstallOk = bmsExtensionDataMgr.NotifyHapUninstalled(BUNDLE_NAME, USERID);
+    EXPECT_EQ(uninstallOk, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 1);
+
+    MockBundleMgrExtForAppStatus::installedRetCode = ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    MockBundleMgrExtForAppStatus::uninstalledRetCode = ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    ErrCode installFail = bmsExtensionDataMgr.NotifyHapInstalled(bundleInfo, USERID);
+    EXPECT_EQ(installFail, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    ErrCode uninstallFail = bmsExtensionDataMgr.NotifyHapUninstalled(BUNDLE_NAME, USERID);
+    EXPECT_EQ(uninstallFail, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 2);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 2);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyAppStatus_InstallByName_Shared_0100
+ * @tc.name: test InstallBundleByBundleName of shared bundle notifies nothing
+ * @tc.desc: 1.inject SHARED bundle info → install by bundle name returns ERR_OK;
+ *           2.notification is gated by bundle type, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyAppStatus_InstallByName_Shared_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    const std::string sharedBundleName = "com.example.notify.byname";
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::INSTALL_START));
+    InnerBundleInfo innerBundleInfo;
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = sharedBundleName;
+    applicationInfo.bundleType = BundleType::SHARED;
+    innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo(sharedBundleName, innerBundleInfo));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::INSTALL_SUCCESS));
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    installer.bundleName_ = sharedBundleName;
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.needSendEvent = false;
+    ErrCode result = installer.InstallBundleByBundleName(sharedBundleName, installParam);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::UNINSTALL_START);
+    dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::UNINSTALL_SUCCESS);
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyAppStatus_Recover_Shared_0100
+ * @tc.name: test Recover of shared bundle notifies nothing
+ * @tc.desc: 1.inject SHARED bundle info → recover returns ERR_OK;
+ *           2.notification is gated by bundle type, no extension call
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyAppStatus_Recover_Shared_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    const std::string sharedBundleName = "com.example.notify.recover";
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::INSTALL_START));
+    InnerBundleInfo innerBundleInfo;
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = sharedBundleName;
+    applicationInfo.bundleType = BundleType::SHARED;
+    innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo(sharedBundleName, innerBundleInfo));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::INSTALL_SUCCESS));
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    installer.bundleName_ = sharedBundleName;
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.needSendEvent = false;
+    ErrCode result = installer.Recover(sharedBundleName, installParam);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 0);
+
+    dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::UNINSTALL_START);
+    dataMgr->UpdateBundleInstallState(sharedBundleName, InstallState::UNINSTALL_SUCCESS);
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+
+/**
+ * @tc.number: NotifyAppStatusFlow_0100
+ * @tc.name: test real install/update/uninstall flow notifies extension
+ * @tc.desc: 1.install entry hap and update feature hap → NotifyHapInstalled notified twice;
+ *           2.full bundle uninstall → NotifyHapUninstalled notified once with expected args
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyAppStatusFlow_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    std::string bundlePath = RESOURCE_ROOT_PATH + ATOMIC_ENTRY_V1_HAP;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    bundlePath = RESOURCE_ROOT_PATH + ATOMIC_FEATURE_V2_HAP;
+    installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 2);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledBundleName, VERSION_UPDATE_BUNDLE_NAME);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledUserId, USERID);
+
+    ErrCode uninstallResult = UnInstallBundle(VERSION_UPDATE_BUNDLE_NAME);
+    EXPECT_EQ(uninstallResult, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledBundleName, VERSION_UPDATE_BUNDLE_NAME);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledUserId, USERID);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
+
+/**
+ * @tc.number: NotifyAppStatus_LastModuleUninstall_0100
+ * @tc.name: last module uninstall removes whole bundle and notifies extension
+ * @tc.desc: 1.install single-module bundle; 2.uninstall the only module → whole bundle removed;
+ *           3.NotifyHapUninstalled fired exactly once
+*/
+HWTEST_F(BmsBundleInstallerTest, NotifyAppStatus_LastModuleUninstall_0100, Function | SmallTest | Level0)
+{
+    RegisterAppStatusExtension();
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    std::string bundlePath = RESOURCE_ROOT_PATH + ATOMIC_ENTRY_V1_HAP;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+
+    auto dataMgr = GetBundleDataMgr();
+    EXPECT_NE(dataMgr, nullptr);
+    std::vector<std::string> moduleNames;
+    dataMgr->GetBundleModuleNames(VERSION_UPDATE_BUNDLE_NAME, moduleNames);
+    EXPECT_EQ(moduleNames.size(), 1);
+
+    auto installer = bundleMgrService_->GetBundleInstaller();
+    EXPECT_NE(installer, nullptr);
+    sptr<MockStatusReceiver> receiver = new (std::nothrow) MockStatusReceiver();
+    EXPECT_NE(receiver, nullptr);
+    InstallParam installParam;
+    installParam.userId = USERID;
+    bool sendResult = installer->Uninstall(VERSION_UPDATE_BUNDLE_NAME, moduleNames[0], installParam, receiver);
+    EXPECT_TRUE(sendResult);
+    EXPECT_EQ(receiver->GetResultCode(), ERR_OK);
+    // The only module uninstall removes the whole bundle: NotifyHapUninstalled must fire once.
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledBundleName, VERSION_UPDATE_BUNDLE_NAME);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastUninstalledUserId, USERID);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+}
 /**
  * @tc.number: UpdateHapToken_0100
  * @tc.name: test UpdateHapToken

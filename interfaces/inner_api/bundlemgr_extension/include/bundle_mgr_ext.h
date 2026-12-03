@@ -260,6 +260,15 @@ public:
     {
         return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
     }
+    // Notifies the extension of an app install or uninstall result for the given user.
+    virtual ErrCode NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId)
+    {
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    virtual ErrCode NotifyHapUninstalled(const std::string &bundleName, int32_t userId)
+    {
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
 };
 } // AppExecFwk
 } // OHOS
