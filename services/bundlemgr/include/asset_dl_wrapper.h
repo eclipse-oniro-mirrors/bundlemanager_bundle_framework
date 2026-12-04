@@ -51,10 +51,12 @@ struct AssetOldAppIdList {
 using AssetUpdateAppIdFunc = int32_t (*)(const char *newAppId, const AssetOldAppIdList *oldAppIds,
     int32_t userId, const char *bundleName, int32_t appIndex);
 
-// Loads the asset dl operator per call and closes it right after: an appId
-// change is rare, so the reload cost is irrelevant, and nothing stays mapped
-// between notifications. This requires the operator so to stay dlclose-safe:
-// no self-owned threads, no registered callbacks, no state surviving the call.
+// Loads the asset dl operator per call and closes the handle right after:
+// an appId change is rare, so the reload cost is irrelevant. The load uses
+// RTLD_NODELETE, so the code stays mapped after dlclose: the operator so is
+// still expected to stay dlclose-safe (no self-owned threads, no registered
+// callbacks, no state surviving the call), but a contract violation now
+// leaks pages instead of executing unmapped code in this process.
 class AssetDlWrapper {
 public:
     static AssetDlWrapper &GetInstance();

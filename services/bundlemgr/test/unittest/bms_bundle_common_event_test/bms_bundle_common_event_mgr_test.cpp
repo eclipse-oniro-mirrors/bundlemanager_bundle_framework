@@ -64,6 +64,10 @@ thread_local int32_t g_uninstalledPublishCount = 0;
 thread_local bool g_capturePackageRemovedPublish = false;
 thread_local EventFwk::CommonEventData g_publishedPackageRemovedEvent;
 thread_local int32_t g_packageRemovedPublishCount = 0;
+// Sandbox install/uninstall events also use the two-argument PublishCommonEvent.
+thread_local bool g_captureSandboxPublish = false;
+thread_local EventFwk::CommonEventData g_publishedSandboxEvent;
+thread_local int32_t g_sandboxPublishCount = 0;
 }  // namespace
 
 // Preserve the original publish path unless a new test explicitly enables capture.
@@ -71,6 +75,13 @@ namespace EventFwk {
 bool CommonEventManager::PublishCommonEvent(const CommonEventData &data,
     const CommonEventPublishInfo &publishInfo)
 {
+    if (g_captureSandboxPublish &&
+        (data.GetWant().GetAction() == COMMON_EVENT_SANDBOX_PACKAGE_REMOVED ||
+            data.GetWant().GetAction() == COMMON_EVENT_SANDBOX_PACKAGE_ADDED)) {
+        g_publishedSandboxEvent = data;
+        ++g_sandboxPublishCount;
+        return true;
+    }
     if (!g_captureUninstalledPublish || data.GetWant().GetAction() != UNINSTALLED_DATA_CLEARED_ACTION) {
         return NewPublishCommonEvent(data, publishInfo) == ERR_OK;
     }
@@ -822,6 +833,70 @@ HWTEST_F(BmsBundleCommonEventMgrTest, NotifyBundleStatus_PackageRemovedOldAppIds
     eventMgr_->NotifyBundleStatus(installResult, nullptr);
     EXPECT_EQ(g_packageRemovedPublishCount, 2);
     want = g_publishedPackageRemovedEvent.GetWant();
+    EXPECT_FALSE(want.HasParameter("oldAppIds"));
+}
+
+/**
+ * @tc.number: NotifySandboxAppStatus_OldAppIds_001
+ * @tc.name: test NotifySandboxAppStatus uninstall carries oldAppIds
+ * @tc.desc: 1.a SANDBOX_PACKAGE_REMOVED event carries the record's oldAppIds
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifySandboxAppStatus_OldAppIds_001, TestSize.Level1)
+{
+    g_captureSandboxPublish = true;
+    ScopeGuard restorePublish([] { g_captureSandboxPublish = false; });
+    g_sandboxPublishCount = 0;
+
+    InnerBundleInfo info;
+    info.AddOldAppId("appId1");
+    info.AddOldAppId("appId2");
+    eventMgr_->NotifySandboxAppStatus(info, 20000004, TEST_USER_ID, SandboxInstallType::UNINSTALL);
+
+    EXPECT_EQ(g_sandboxPublishCount, 1);
+    auto want = g_publishedSandboxEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), COMMON_EVENT_SANDBOX_PACKAGE_REMOVED);
+    EXPECT_TRUE(want.HasParameter("oldAppIds"));
+    EXPECT_EQ(want.GetStringArrayParam("oldAppIds"), std::vector<std::string>({"appId1", "appId2"}));
+}
+
+/**
+ * @tc.number: NotifySandboxAppStatus_OldAppIds_002
+ * @tc.name: test NotifySandboxAppStatus uninstall without oldAppIds
+ * @tc.desc: 1.a record without an appId history keeps the oldAppIds key absent
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifySandboxAppStatus_OldAppIds_002, TestSize.Level1)
+{
+    g_captureSandboxPublish = true;
+    ScopeGuard restorePublish([] { g_captureSandboxPublish = false; });
+    g_sandboxPublishCount = 0;
+
+    InnerBundleInfo info;
+    eventMgr_->NotifySandboxAppStatus(info, 20000005, TEST_USER_ID, SandboxInstallType::UNINSTALL);
+
+    EXPECT_EQ(g_sandboxPublishCount, 1);
+    auto want = g_publishedSandboxEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), COMMON_EVENT_SANDBOX_PACKAGE_REMOVED);
+    EXPECT_FALSE(want.HasParameter("oldAppIds"));
+}
+
+/**
+ * @tc.number: NotifySandboxAppStatus_OldAppIds_003
+ * @tc.name: test NotifySandboxAppStatus install does not carry oldAppIds
+ * @tc.desc: 1.a SANDBOX_PACKAGE_ADDED event keeps the oldAppIds key absent even with history
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifySandboxAppStatus_OldAppIds_003, TestSize.Level1)
+{
+    g_captureSandboxPublish = true;
+    ScopeGuard restorePublish([] { g_captureSandboxPublish = false; });
+    g_sandboxPublishCount = 0;
+
+    InnerBundleInfo info;
+    info.AddOldAppId("appId1");
+    eventMgr_->NotifySandboxAppStatus(info, 20000006, TEST_USER_ID, SandboxInstallType::INSTALL);
+
+    EXPECT_EQ(g_sandboxPublishCount, 1);
+    auto want = g_publishedSandboxEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), COMMON_EVENT_SANDBOX_PACKAGE_ADDED);
     EXPECT_FALSE(want.HasParameter("oldAppIds"));
 }
 

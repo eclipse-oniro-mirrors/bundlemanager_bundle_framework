@@ -25,6 +25,10 @@ namespace {
 constexpr const char* ASSET_DL_OPERATOR_SO_PATH64 = "/system/lib64/libasset_dl_operator.dylib.so";
 constexpr const char* ASSET_DL_OPERATOR_SO_PATH = "/system/lib/libasset_dl_operator.dylib.so";
 constexpr const char* ASSET_UPDATE_APP_ID_SYMBOL = "AssetUpdateAppId";
+// RTLD_NODELETE keeps the mapping after dlclose: the operator so is trusted
+// to be dlclose-safe, but a future revision violating that contract (a
+// leftover thread or callback) must not run unmapped code in this process.
+constexpr int ASSET_DLOPEN_FLAGS = RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE;
 }  // namespace
 
 AssetDlWrapper &AssetDlWrapper::GetInstance()
@@ -60,20 +64,23 @@ int32_t __attribute__((no_sanitize("cfi"))) AssetDlWrapper::UpdateAppId(
         injected = updateAppIdFunc_;
     }
     if (injected != nullptr) {
+        LOG_I(BMS_TAG_INSTALLER, "injected call, bundle:%{public}s, "
+            "userId:%{public}d, appIndex:%{public}d, oldAppIds Count:%{public}zu, newAppId:%{private}s",
+            bundleName.c_str(), userId, appIndex, oldAppIds.size(), newAppId.c_str());
         return injected(newAppId.c_str(), oldAppIdsArg, userId, bundleName.c_str(), appIndex);
     }
     // Production resolution. The whole load-call-close cycle runs under the
-    // mutex: concurrent notifications are rare, and serializing them keeps
-    // the mapping alive exactly across its own call. The so comes with the
-    // asset component, which not every product ships. Consume dlerror() at
-    // each failure: musl frees the buffer once the next error is set, so do
-    // not keep the pointer across dlopen calls.
+    // mutex: notifications are rare and the operator gives no thread-safety
+    // promise, so they are serialized. The so comes with the asset component,
+    // which not every product ships. Consume dlerror() at each failure: musl
+    // frees the buffer once the next error is set, so do not keep the pointer
+    // across dlopen calls.
     std::lock_guard<std::mutex> lock(mutex_);
-    void *handle = dlopen(ASSET_DL_OPERATOR_SO_PATH64, RTLD_NOW | RTLD_LOCAL);
+    void *handle = dlopen(ASSET_DL_OPERATOR_SO_PATH64, ASSET_DLOPEN_FLAGS);
     if (handle == nullptr) {
         LOG_W(BMS_TAG_INSTALLER, "dlopen %{public}s failed: %{public}s",
             ASSET_DL_OPERATOR_SO_PATH64, dlerror());
-        handle = dlopen(ASSET_DL_OPERATOR_SO_PATH, RTLD_NOW | RTLD_LOCAL);
+        handle = dlopen(ASSET_DL_OPERATOR_SO_PATH, ASSET_DLOPEN_FLAGS);
     }
     if (handle == nullptr) {
         LOG_E(BMS_TAG_INSTALLER, "dlopen %{public}s failed: %{public}s",
@@ -89,7 +96,7 @@ int32_t __attribute__((no_sanitize("cfi"))) AssetDlWrapper::UpdateAppId(
     }
     AssetUpdateAppIdFunc func = reinterpret_cast<AssetUpdateAppIdFunc>(symbol);
     int32_t ret = func(newAppId.c_str(), oldAppIdsArg, userId, bundleName.c_str(), appIndex);
-    LOG_D(BMS_TAG_INSTALLER,
+    LOG_I(BMS_TAG_INSTALLER,
         "asset dl operator call finished, ret:%{public}d, bundle:%{public}s, "
         "userId:%{public}d, appIndex:%{public}d, oldAppIds Count:%{public}zu, newAppId:%{private}s",
         ret, bundleName.c_str(), userId, appIndex, oldAppIds.size(), newAppId.c_str());

@@ -387,6 +387,13 @@ ErrCode BundleCommonEventMgr::NotifySandboxAppStatus(const InnerBundleInfo &info
     want.SetParam(SANDBOX_APP_INDEX, info.GetAppIndex());
     want.SetParam(ACCESS_TOKEN_ID, static_cast<int32_t>(info.GetAccessTokenId(userId)));
     want.SetParam(APP_ID, info.GetAppId());
+    // Keep the parameter absent when there are no old appIds, matching PACKAGE_REMOVED.
+    if (type == SandboxInstallType::UNINSTALL) {
+        std::vector<std::string> oldAppIds = info.GetOldAppIds();
+        if (!oldAppIds.empty()) {
+            want.SetParam(OLD_APP_IDS, oldAppIds);
+        }
+    }
     EventFwk::CommonEventData commonData { want };
     EventFwk::CommonEventPublishInfo publishInfo;
     std::vector<std::string> permissionVec { Constants::LISTEN_BUNDLE_CHANGE };

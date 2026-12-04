@@ -16,6 +16,8 @@
 #define private public
 #include "asset_dl_wrapper.h"
 
+#include <dlfcn.h>
+
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -70,13 +72,14 @@ void ResetMock(int32_t ret)
 // The operator so comes with the asset component, which not every image
 // ships (full standard images do, trimmed products do not). Probe the same
 // paths the wrapper dlopens so cases below can accept the outcome of either.
+constexpr const char *ASSET_OPERATOR_SO_PATHS[] = {
+    "/system/lib64/libasset_dl_operator.dylib.so",
+    "/system/lib/libasset_dl_operator.dylib.so",
+};
+
 bool IsAssetOperatorSoShipped()
 {
-    constexpr const char *paths[] = {
-        "/system/lib64/libasset_dl_operator.dylib.so",
-        "/system/lib/libasset_dl_operator.dylib.so",
-    };
-    for (const char *path : paths) {
+    for (const char *path : ASSET_OPERATOR_SO_PATHS) {
         if (access(path, F_OK) == 0) {
             return true;
         }
@@ -183,4 +186,35 @@ HWTEST_F(BmsAssetDlWrapperTest, AssetDlWrapper_UpdateAppId_0400, Function | Smal
     int32_t ret = wrapper.UpdateAppId("newAppId", oldAppIds, 100, "com.test.app", 0);
     EXPECT_NE(ret, 7);
     EXPECT_EQ(g_mockCalls.size(), static_cast<size_t>(0));
+}
+
+/**
+ * @tc.number: AssetDlWrapper_UpdateAppId_0500
+ * @tc.name: test the operator so stays mapped after the wrapper's dlclose
+ * @tc.desc: 1.the wrapper loads the operator with RTLD_NODELETE, so the
+ *           mapping survives the internal dlclose: an RTLD_NOLOAD probe
+ *           must return the existing handle instead of failing
+ */
+HWTEST_F(BmsAssetDlWrapperTest, AssetDlWrapper_UpdateAppId_0500, Function | SmallTest | Level0)
+{
+    if (!IsAssetOperatorSoShipped()) {
+        // Trimmed image: the wrapper never dlopens anything, so there is no
+        // mapping whose survival this case could assert.
+        return;
+    }
+    auto &wrapper = AssetDlWrapper::GetInstance();
+    std::vector<std::string> oldAppIds {"oldAppId"};
+    int32_t ret = wrapper.UpdateAppId("newAppId", oldAppIds, 100, "com.test.app", 0);
+    EXPECT_NE(ret, ERR_ASSET_SO_LOAD_FAILED);
+    // The wrapper dlclosed its handle inside the call above, so this no-load
+    // probe succeeds only because the mapping was kept with RTLD_NODELETE.
+    bool stillMapped = false;
+    for (const char *path : ASSET_OPERATOR_SO_PATHS) {
+        void *probe = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+        if (probe != nullptr) {
+            dlclose(probe);
+            stillMapped = true;
+        }
+    }
+    EXPECT_TRUE(stillMapped);
 }
