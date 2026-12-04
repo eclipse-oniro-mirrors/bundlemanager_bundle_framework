@@ -12,6 +12,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include "app_log_wrapper.h"
 #include "zip_utils.h"
 
 #include <regex>
@@ -38,6 +39,7 @@ void PostTask(const InnerEvent::Callback &callback)
         g_handler = std::make_shared<EventHandler>(runner);
     }
     g_handler->PostTask(callback);
+    APP_LOGI_NOFUNC("ZlibDiag ZipTask posted to ZipThread");
 }
 
 struct tm GetCurrentSystemTime(void)

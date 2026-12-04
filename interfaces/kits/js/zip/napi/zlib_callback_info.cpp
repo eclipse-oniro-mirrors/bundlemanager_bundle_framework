@@ -34,6 +34,7 @@ void HandleEnvCleanup(void *data)
 {
     APP_LOGI_NOFUNC("on hook %{public}d", data == nullptr);
     std::lock_guard<std::mutex> callbackLock(callbackMutex);
+    APP_LOGI_NOFUNC("ZlibDiag HandleEnvCleanup got callbackMutex");
     auto it = callbackInfos.find(data);
     if (it == callbackInfos.end()) {
         APP_LOGI_NOFUNC("ZlibCallbackInfo destroyed");
@@ -51,6 +52,7 @@ ZlibCallbackInfo::ZlibCallbackInfo(napi_env env, napi_ref callback, napi_deferre
     napi_status status = napi_add_env_cleanup_hook(env_, HandleEnvCleanup, this);
     APP_LOGI_NOFUNC("add hook %{public}d", status);
     std::lock_guard<std::mutex> callbackLock(callbackMutex);
+    APP_LOGI_NOFUNC("ZlibDiag ctor got callbackMutex");
     callbackInfos.insert(this);
 }
 
@@ -122,6 +124,7 @@ void ZlibCallbackInfo::OnZipUnZipFinish(ErrCode result, const std::string &detai
 {
     APP_LOGI_NOFUNC("finish %{public}d", result);
     std::lock_guard<std::mutex> lock(validMutex_);
+    APP_LOGI_NOFUNC("ZlibDiag finish got validMutex");
     if (!valid_) {
         APP_LOGE("module exported object is invalid");
         return;
