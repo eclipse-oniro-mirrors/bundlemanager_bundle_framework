@@ -62,6 +62,7 @@ std::unique_ptr<Ace::Napi::DrawableDescriptor> BundleResourceDrawableUtilsNative
         backgroundPtr[index] = background[index];
     }
     std::unique_ptr<uint8_t[]> jsonBuf;
+    std::lock_guard<std::mutex> lock(resMutex_);
     std::string themeMask = (resourceManager_ == nullptr) ? "" : resourceManager_->GetThemeMask();
 
     std::pair<std::unique_ptr<uint8_t[]>, size_t> foregroundPair;
