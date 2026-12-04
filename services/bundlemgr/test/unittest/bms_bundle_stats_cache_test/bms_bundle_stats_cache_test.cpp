@@ -629,4 +629,128 @@ HWTEST_F(BmsBundleStatsCacheTest, BundleStatsCacheMgr_MergeAndWriteCache_0200, F
     EXPECT_EQ(got.scanTime, 222);         // always the newest
 }
 
+/**
+ * @tc.number: BundleStatsCacheRdb_DeleteBundleForUser_0100
+ * @tc.name: DeleteBundleForUser removes only that bundle's rows of that user
+ * @tc.desc: 1. write one bundle's rows under two users and another bundle's row
+ *           2. DeleteBundleForUser removes only the (bundleName, userId) rows
+ *           3. rows of other users and other bundles stay untouched
+ *           4. an empty bundleName or a negative userId is rejected
+ */
+HWTEST_F(BmsBundleStatsCacheTest, BundleStatsCacheRdb_DeleteBundleForUser_0100, Function | SmallTest | Level0)
+{
+    BundleStatsCacheRdb rdb;
+    BundleStatsCacheData data;
+    data.uid = 100;
+    data.scanTime = 111;
+    const std::string nameA = "com.example.stats.delete.foruser.a";
+    const std::string nameB = "com.example.stats.delete.foruser.b";
+    const int32_t otherUserId = TEST_USER_ID + 1;
+    ASSERT_TRUE(rdb.UpsertCache(nameA, TEST_USER_ID, 0, data));
+    ASSERT_TRUE(rdb.UpsertCache(nameA, otherUserId, 0, data));
+    ASSERT_TRUE(rdb.UpsertCache(nameB, TEST_USER_ID, 0, data));
+
+    EXPECT_TRUE(rdb.DeleteBundleForUser(nameA, TEST_USER_ID));
+
+    BundleStatsCacheData got;
+    EXPECT_FALSE(rdb.GetCacheData(nameA, TEST_USER_ID, 0, got));
+    EXPECT_TRUE(rdb.GetCacheData(nameA, otherUserId, 0, got));
+    EXPECT_TRUE(rdb.GetCacheData(nameB, TEST_USER_ID, 0, got));
+
+    EXPECT_FALSE(rdb.DeleteBundleForUser("", TEST_USER_ID));
+    EXPECT_FALSE(rdb.DeleteBundleForUser(nameA, -1));
+
+    rdb.DeleteBundle(nameA);
+    rdb.DeleteBundle(nameB);
+    rdb.DeleteUser(otherUserId);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_OnBundleUserRemoved_0100
+ * @tc.name: OnBundleUserRemoved removes only that user's rows of that bundle
+ * @tc.desc: 1. write one bundle's rows under two users and another bundle's row
+ *           2. OnBundleUserRemoved drops only the (bundleName, userId) entries
+ */
+HWTEST_F(BmsBundleStatsCacheTest, BundleStatsCacheMgr_OnBundleUserRemoved_0100, Function | SmallTest | Level0)
+{
+    const std::string nameA = "com.example.stats.uninstall.user.a";
+    const std::string nameB = "com.example.stats.uninstall.user.b";
+    const int32_t otherUserId = TEST_USER_ID + 1;
+    BundleStatsCacheData write;
+    write.uid = 100;
+    write.scanTime = 111;
+    BundleStatsCacheMgr::MergeAndWriteCache(nameA, TEST_USER_ID, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(nameA, otherUserId, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(nameB, TEST_USER_ID, 0, write);
+
+    BundleStatsCacheMgr::OnBundleUserRemoved(nameA, TEST_USER_ID);
+
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(nameA, TEST_USER_ID, 0, got));
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(nameA, otherUserId, 0, got));
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(nameB, TEST_USER_ID, 0, got));
+
+    BundleStatsCacheMgr::OnBundleUninstalled(nameA);
+    BundleStatsCacheMgr::OnBundleUninstalled(nameB);
+    BundleStatsCacheMgr::OnUserRemoved(otherUserId);
+}
+
+/**
+ * @tc.number: BundleStatsCacheRdb_DeleteBundleForUser_0200
+ * @tc.name: the three-key DeleteBundleForUser removes only that appIndex row
+ * @tc.desc: 1. write one bundle's rows under two appIndexes and two users
+ *           2. the (bundleName, userId, appIndex) delete removes only that
+ *              exact row
+ *           3. a negative appIndex is rejected
+ */
+HWTEST_F(BmsBundleStatsCacheTest, BundleStatsCacheRdb_DeleteBundleForUser_0200, Function | SmallTest | Level0)
+{
+    BundleStatsCacheRdb rdb;
+    BundleStatsCacheData data;
+    data.uid = 100;
+    data.scanTime = 111;
+    const std::string nameA = "com.example.stats.delete.foruser.index.a";
+    const int32_t otherUserId = TEST_USER_ID + 1;
+    ASSERT_TRUE(rdb.UpsertCache(nameA, TEST_USER_ID, 0, data));
+    ASSERT_TRUE(rdb.UpsertCache(nameA, TEST_USER_ID, 1, data));
+    ASSERT_TRUE(rdb.UpsertCache(nameA, otherUserId, 1, data));
+
+    EXPECT_TRUE(rdb.DeleteBundleForUser(nameA, TEST_USER_ID, 1));
+
+    BundleStatsCacheData got;
+    EXPECT_FALSE(rdb.GetCacheData(nameA, TEST_USER_ID, 1, got));
+    EXPECT_TRUE(rdb.GetCacheData(nameA, TEST_USER_ID, 0, got));
+    EXPECT_TRUE(rdb.GetCacheData(nameA, otherUserId, 1, got));
+
+    EXPECT_FALSE(rdb.DeleteBundleForUser(nameA, TEST_USER_ID, -1));
+
+    rdb.DeleteBundle(nameA);
+    rdb.DeleteUser(otherUserId);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_OnBundleAppIndexRemoved_0100
+ * @tc.name: OnBundleAppIndexRemoved removes only that appIndex row
+ * @tc.desc: 1. write one bundle's rows under two appIndexes
+ *           2. OnBundleAppIndexRemoved drops only the (bundle, user,
+ *              appIndex) entry of the removed clone
+ */
+HWTEST_F(BmsBundleStatsCacheTest, BundleStatsCacheMgr_OnBundleAppIndexRemoved_0100, Function | SmallTest | Level0)
+{
+    const std::string nameA = "com.example.stats.uninstall.appindex.a";
+    BundleStatsCacheData write;
+    write.uid = 100;
+    write.scanTime = 111;
+    BundleStatsCacheMgr::MergeAndWriteCache(nameA, TEST_USER_ID, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(nameA, TEST_USER_ID, 1, write);
+
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(nameA, TEST_USER_ID, 1);
+
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(nameA, TEST_USER_ID, 1, got));
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(nameA, TEST_USER_ID, 0, got));
+
+    BundleStatsCacheMgr::OnBundleUninstalled(nameA);
+}
+
 } // namespace OHOS

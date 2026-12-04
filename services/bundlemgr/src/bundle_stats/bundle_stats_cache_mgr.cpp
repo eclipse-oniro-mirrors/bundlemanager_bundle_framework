@@ -277,6 +277,17 @@ void BundleStatsCacheMgr::OnUserRemoved(int32_t userId)
     GetRdb()->DeleteUser(userId);
 }
 
+void BundleStatsCacheMgr::OnBundleUserRemoved(const std::string &bundleName, int32_t userId)
+{
+    GetRdb()->DeleteBundleForUser(bundleName, userId);
+}
+
+void BundleStatsCacheMgr::OnBundleAppIndexRemoved(const std::string &bundleName, int32_t userId,
+    int32_t appIndex)
+{
+    GetRdb()->DeleteBundleForUser(bundleName, userId, appIndex);
+}
+
 bool BundleStatsCacheMgr::ShouldWriteCache(int32_t uid, int32_t userId)
 {
     if (!IsCacheEnabled()) {

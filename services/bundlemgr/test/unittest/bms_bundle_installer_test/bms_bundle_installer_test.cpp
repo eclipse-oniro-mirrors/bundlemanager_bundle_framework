@@ -911,6 +911,9 @@ void BmsBundleInstallerTest::TearDown()
     OHOS::ForceRemoveDirectory(BUNDLE_LIBRARY_PATH_DIR);
     // Never leak the LinkDedupedSo mock knobs into the next test.
     ResetLinkDedupedSoStateForTest();
+    // Never leak the force-scan gate switch: an aborted case would otherwise
+    // loosen the read/write gates of every later case.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
 }
 
 void BmsBundleInstallerTest::CheckFileExist() const
@@ -19193,6 +19196,266 @@ HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_LifecycleCleanup_0100, Func
     BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
     BundleStatsCacheMgr::OnUserRemoved(USERID);
     EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_0100
+ * @tc.name: per-user uninstall drops the cache row and blocks the stale hit
+ * @tc.desc: 1. install a bundle and write a full cache row for USERID
+ *           2. RemoveInnerBundleUserInfo (per-user uninstall entry) drops
+ *              only that user's row
+ *           3. a re-written stale row is never served: GetBundleStats
+ *              refuses the cache and the scan fails for the removed user
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // pre-check the written row serves the installed bundle: guards the
+    // later miss assertions against a silently failed row write
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 123456);
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // capture the only user's info: the removal below is the behavior under
+    // test, and the teardown uninstall at the end needs the user restored
+    // (a user-less leftover bundle fails the uninstall with
+    // USER_NOT_INSTALL_HAP and poisons the install of every later case)
+    InnerBundleUserInfo savedUserInfo;
+    EXPECT_TRUE(dataMgr->GetInnerBundleUserInfoByUserId(SYSTEMFIEID_NAME, USERID, savedUserInfo));
+
+    // the per-user uninstall entry must clean the (bundleName, userId) row
+    EXPECT_TRUE(dataMgr->RemoveInnerBundleUserInfo(SYSTEMFIEID_NAME, USERID));
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // emulate a stale row that survived an uninstall (e.g. written before
+    // this fix): the uid-resolution gate must refuse to serve it
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_FALSE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+
+    // restore the removed user info so the teardown uninstall takes the
+    // normal full-uninstall path instead of aborting on the missing user
+    EXPECT_EQ(dataMgr->AddInnerBundleUserInfo(SYSTEMFIEID_NAME, savedUserInfo), ERR_OK);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_0100
+ * @tc.name: BatchGetBundleStats validates install state before the cache read
+ * @tc.desc: 1. install a bundle and write its full cache row; write a stale
+ *              row for a bundle that is not installed
+ *           2. the batch result serves the installed one from the cache and
+ *              reports BUNDLE_NOT_EXIST for the uninstalled one instead of
+ *              the stale cached dims
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    const std::string absentName = "com.example.bms.stats.absent.test";
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(absentName, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME, absentName};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(2));
+    bool foundInstalled = false;
+    bool foundAbsent = false;
+    for (const auto &stats : bundleStats) {
+        if (stats.bundleName == SYSTEMFIEID_NAME) {
+            foundInstalled = true;
+            EXPECT_EQ(stats.errCode, ERR_OK);
+            ASSERT_EQ(stats.bundleStats.size(), static_cast<size_t>(5));
+            EXPECT_EQ(stats.bundleStats[0], 111111);
+            // the batch path never computes cache size
+            EXPECT_EQ(stats.bundleStats[4], 0);
+        }
+        if (stats.bundleName == absentName) {
+            foundAbsent = true;
+            EXPECT_EQ(stats.errCode, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+        }
+    }
+    EXPECT_TRUE(foundInstalled);
+    EXPECT_TRUE(foundAbsent);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    BundleStatsCacheMgr::OnBundleUninstalled(absentName);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle keeps passing the stats cache gate
+ * @tc.desc: 1. install a bundle, write a full cache row and verify the hit
+ *           2. keepdata uninstall cleans the row (uninstall record kept)
+ *           3. a re-written row is still served: the uid stays resolvable
+ *              through the uninstall record, so keepdata must not be
+ *              false-killed by the gate
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {654321, 543210, 432109, 0, 321098};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    // the uninstall still cleans the cache row regardless of keepdata
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // a row written for the kept-data bundle (e.g. by the idle scan) must
+    // stay servable: the uid resolves through the uninstall record
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 654321);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle stays queryable in the batch path
+ * @tc.desc: 1. install a bundle, keepdata-uninstall it, re-write its row
+ *           2. the batch result serves the keepdata entry from the cache
+ *              instead of reporting BUNDLE_NOT_EXIST
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(1));
+    EXPECT_EQ(bundleStats[0].bundleName, SYSTEMFIEID_NAME);
+    EXPECT_EQ(bundleStats[0].errCode, ERR_OK);
+    ASSERT_EQ(bundleStats[0].bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0].bundleStats[0], 111111);
+    // the batch path never computes cache size
+    EXPECT_EQ(bundleStats[0].bundleStats[4], 0);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_NonProductivity_0100
+ * @tc.name: the production-caliber read gate refuses a non-productivity uid's row
+ * @tc.desc: 1. install a bundle and write a full cache row (force-scan off)
+ *           2. the real test-env uid is not the userId: the production branch
+ *              (uid == userId) of the read gate must refuse the cached row so
+ *              the query falls back to the scan and returns the scanned
+ *              sizes instead of the cached ones
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_NonProductivity_0100, Function | SmallTest | Level0)
+{
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // the row exists and is fully valid: a caliber regression (the gate
+    // weakening to uid >= 0) would serve it and fail the assertions below
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // production mode (no force-scan): the resolved uid is not the userId,
+    // the read gate must refuse the cached row and serve the scanned sizes
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_NE(bundleStats[0], 123456);
+
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
 }
 
 /**
