@@ -36,6 +36,7 @@
 #include "ipc/extract_hnp_files_param.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/install_hnp_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "nocopyable.h"
 #include "skills_installer/skills_package_info.h"
@@ -696,7 +697,98 @@ public:
      * @return Returns true for a 64-character hex string; false otherwise.
      */
     static bool IsValidDedupSoSha256(const std::string &sha256);
+
+    /**
+     * @brief Reconcile cache: ensure the shared public cache directory
+     *        <rootDir>/public exists. Both levels are created with mode 0700
+     *        and the permission bits are re-asserted on every call (idempotent).
+     * @param rootDir Indicates the cache root directory (default: the device
+     *        service path; tests may inject a writable temp directory).
+     * @return Returns ERR_OK if the directory is ready; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for an invalid rootDir;
+     *         returns ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode EnsureCacheDir(
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: persist one bundle-level record atomically as
+     *        <rootDir>/public/<effectiveBundleName>.cache (single shared copy
+     *        per bundle, no user-dimension addressing). The record is
+     *        written to a same-directory tmp file (O_TRUNC clears crash
+     *        residue), fsynced, then renamed over the target file: readers
+     *        observe either the old complete content or the new one, never a
+     *        partial write. Any failure unlinks the tmp file.
+     * @param param Indicates the bundle-level record; param.bundleName is the
+     *        effective bundle name (also the cache file name).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success; returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR
+     *         for invalid bundleName or field size overflow; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode WriteReconcileCache(const ReconcileCacheParam &param,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: remove the cache file (and any tmp residue) of
+     *        one bundle from <rootDir>/public. Idempotent: a missing file is
+     *        a success (uninstall of a bundle without cache record).
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success (including no-record); returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode RemoveReconcileCacheFiles(const std::string &bundleName,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: parse the record of one bundle from
+     *        <rootDir>/public. The three failure states carry distinct error
+     *        codes (v12): a missing file reports NOT_EXIST (a normal
+     *        no-record state), a present-but-unusable file (abnormal size,
+     *        bad magic/version/payloadSize or field overflow) reports
+     *        PARSE_FAILED, and an access failure (stat/open/read) reports
+     *        RW_FAILED.
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param param Output: the parsed bundle-level record (valid when ERR_OK).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success (record returned); returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST when no cache
+     *         file exists; returns ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED
+     *         when the file exists but cannot be parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure;
+     *         returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params.
+     */
+    static ErrCode ParseReconcileCacheFile(const std::string &bundleName,
+        ReconcileCacheParam &param, const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: build the shared public cache directory path
+     *        "<rootDir>/public".
+     */
+    static std::string GetReconcileCacheDir(
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: build the cache file path
+     *        "<rootDir>/public/<effectiveBundleName>.cache".
+     */
+    static std::string GetReconcileCacheFilePath(const std::string &bundleName,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
 private:
+    // Reconcile cache helpers: atomic tmp+fsync+rename write (any step failure
+    // unlinks the tmp file) and the binary record codec (header + length
+    // prefixed fields, little endian).
+    static ErrCode WriteFileAtomically(const std::string &targetPath, const std::vector<uint8_t> &payload);
+    static bool EncodeReconcileCacheRecord(const ReconcileCacheParam &param, std::vector<uint8_t> &payload);
+    static bool DecodeReconcileCacheRecord(const std::vector<uint8_t> &payload, ReconcileCacheParam &param);
+    static void AppendU32(std::vector<uint8_t> &buffer, uint32_t value);
+    static bool AppendStringField(std::vector<uint8_t> &buffer, const std::string &value);
+    static bool ReadU32(const uint8_t *&cursor, const uint8_t *end, uint32_t &value);
+    static bool ReadStringField(const uint8_t *&cursor, const uint8_t *end, std::string &value);
+
     static bool ObtainNativeSoFile(const BundleExtractor &extractor, const std::string &cpuAbi,
         std::vector<std::string> &soEntryFiles);
 

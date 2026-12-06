@@ -5944,5 +5944,51 @@ ErrCode InstalldHostImpl::LinkDedupedSo(const std::string &bundleName, const std
     }
     return InstalldOperator::LinkDedupedSo(libraryPath, sha256, resultCode);
 }
+
+ErrCode InstalldHostImpl::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    // Effective bundle name is accepted: clone/dual-mode prefixed names pass
+    // IsValidBundleName, raw names keep the whitelist charset (no "/" or "..").
+    if (!InstalldOperator::IsValidBundleName(param.bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            param.bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::WriteReconcileCache(param);
+}
+
+ErrCode InstalldHostImpl::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::RemoveReconcileCacheFiles(bundleName);
+}
+
+ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::ParseReconcileCacheFile(bundleName, param);
+}
+
 }  // namespace AppExecFwk
 }  // namespace OHOS

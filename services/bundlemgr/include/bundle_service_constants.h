@@ -128,6 +128,10 @@ constexpr const char* EXTENSION_DIR = "+extension-";
 constexpr const char* FILE_SEPARATOR_LINE = "-";
 constexpr const char* FILE_SEPARATOR_PLUS = "+";
 constexpr const char* BUNDLE_MANAGER_SERVICE_PATH = "/data/service/el1/public/bms/bundle_manager_service";
+// Root dir of per-user reconcile cache; runtime path is "<root>/<userId>" (both levels 0700).
+constexpr const char* BUNDLE_RECONCILE_CACHE_ROOT_DIR = "/data/service/el1/public/bms/bundle_cache";
+constexpr const char* RECONCILE_CACHE_FILE_SUFFIX = ".cache";
+constexpr const char* RECONCILE_CACHE_TMP_SUFFIX = ".tmp";
 constexpr const char* ALLOW_OTA_NEW_INSTALL_WHITELIST_PATH =
     "/sys_prod/etc/app/allow_ota_new_install_whitelist.json";
 constexpr const char* SANDBOX_DATA_PATH = "/data/storage/el2/base";

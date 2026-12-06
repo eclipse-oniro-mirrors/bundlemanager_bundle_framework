@@ -541,6 +541,13 @@ public:
     virtual ErrCode LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
         const std::string &sha256, uint32_t &resultCode) override;
 
+    virtual ErrCode CreateReconcileCache(const ReconcileCacheParam &param) override;
+
+    virtual ErrCode RemoveReconcileCache(const std::string &bundleName) override;
+
+    virtual ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param) override;
+
 private:
     /**
      * @brief Query the provision info of an SPM session from the access token service.
