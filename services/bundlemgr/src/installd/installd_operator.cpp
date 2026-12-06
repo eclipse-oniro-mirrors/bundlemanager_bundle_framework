@@ -7447,6 +7447,48 @@ ErrCode InstalldOperator::WriteReconcileCache(const ReconcileCacheParam &param, 
     return WriteFileAtomically(GetReconcileCacheFilePath(param.bundleName, rootDir), payload);
 }
 
+ErrCode InstalldOperator::BatchWriteReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount, const std::string &rootDir)
+{
+    failedCount = 0;
+    if (params.empty()) {
+        // An empty list is a legal no-op (ERR_OK, zero failures).
+        return ERR_OK;
+    }
+    // v15 batch create: fan the records out onto the FFRT pool — the same
+    // pattern as ExtractFiles (per-entry submit_h + wait drain). Each task
+    // runs the unchanged single-record path (encode, stripe lock, atomic
+    // replace), so a concurrent single write/removal of the same bundleName
+    // stays mutually exclusive (CC-001 — the striped locks are
+    // process-globals) while different bundles proceed in parallel. param is
+    // captured by value (ExtractFiles precedent): the loop iterator is dead
+    // by the time the task runs.
+    std::atomic<int32_t> failed(0);
+    std::vector<ffrt::dependence> handles;
+    // Capacity is reserved before the first submit so push_back never
+    // reallocates and the loop body is non-throwing: a bad_alloc between
+    // submit_h and push_back would unwind this frame while the task is
+    // already running — task handles only drop their reference on
+    // destruction (only ffrt::wait joins), so the worker's ++failed would
+    // hit the dead stack atomic (UB). A failed reserve throws before any
+    // task exists, so nothing dangles.
+    handles.reserve(params.size());
+    for (const auto &param : params) {
+        ffrt::task_handle handle = ffrt::submit_h(
+            [param, &failed, rootDir]() {
+                if (WriteReconcileCache(param, rootDir) != ERR_OK) {
+                    ++failed;
+                }
+            }, {}, {});
+        handles.push_back(std::move(handle));
+    }
+    ffrt::wait(handles);
+    failedCount = failed.load();
+    // Best-effort (INV-3): the batch completed; per-record failures are
+    // carried by failedCount, never by the return code.
+    return ERR_OK;
+}
+
 ErrCode InstalldOperator::RemoveReconcileCacheFiles(const std::string &bundleName, const std::string &rootDir)
 {
     if (!IsValidBundleName(bundleName) || rootDir.empty()) {
@@ -7543,6 +7585,82 @@ ErrCode InstalldOperator::ParseReconcileCacheFile(const std::string &bundleName,
             bundleName.c_str());
         return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED;
     }
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::QueryAllReconcileCacheFiles(std::vector<ReconcileCacheParam> &params,
+    const std::string &rootDir)
+{
+    // v13 batch query: walk the public directory and parse every finished
+    // record. Installd-only surface (no BMS relay): the caller is the
+    // foundation process (gate at the host impl layer).
+    params.clear();
+    if (rootDir.empty()) {
+        LOG_E(BMS_TAG_INSTALLD, "cache root dir is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string cacheDir = GetReconcileCacheDir(rootDir);
+    DIR *dir = opendir(cacheDir.c_str());
+    if (dir == nullptr) {
+        if (errno == ENOENT) {
+            // No records yet: nothing was ever written (or the directory was
+            // wiped) — the normal empty state, an empty list.
+            return ERR_OK;
+        }
+        LOG_E(BMS_TAG_INSTALLD, "opendir cache dir failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    const std::string suffix = ServiceConstants::RECONCILE_CACHE_FILE_SUFFIX;
+    std::vector<ReconcileCacheParam> records;
+    while (true) {
+        struct dirent *entry = readdir(dir);
+        if (entry == nullptr) {
+            break;
+        }
+        const std::string name = entry->d_name;
+        // Only finished records: the fixed tmp path ("<name>.cache.tmp")
+        // never ends with the record suffix, and dot entries are skipped.
+        if (name.size() <= suffix.size() ||
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+            continue;
+        }
+        const std::string bundleName = name.substr(0, name.size() - suffix.size());
+        if (!IsValidBundleName(bundleName)) {
+            LOG_W(BMS_TAG_INSTALLD, "skip cache entry with invalid bundle name: %{public}s",
+                name.c_str());
+            continue;
+        }
+        // Cheap skip of non-regular entries when the filesystem fills d_type;
+        // the stat below covers the DT_UNKNOWN case.
+        if (entry->d_type != DT_UNKNOWN && entry->d_type != DT_REG) {
+            continue;
+        }
+        struct stat st = {};
+        const std::string entryPath = cacheDir + ServiceConstants::PATH_SEPARATOR + name;
+        if (stat(entryPath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            LOG_W(BMS_TAG_INSTALLD, "skip non-regular cache entry: %{public}s", name.c_str());
+            continue;
+        }
+        // Per-file failures are skipped, never failing the whole walk: a
+        // raced removal surfaces as NOT_EXIST, a corrupt record as
+        // PARSE_FAILED — the remaining records stay usable. Readers are lock
+        // free (the atomic rename/unlink contract), so the walk can run
+        // against concurrent writers and removers.
+        ReconcileCacheParam param;
+        if (ParseReconcileCacheFile(bundleName, param, rootDir) != ERR_OK) {
+            LOG_W(BMS_TAG_INSTALLD, "skip unparsable cache entry: %{public}s", name.c_str());
+            continue;
+        }
+        records.push_back(std::move(param));
+    }
+    closedir(dir);
+    // Deterministic observable order: directory iteration order is
+    // filesystem-defined, the contract is ascending bundleName.
+    std::sort(records.begin(), records.end(),
+        [](const ReconcileCacheParam &lhs, const ReconcileCacheParam &rhs) {
+            return lhs.bundleName < rhs.bundleName;
+        });
+    params = std::move(records);
     return ERR_OK;
 }
 

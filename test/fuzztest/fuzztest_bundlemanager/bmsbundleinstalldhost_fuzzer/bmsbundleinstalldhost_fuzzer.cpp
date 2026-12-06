@@ -33,8 +33,8 @@ namespace OHOS {
 constexpr uint32_t CODE_MAX = 128;
 static InstalldHost installdHost;
 
-// Structured-parcel record builder used by the single-create
-// reconcile code: the field set mirrors the structured
+// Structured-parcel record builder shared by the single-create and
+// batch-create reconcile codes: the field set mirrors the structured
 // CREATE writer (userIds stays empty — a zero count is the legal minimum
 // on the wire).
 static ReconcileCacheParam GenReconcileCacheParam(FuzzedDataProvider &fdp)
@@ -70,12 +70,14 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         DelayedSingleton<BundleMgrService>::GetInstance()->OnStop();
         installdHost.OnRemoteRequest(code, datas, reply, option);
     }
-    // Reconcile cache codes (146-148) sit above CODE_MAX, so the generic
+    // Reconcile cache codes (146-150) sit above CODE_MAX, so the generic
     // loop can never reach them: drive each one with a raw malformed parcel
     // and a structured parcel built in the handler's real read order.
     for (auto code : {InstalldInterfaceCode::CREATE_RECONCILE_CACHE,
         InstalldInterfaceCode::REMOVE_RECONCILE_CACHE,
-        InstalldInterfaceCode::PARSE_RECONCILE_CACHE}) {
+        InstalldInterfaceCode::PARSE_RECONCILE_CACHE,
+        InstalldInterfaceCode::QUERY_ALL_RECONCILE_CACHE,
+        InstalldInterfaceCode::BATCH_CREATE_RECONCILE_CACHE}) {
         MessageParcel datas;
         std::u16string descriptor = InstalldHost::GetDescriptor();
         datas.WriteInterfaceToken(descriptor);
@@ -93,6 +95,22 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
             // only — the v11 single-copy layout carries no userId Int32.
             ReconcileCacheParam param = GenReconcileCacheParam(fdp);
             structured.WriteParcelable(&param);
+        } else if (code == InstalldInterfaceCode::BATCH_CREATE_RECONCILE_CACHE) {
+            // HandleBatchCreateReconcileCache reads Int32 count then count
+            // Parcelable records — the structured parcel mirrors that read
+            // order. The count stays small so one iteration stays fast; the
+            // raw malformed parcel above already drives the count bound
+            // validation with unbounded bytes.
+            int32_t count = fdp.ConsumeIntegralInRange<int32_t>(0, 4);
+            structured.WriteInt32(count);
+            for (int32_t i = 0; i < count; i++) {
+                ReconcileCacheParam param = GenReconcileCacheParam(fdp);
+                structured.WriteParcelable(&param);
+            }
+        } else if (code == InstalldInterfaceCode::QUERY_ALL_RECONCILE_CACHE) {
+            // HandleQueryAllReconcileCache reads no request payload: the
+            // token alone is the faithful structured parcel (the reply is
+            // driven by on-disk state, not fuzzer input).
         } else {
             // HandleRemoveReconcileCache and HandleParseReconcileCache read
             // bundleName (String16) only — the v11 single-copy layout carries

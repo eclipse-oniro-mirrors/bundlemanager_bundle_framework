@@ -41,7 +41,8 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         bundleMgrHost.OnRemoteRequest(code, datas, reply, option);
     }
     for (auto code : {BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED,
-        BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE}) {
+        BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE,
+        BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE}) {
         MessageParcel datas;
         datas.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
         datas.WriteBuffer(data, size);
@@ -53,11 +54,20 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         FuzzedDataProvider fdp(data, size);
         MessageParcel structured;
         structured.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
-        structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
-        structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
-        structured.WriteInt64(fdp.ConsumeIntegral<int64_t>());
-        if (code == BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED) {
-            structured.WriteBool(fdp.ConsumeBool());
+        if (code == BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE) {
+            // HandleQueryReconcileCache reads bundleName (String) only — the
+            // v11 single-copy layout carries no userId Int32; the
+            // alternate-module codes read two strings, an Int64 and
+            // (conditionally) a Bool instead, so the structured parcel is
+            // built per code to keep every field consumed in order.
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+        } else {
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+            structured.WriteInt64(fdp.ConsumeIntegral<int64_t>());
+            if (code == BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED) {
+                structured.WriteBool(fdp.ConsumeBool());
+            }
         }
         MessageParcel structuredReply;
         bundleMgrHost.OnRemoteRequest(static_cast<uint32_t>(code), structured, structuredReply, option);

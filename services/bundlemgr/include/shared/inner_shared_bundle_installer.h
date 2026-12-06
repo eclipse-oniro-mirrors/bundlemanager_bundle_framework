@@ -135,6 +135,7 @@ private:
     void UpdateInnerModuleInfo(const std::string packageName, const InnerModuleInfo &innerModuleInfo);
     ErrCode MarkInstallFinish();
     void UpdateRouterInfoForSharedBundle(const InnerBundleInfo &newBundleInfo);
+    void RemoveCacheForBundle(const InnerBundleInfo &info);
 
     bool isBundleExist_ = false;
     bool isEnterpriseBundle_ = false;

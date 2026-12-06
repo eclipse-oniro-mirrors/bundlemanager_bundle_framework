@@ -858,5 +858,40 @@ ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::
     resultCode = g_linkDedupedSoResultCode;
     return g_linkDedupedSoIpcRet;
 }
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    // best-effort cache maintenance is out of scope here; the record is a
+    // single shared copy per bundle (v11, no user dimension)
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    param = ReconcileCacheParam();
+    return ERR_OK;
+}
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // best-effort cache maintenance is out of scope here (v13 batch query
+    // transfer double — the walk itself lives in the real installd)
+    params.clear();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // best-effort cache maintenance is out of scope here (v15 batch create
+    // transfer double — the per-record fan-out lives in the real installd)
+    failedCount = 0;
+    return ERR_OK;
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

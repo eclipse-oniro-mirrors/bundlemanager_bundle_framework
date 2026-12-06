@@ -53,6 +53,8 @@ const mode_t FILE_EXPECTED_MODE = 0600;
 // values must stay in sync with the writer.
 constexpr char CACHE_MAGIC[] = {'B', 'C', 'A', 'C'};
 constexpr uint32_t CACHE_FORMAT_VERSION = 4;
+// Little-endian u32 field assembly: 8 bits per byte of the wire format.
+constexpr uint32_t BITS_PER_BYTE = 8;
 constexpr uint32_t LEGACY_FORMAT_VERSION_V1 = 1;
 constexpr uint32_t LEGACY_FORMAT_VERSION_V2 = 2;
 // v13: format 3 (the pre-userIds layout) never shipped on any device — the
@@ -67,6 +69,20 @@ constexpr int32_t ITERATIONS_ONE = 20;
 constexpr int32_t WRITER_COUNT_TWO = 2;
 constexpr int32_t REMOVER_COUNT = 2;
 constexpr int32_t ITERATIONS_TWO = 15;
+// User ids carried by every full record built via BuildFullParam: a sorted
+// ascending multi-user set is the v13 record contract.
+constexpr int32_t TEST_USER_ID = 100;
+constexpr int32_t TEST_USER_ID2 = 101;
+// Distinct version codes prove each batch record persists its own identity
+// (v15 BatchWrite per-record semantics).
+constexpr uint32_t BATCH_WRITE_VERSION_ONE = 100;
+constexpr uint32_t BATCH_WRITE_VERSION_TWO = 200;
+constexpr uint32_t BATCH_WRITE_VERSION_THREE = 300;
+// Large-payload knobs for the concurrency tests: this many modules with
+// 2KB hapPath strings push one record far past a single write(2) round, so
+// the write loop spans multiple rounds (the pre-fix shared-tmp overlap).
+constexpr uint32_t LARGE_PAYLOAD_MODULE_COUNT = 100;
+constexpr size_t LARGE_PAYLOAD_HAP_PATH_BYTES = 2048;
 
 void RemoveAllUnder(const std::string &dir)
 {
@@ -138,7 +154,7 @@ ReconcileCacheParam BuildFullParam(const std::string &bundleName, uint32_t versi
     param.modules.push_back(module2);
     // v13: a multi-user set proves the user field survives the encode/decode
     // round trip; sorted unique ascending is the record contract.
-    param.userIds = {100, 101};
+    param.userIds = {TEST_USER_ID, TEST_USER_ID2};
     return param;
 }
 }  // namespace
@@ -334,6 +350,84 @@ HWTEST_F(BmsCacheFileTest, Write_0300, Function | SmallTest | Level1)
 }
 
 /**
+ * @tc.number: BatchWriteReconcileCache_0100
+ * @tc.name: batch fan-out writes every record with single-record semantics (v15)
+ * @tc.desc: 1. a mixed batch (plain and clone names) is fanned out onto the
+ *              FFRT pool; the drained batch returns ERR_OK with zero failures
+ *           2. every record parses back identical — the terminal state
+ *              equals one single-record write per entry (AC-13.1)
+ */
+HWTEST_F(BmsCacheFileTest, BatchWriteReconcileCache_0100, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/batch_all";
+    std::vector<ReconcileCacheParam> params;
+    params.push_back(BuildFullParam(TEST_BUNDLE_NAME, BATCH_WRITE_VERSION_ONE));
+    params.push_back(BuildFullParam(TEST_CLONE_NAME, BATCH_WRITE_VERSION_TWO));
+    params.push_back(BuildFullParam("com.example.batchthird", BATCH_WRITE_VERSION_THREE));
+    int32_t failedCount = -1;
+    EXPECT_EQ(InstalldOperator::BatchWriteReconcileCache(params, failedCount, root), ERR_OK);
+    EXPECT_EQ(failedCount, 0);
+
+    for (const auto &param : params) {
+        ReconcileCacheParam parsed;
+        ASSERT_EQ(InstalldOperator::ParseReconcileCacheFile(param.bundleName, parsed, root),
+            ERR_OK) << "case: " << param.bundleName;
+        EXPECT_EQ(parsed.bundleName, param.bundleName);
+        EXPECT_EQ(parsed.versionCode, param.versionCode);
+        EXPECT_EQ(parsed.entryModuleName, param.entryModuleName);
+        EXPECT_EQ(parsed.entryAbilityName, param.entryAbilityName);
+        EXPECT_EQ(parsed.entryVisible, param.entryVisible);
+        ASSERT_EQ(parsed.userIds.size(), param.userIds.size());
+        for (size_t i = 0; i < param.userIds.size(); ++i) {
+            EXPECT_EQ(parsed.userIds[i], param.userIds[i]);
+        }
+    }
+}
+
+/**
+ * @tc.number: BatchWriteReconcileCache_0200
+ * @tc.name: per-record failures are counted without blocking the batch (v15, INV-3)
+ * @tc.desc: 1. one invalid-name record (rejected by the single-record
+ *              validation with zero disk effects) is mixed into the batch
+ *           2. the batch still completes ERR_OK: both legal records persist,
+ *              failedCount counts exactly the invalid entry
+ */
+HWTEST_F(BmsCacheFileTest, BatchWriteReconcileCache_0200, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/batch_mixed";
+    std::vector<ReconcileCacheParam> params;
+    params.push_back(BuildFullParam(TEST_BUNDLE_NAME, BATCH_WRITE_VERSION_ONE));
+    params.push_back(BuildFullParam("com/example", 1));
+    params.push_back(BuildFullParam(TEST_CLONE_NAME, BATCH_WRITE_VERSION_THREE));
+    int32_t failedCount = -1;
+    EXPECT_EQ(InstalldOperator::BatchWriteReconcileCache(params, failedCount, root), ERR_OK);
+    EXPECT_EQ(failedCount, 1);
+
+    // Exactly the two legal records landed; the invalid one left no file.
+    std::string publicDir = root + "/public";
+    EXPECT_EQ(CountFilesWithSuffix(publicDir, ".cache"), 2);
+    ReconcileCacheParam parsed;
+    ASSERT_EQ(InstalldOperator::ParseReconcileCacheFile(TEST_BUNDLE_NAME, parsed, root), ERR_OK);
+    ASSERT_EQ(InstalldOperator::ParseReconcileCacheFile(TEST_CLONE_NAME, parsed, root), ERR_OK);
+}
+
+/**
+ * @tc.number: BatchWriteReconcileCache_0300
+ * @tc.name: an empty list is a legal no-op (v15)
+ * @tc.desc: 1. an empty batch returns ERR_OK with zero failures and touches
+ *              no disk (the root directory itself is never created)
+ */
+HWTEST_F(BmsCacheFileTest, BatchWriteReconcileCache_0300, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/batch_empty";
+    std::vector<ReconcileCacheParam> params;
+    int32_t failedCount = -1;
+    EXPECT_EQ(InstalldOperator::BatchWriteReconcileCache(params, failedCount, root), ERR_OK);
+    EXPECT_EQ(failedCount, 0);
+    EXPECT_EQ(access(root.c_str(), F_OK), -1);
+}
+
+/**
  * @tc.number: Parse_0200
  * @tc.name: missing record reports the dedicated NOT_EXIST code
  * @tc.desc: 1. no cache file for the bundle -> NOT_EXIST (AC-3.1; v12: the
@@ -364,7 +458,7 @@ HWTEST_F(BmsCacheFileTest, Parse_0300, Function | SmallTest | Level1)
     const std::string magic(CACHE_MAGIC, CACHE_MAGIC + sizeof(CACHE_MAGIC));
     auto appendU32 = [](std::vector<uint8_t> &buffer, uint32_t value) {
         for (uint32_t i = 0; i < sizeof(uint32_t); ++i) {
-            buffer.push_back(static_cast<uint8_t>((value >> (i * 8)) & 0xFF));
+            buffer.push_back(static_cast<uint8_t>((value >> (i * BITS_PER_BYTE)) & 0xFF));
         }
     };
 
@@ -418,7 +512,7 @@ HWTEST_F(BmsCacheFileTest, Parse_0400, Function | SmallTest | Level1)
     std::string userDir = root + "/public";
     auto appendU32 = [](std::vector<uint8_t> &buffer, uint32_t value) {
         for (uint32_t i = 0; i < sizeof(uint32_t); ++i) {
-            buffer.push_back(static_cast<uint8_t>((value >> (i * 8)) & 0xFF));
+            buffer.push_back(static_cast<uint8_t>((value >> (i * BITS_PER_BYTE)) & 0xFF));
         }
     };
     auto appendStr = [&appendU32](std::vector<uint8_t> &buffer, const std::string &value) {
@@ -812,10 +906,10 @@ HWTEST_F(BmsCacheFileTest, ConcurrentWrite_0100, Function | SmallTest | Level1)
     auto buildBigParam = [](uint32_t versionCode) {
         ReconcileCacheParam param = BuildFullParam(TEST_BUNDLE_NAME, versionCode);
         param.modules.clear();
-        for (uint32_t i = 0; i < 100; ++i) {
+        for (uint32_t i = 0; i < LARGE_PAYLOAD_MODULE_COUNT; ++i) {
             ReconcileCacheModule module;
             module.moduleName = "module_" + std::to_string(i);
-            module.hapPath = std::string(2048, static_cast<char>('a' + (i % 26)));
+            module.hapPath = std::string(LARGE_PAYLOAD_HAP_PATH_BYTES, static_cast<char>('a' + (i % 26)));
             param.modules.push_back(module);
         }
         return param;
@@ -900,10 +994,10 @@ HWTEST_F(BmsCacheFileTest, ConcurrentWriteRemove_0100, Function | SmallTest | Le
     auto buildBigParam = [](uint32_t versionCode) {
         ReconcileCacheParam param = BuildFullParam(TEST_BUNDLE_NAME, versionCode);
         param.modules.clear();
-        for (uint32_t i = 0; i < 100; ++i) {
+        for (uint32_t i = 0; i < LARGE_PAYLOAD_MODULE_COUNT; ++i) {
             ReconcileCacheModule module;
             module.moduleName = "module_" + std::to_string(i);
-            module.hapPath = std::string(2048, static_cast<char>('a' + (i % 26)));
+            module.hapPath = std::string(LARGE_PAYLOAD_HAP_PATH_BYTES, static_cast<char>('a' + (i % 26)));
             param.modules.push_back(module);
         }
         return param;
@@ -1034,7 +1128,7 @@ HWTEST_F(BmsCacheFileTest, UserIdSet_0300, Function | SmallTest | Level1)
 {
     std::string root = TEST_ROOT + "/biguser";
     ReconcileCacheParam param = BuildFullParam(TEST_BUNDLE_NAME, 1);
-    param.userIds.assign(MAX_CACHE_USER_COUNT + 1, 100);
+    param.userIds.assign(MAX_CACHE_USER_COUNT + 1, TEST_USER_ID);
     EXPECT_EQ(InstalldOperator::WriteReconcileCache(param, root),
         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     EXPECT_EQ(CountFilesWithSuffix(root + "/public", ".cache"), -1);
@@ -1053,7 +1147,7 @@ HWTEST_F(BmsCacheFileTest, UserIdDecode_0100, Function | SmallTest | Level1)
     ASSERT_EQ(InstalldOperator::EnsureCacheDir(root), ERR_OK);
     auto appendU32 = [](std::vector<uint8_t> &buffer, uint32_t value) {
         for (uint32_t i = 0; i < sizeof(uint32_t); ++i) {
-            buffer.push_back(static_cast<uint8_t>((value >> (i * 8)) & 0xFF));
+            buffer.push_back(static_cast<uint8_t>((value >> (i * BITS_PER_BYTE)) & 0xFF));
         }
     };
     auto appendStr = [&appendU32](std::vector<uint8_t> &buffer, const std::string &value) {
@@ -1082,5 +1176,115 @@ HWTEST_F(BmsCacheFileTest, UserIdDecode_0100, Function | SmallTest | Level1)
         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED);
     RemoveAllUnder(root);
 }
-}  // namespace OHOS
 
+/**
+ * @tc.number: QueryAll_0100
+ * @tc.name: batch query over a missing or empty directory yields an empty list
+ * @tc.desc: 1. v13: no cache root at all and an existing-but-empty root are
+ *              both the normal empty state (ERR_OK, empty list); an empty
+ *              rootDir argument is a param error
+ */
+HWTEST_F(BmsCacheFileTest, QueryAll_0100, Function | SmallTest | Level1)
+{
+    std::vector<ReconcileCacheParam> params;
+    // Missing root: nothing was ever written.
+    EXPECT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, TEST_ROOT + "/never"),
+        ERR_OK);
+    EXPECT_TRUE(params.empty());
+    // Existing but empty root.
+    std::string root = TEST_ROOT + "/emptyroot";
+    ASSERT_EQ(InstalldOperator::EnsureCacheDir(root), ERR_OK);
+    EXPECT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, root), ERR_OK);
+    EXPECT_TRUE(params.empty());
+    // Invalid argument.
+    EXPECT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, ""),
+        ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    RemoveAllUnder(root);
+}
+
+/**
+ * @tc.number: QueryAll_0200
+ * @tc.name: batch query returns every finished record in ascending order
+ * @tc.desc: 1. v13: write three records (with user sets), walk the root —
+ *              all parse, the result is deterministic (ascending
+ *              bundleName, directory order is filesystem-defined)
+ */
+HWTEST_F(BmsCacheFileTest, QueryAll_0200, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/walkall";
+    // Written out of lexicographic order to prove the sort.
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.walkc", 3), root), ERR_OK);
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.walka", 1), root), ERR_OK);
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.walkb", 2), root), ERR_OK);
+    std::vector<ReconcileCacheParam> params;
+    ASSERT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, root), ERR_OK);
+    ASSERT_EQ(params.size(), 3u);
+    EXPECT_EQ(params[0].bundleName, "com.example.walka");
+    EXPECT_EQ(params[1].bundleName, "com.example.walkb");
+    EXPECT_EQ(params[2].bundleName, "com.example.walkc");
+    // The user set survives the walk (spot check on the middle record).
+    ASSERT_EQ(params[1].userIds.size(), 2u);
+    EXPECT_EQ(params[1].userIds[0], TEST_USER_ID);
+    EXPECT_EQ(params[1].userIds[1], TEST_USER_ID2);
+    RemoveAllUnder(root);
+}
+
+/**
+ * @tc.number: QueryAll_0300
+ * @tc.name: per-file failures are skipped, never failing the walk
+ * @tc.desc: 1. v13: a corrupt record, a tmp residue and a malformed-name
+ *              entry coexist with two good records — the walk returns
+ *              ERR_OK with exactly the two good records
+ */
+HWTEST_F(BmsCacheFileTest, QueryAll_0300, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/walkskip";
+    ASSERT_EQ(InstalldOperator::EnsureCacheDir(root), ERR_OK);
+    std::string userDir = root + "/public";
+    // Two good records.
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.gooda", 1), root), ERR_OK);
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.goodb", 2), root), ERR_OK);
+    // A corrupt record (bad magic).
+    std::vector<uint8_t> badMagic = {'X', 'X', 'X', 'X'};
+    for (uint32_t i = 0; i < 2 * sizeof(uint32_t); ++i) {
+        badMagic.push_back(0);
+    }
+    ASSERT_TRUE(WriteRawFile(userDir + "/corrupt.cache", badMagic));
+    // A tmp residue from an interrupted write (never a finished record).
+    ASSERT_TRUE(WriteRawFile(userDir + "/residue.cache.tmp", badMagic));
+    // A malformed clone name (the app index is not an integer).
+    ASSERT_TRUE(WriteRawFile(userDir + "/+clone-abc+com.example.bad.cache", badMagic));
+    std::vector<ReconcileCacheParam> params;
+    ASSERT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, root), ERR_OK);
+    ASSERT_EQ(params.size(), 2u);
+    EXPECT_EQ(params[0].bundleName, "com.example.gooda");
+    EXPECT_EQ(params[1].bundleName, "com.example.goodb");
+    RemoveAllUnder(root);
+}
+
+/**
+ * @tc.number: QueryAll_0400
+ * @tc.name: a directory entry carrying the record suffix is skipped
+ * @tc.desc: 1. v13: only regular files are records — a subdirectory named
+ *              "*.cache" is skipped by the d_type/stat checks
+ */
+HWTEST_F(BmsCacheFileTest, QueryAll_0400, Function | SmallTest | Level1)
+{
+    std::string root = TEST_ROOT + "/walkdir";
+    ASSERT_EQ(InstalldOperator::EnsureCacheDir(root), ERR_OK);
+    ASSERT_EQ(InstalldOperator::WriteReconcileCache(
+        BuildFullParam("com.example.only", 1), root), ERR_OK);
+    std::error_code ec;
+    std::filesystem::create_directory(root + "/public/subdir.cache", ec);
+    std::vector<ReconcileCacheParam> params;
+    ASSERT_EQ(InstalldOperator::QueryAllReconcileCacheFiles(params, root), ERR_OK);
+    ASSERT_EQ(params.size(), 1u);
+    EXPECT_EQ(params[0].bundleName, "com.example.only");
+    RemoveAllUnder(root);
+}
+}  // namespace OHOS

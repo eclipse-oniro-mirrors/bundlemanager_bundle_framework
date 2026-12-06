@@ -730,6 +730,27 @@ public:
         const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
 
     /**
+     * @brief Reconcile cache: persist a batch of bundle-level records under
+     *        <rootDir>/public, fanning the records out onto the FFRT worker
+     *        pool (v15 batch create — the OTA rebuild path). Each record is
+     *        written with exactly the single-record semantics (same
+     *        bundleName stripe lock, tmp+fsync+rename atomic replace, format
+     *        v4 field set) — the striped locks already live in this process,
+     *        so concurrent single writes/removals stay mutually exclusive
+     *        with no new sync primitives. Per-record failures are skipped
+     *        and counted, never blocking the batch (best-effort).
+     * @param params Indicates the bundle-level records to persist.
+     * @param failedCount Output: how many records failed.
+     * @param rootDir Indicates the cache root the records land under
+     *        (defaults to the production root; tests inject their own).
+     * @return Returns ERR_OK when the fan-out drained (failures are carried
+     *         by failedCount, not by the return code).
+     */
+    static ErrCode BatchWriteReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
      * @brief Reconcile cache: remove the cache file (and any tmp residue) of
      *        one bundle from <rootDir>/public. Idempotent: a missing file is
      *        a success (uninstall of a bundle without cache record).
@@ -762,6 +783,27 @@ public:
      */
     static ErrCode ParseReconcileCacheFile(const std::string &bundleName,
         ReconcileCacheParam &param, const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache (v13 batch query): walk the public directory
+     *        and parse every finished record — installd-only surface, no
+     *        BMS relay. Per-file failures (a raced removal surfacing as
+     *        NOT_EXIST, a corrupt record as PARSE_FAILED) are skipped and
+     *        logged, never failing the whole walk; a missing or empty
+     *        directory yields an empty list. The result is deterministic:
+     *        ascending bundleName order (directory order is
+     *        filesystem-defined). Readers stay lock free, so the walk can
+     *        run against concurrent writers and removers.
+     * @param params Output: all successfully parsed records (valid when
+     *        ERR_OK).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK when the walk completed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED when the
+     *         directory cannot be read; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params.
+     */
+    static ErrCode QueryAllReconcileCacheFiles(std::vector<ReconcileCacheParam> &params,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
 
     /**
      * @brief Reconcile cache: build the shared public cache directory path

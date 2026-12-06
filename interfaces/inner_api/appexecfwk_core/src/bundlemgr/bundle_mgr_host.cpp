@@ -536,6 +536,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE):
             errCode = HandleGetAlternateModuleState(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE):
+            errCode = HandleQueryReconcileCache(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_SHARED_BUNDLE_INFO):
             errCode = this->HandleGetSharedBundleInfo(data, reply);
             break;
@@ -4164,6 +4167,21 @@ ErrCode BundleMgrHost::HandleGetAlternateModuleState(MessageParcel &data, Messag
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleQueryReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName;
+    if (!data.ReadString(bundleName)) {
+        APP_LOGE("read reconcile cache query request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    APP_LOGD("query reconcile cache, bundleName: %{public}s", bundleName.c_str());
+    ErrCode result = QueryReconcileCache(bundleName, reply);
+    // Business results (permission denial and installd transfer errors) have already
+    // been written into the reply by the implementation; only parcel failures need
+    // to propagate as transport errors, mirroring the alternate module contract.
+    return (result == ERR_APPEXECFWK_PARCEL_ERROR) ? ERR_APPEXECFWK_PARCEL_ERROR : ERR_OK;
 }
 
 ErrCode BundleMgrHost::HandleGetSharedBundleInfo(MessageParcel &data, MessageParcel &reply)

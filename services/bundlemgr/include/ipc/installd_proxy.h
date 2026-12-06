@@ -468,6 +468,20 @@ public:
     virtual ErrCode ParseReconcileCache(const std::string &bundleName,
         ReconcileCacheParam &param) override;
 
+    virtual ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params) override;
+
+    /**
+     * @brief Create the reconcile cache files for a batch of bundles in one
+     *        transfer (v15 batch create — see IInstalld).
+     * @param params Indicates the bundle-level records to persist.
+     * @param failedCount Output: how many records failed (best-effort).
+     * @return Returns ERR_OK when the batch transfer completed; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for an out-of-bound list
+     *         size; returns error code otherwise.
+     */
+    virtual ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount) override;
+
 private:
     ErrCode TransactInstalldCmd(InstalldInterfaceCode code, MessageParcel &data, MessageParcel &reply,
         MessageOption &option);

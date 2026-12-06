@@ -25,6 +25,7 @@
 #include "app_mgr_client.h"
 #include "exception_util.h"
 #include "app_mgr_interface.h"
+#include "appexecfwk_errors.h"
 #include "aot/aot_handler.h"
 #include "bms_extension_client.h"
 #include "bms_extension_data_mgr.h"
@@ -5855,6 +5856,65 @@ ErrCode BundleMgrHostImpl::GetAlternateModuleState(const std::string &bundleName
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     return dataMgr->GetAlternateModuleState(bundleName, moduleName, versionCode, enabled);
+}
+
+ErrCode BundleMgrHostImpl::QueryReconcileCache(const std::string &bundleName, MessageParcel &reply)
+{
+    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED)) {
+        APP_LOGE_NOFUNC("QueryReconcileCache permission denied %{public}d %{public}d",
+            IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        if (!reply.WriteInt32(ERR_BUNDLE_MANAGER_PERMISSION_DENIED)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    // The query is foundation-only: only the foundation process identity
+    // is trusted beyond the permission gate, mirroring the
+    // GetSignatureInfoByBundleName foundation check.
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    if (callingUid != Constants::FOUNDATION_UID) {
+        APP_LOGE_NOFUNC("QueryReconcileCache calling uid %{public}d is not foundation", callingUid);
+        if (!reply.WriteInt32(ERR_BUNDLE_MANAGER_PERMISSION_DENIED)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    APP_LOGD("QueryReconcileCache bundleName: %{public}s", bundleName.c_str());
+    auto installdClient = DelayedSingleton<InstalldClient>::GetInstance();
+    if (installdClient == nullptr) {
+        APP_LOGE("installdClient is nullptr");
+        if (!reply.WriteInt32(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+    ReconcileCacheParam param;
+    // The installd reply errno-merges business codes (parcel_macro.h: codes
+    // >= APPEXECFWK_INSTALLD_ERR_OFFSET carry the errno in the low bits of
+    // the code's reserved range) and the proxy returns the combined code
+    // as-is — floor it back to the pure business code here
+    // (ExtractInstalldBusinessErrCode) so the tool-facing reply carries the
+    // v12 state set exactly. Client-side codes (PARCEL_ERROR,
+    // INSTALLD_SERVICE_ERROR, INSTALLD_SERVICE_DIED) sit below the installd
+    // offset and pass through unchanged.
+    ErrCode result = ExtractInstalldBusinessErrCode(
+        installdClient->ParseReconcileCache(bundleName, param));
+    if (!reply.WriteInt32(result)) {
+        APP_LOGE("write reconcile cache query result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    // v12: the state set is fully encoded in the extracted result code —
+    // ERR_OK carries the record stream, NOT_EXIST is the normal no-record
+    // state (the tool maps it back to the historical {"isExist": false}
+    // output), PARSE_FAILED/RW_FAILED surface the code itself.
+    if (result == ERR_OK && !reply.WriteParcelable(&param)) {
+        APP_LOGE("write reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return result;
 }
 
 ErrCode BundleMgrHostImpl::GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,

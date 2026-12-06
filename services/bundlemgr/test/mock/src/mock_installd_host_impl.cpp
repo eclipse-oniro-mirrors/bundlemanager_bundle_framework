@@ -39,6 +39,14 @@ std::vector<MockReconcileCacheCall> g_createReconcileCacheCalls;
 std::vector<MockReconcileCacheCall> g_removeReconcileCacheCalls;
 std::vector<MockReconcileCacheCall> g_parseReconcileCacheCalls;
 ErrCode g_mockReconcileCacheResult = ERR_OK;
+// v13: batch query observability — call count plus an armable result list
+// (per-file failure skipping is installd-side walk logic, outside this mock).
+int32_t g_queryAllReconcileCacheCallCount = 0;
+std::vector<ReconcileCacheParam> g_mockQueryAllReconcileCacheResult;
+// v15: batch create observability — call count plus the full record list of
+// every call (the OTA walk now hands the whole list over in one transfer).
+int32_t g_batchCreateReconcileCacheCallCount = 0;
+std::vector<std::vector<ReconcileCacheParam>> g_batchCreateReconcileCacheParams;
 }  // namespace
 
 void ResetMockInstalldReconcileCache()
@@ -47,6 +55,10 @@ void ResetMockInstalldReconcileCache()
     g_removeReconcileCacheCalls.clear();
     g_parseReconcileCacheCalls.clear();
     g_mockReconcileCacheResult = ERR_OK;
+    g_queryAllReconcileCacheCallCount = 0;
+    g_mockQueryAllReconcileCacheResult.clear();
+    g_batchCreateReconcileCacheCallCount = 0;
+    g_batchCreateReconcileCacheParams.clear();
 }
 
 void SetMockReconcileCacheResult(ErrCode result)
@@ -65,6 +77,33 @@ bool GetMockInstalldCreateReconcileCacheCall(size_t index, ReconcileCacheParam &
         return false;
     }
     param = g_createReconcileCacheCalls[index].param;
+    return true;
+}
+
+int32_t GetMockInstalldBatchCreateReconcileCacheCallCount()
+{
+    return g_batchCreateReconcileCacheCallCount;
+}
+
+int32_t GetMockInstalldBatchCreateReconcileCacheParamCount(size_t callIndex)
+{
+    if (callIndex >= g_batchCreateReconcileCacheParams.size()) {
+        return -1;
+    }
+    return static_cast<int32_t>(g_batchCreateReconcileCacheParams[callIndex].size());
+}
+
+bool GetMockInstalldBatchCreateReconcileCacheParam(size_t callIndex, size_t paramIndex,
+    ReconcileCacheParam &param)
+{
+    if (callIndex >= g_batchCreateReconcileCacheParams.size()) {
+        return false;
+    }
+    const auto &params = g_batchCreateReconcileCacheParams[callIndex];
+    if (paramIndex >= params.size()) {
+        return false;
+    }
+    param = params[paramIndex];
     return true;
 }
 
@@ -808,6 +847,45 @@ ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
     g_parseReconcileCacheCalls.push_back(call);
     param = ReconcileCacheParam();
     return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: record the call, hand back the armed list on success
+    // (the walk itself is real installd code, never this mock).
+    ++g_queryAllReconcileCacheCallCount;
+    if (g_mockReconcileCacheResult != ERR_OK) {
+        return g_mockReconcileCacheResult;
+    }
+    params = g_mockQueryAllReconcileCacheResult;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: record the call plus the whole record list (the
+    // per-record fan-out is real installd-side logic, never this mock). The
+    // armed result knob drives the return code — a non-ERR_OK arm means the
+    // transfer itself failed (failedCount is left untouched, mirroring the
+    // real host, which only writes it on success).
+    ++g_batchCreateReconcileCacheCallCount;
+    g_batchCreateReconcileCacheParams.push_back(params);
+    if (g_mockReconcileCacheResult != ERR_OK) {
+        return g_mockReconcileCacheResult;
+    }
+    failedCount = 0;
+    return ERR_OK;
+}
+
+int32_t GetMockInstalldQueryAllReconcileCacheCallCount()
+{
+    return g_queryAllReconcileCacheCallCount;
+}
+
+void SetMockInstalldQueryAllReconcileCacheResult(const std::vector<ReconcileCacheParam> &params)
+{
+    g_mockQueryAllReconcileCacheResult = params;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

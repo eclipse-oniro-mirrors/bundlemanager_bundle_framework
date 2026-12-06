@@ -5991,5 +5991,29 @@ ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
     return InstalldOperator::ParseReconcileCacheFile(bundleName, param);
 }
 
+ErrCode InstalldHostImpl::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: installd-only surface (no BMS relay), so the caller
+    // gate is installd's own foundation-process check — same trusted-caller
+    // contract as the single record parse.
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    return InstalldOperator::QueryAllReconcileCacheFiles(params);
+}
+
+ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: installd-only surface (no BMS relay), so the caller
+    // gate is installd's own foundation-process check — same trusted-caller
+    // contract as the single record write and the batch query.
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    return InstalldOperator::BatchWriteReconcileCache(params, failedCount);
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS
