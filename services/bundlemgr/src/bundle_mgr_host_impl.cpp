@@ -2462,6 +2462,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCa
     }
 
     CleanBundleCacheTask(bundleName, cleanCacheCallback, dataMgr, userId, appIndex);
+    APP_LOGI("CleanBundleCacheFilesForSelf %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     return ERR_OK;
 }
 
@@ -2693,8 +2694,7 @@ bool BundleMgrHostImpl::VerifyCleanBundleDataFilesPermission(bool &isCheckDebugA
 bool BundleMgrHostImpl::CleanBundleDataFiles(const std::string &bundleName, const int userId,
     const int appIndex, const int callerUid)
 {
-    APP_LOGD("start CleanBundleDataFiles, bundleName : %{public}s, userId:%{public}d, appIndex:%{public}d",
-        bundleName.c_str(), userId, appIndex);
+    APP_LOGI_NOFUNC("CleanBundleDataFiles %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     int32_t callingUid = callerUid;
     if (callerUid == -1) {
         callingUid =  IPCSkeleton::GetCallingUid();
@@ -4354,13 +4354,13 @@ ErrCode BundleMgrHostImpl::QueryExtensionAbilityInfoOptimal(const Want &want, co
     (void)dataMgr->QueryExtensionAbilityInfos(want, flag, userId, extensionInfos);
     dataMgr->QueryAllCloneExtensionInfos(want, flag, userId, extensionInfos);
     if (extensionInfos.empty()) {
-        LOG_NOFUNC_W(BMS_TAG_QUERY, "QEAIOptimal no valid extension info can be inquired");
+        LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal failed %{public}s/%{public}s/%{public}s %{public}d %{public}d",
+            extensionInfo.bundleName.c_str(), extensionInfo.moduleName.c_str(), extensionInfo.name.c_str(), flag,
+            userId);
         return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
     }
     dataMgr->SortExtensionAbilityInfos(extensionInfos);
     extensionInfo = extensionInfos.front();
-    LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal %{public}s/%{public}s/%{public}s",
-        extensionInfo.bundleName.c_str(), extensionInfo.moduleName.c_str(), extensionInfo.name.c_str());
     return ERR_OK;
 }
 

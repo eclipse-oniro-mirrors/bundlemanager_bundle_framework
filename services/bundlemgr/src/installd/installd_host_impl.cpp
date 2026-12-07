@@ -2223,8 +2223,8 @@ ErrCode InstalldHostImpl::CleanBundleDataDir(const std::string &dataDir,
 ErrCode InstalldHostImpl::CleanBundleDataDirByName(const std::string &bundleName, const int userid, const int appIndex,
     const bool isAtomicService)
 {
-    LOG_D(BMS_TAG_INSTALLD,
-        "CleanBundleDataDirByName -n:%{public}s,-u:%{public}d,appIndex:%{public}d,isAtomicService:%{public}d",
+    LOG_I(BMS_TAG_INSTALLD,
+        "CleanBundleDataDirByName %{public}s %{public}d %{public}d %{public}d",
         bundleName.c_str(), userid, appIndex, isAtomicService);
     if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
         LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
