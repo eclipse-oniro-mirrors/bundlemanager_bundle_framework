@@ -233,6 +233,9 @@ void InstallerHelper::CreateErrCodeMap(std::unordered_map<int32_t, int32_t>& err
             ERROR_APP_DISTRIBUTION_TYPE_NOT_ALLOW_INSTALL },
         { IStatusReceiver::ERR_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED,
             ERROR_APP_DISTRIBUTION_TYPE_NOT_ALLOW_INSTALL },
+        // user-isolate: same-name conflict across shared/isolated layers surfaces to
+        // callers like the shared-layer same-name conflict (bundle already exists)
+        { IStatusReceiver::ERR_INSTALL_BUNDLE_USER_ISOLATE_CONFLICT, ERROR_INSTALL_ALREADY_EXIST },
     };
 }
 
@@ -279,6 +282,8 @@ void InstallerHelper::CreateProxyErrCode(std::unordered_map<int32_t, int32_t>& e
             IStatusReceiver::ERR_INSTALL_FILE_PATH_INVALID },
         { ERR_BUNDLE_MANAGER_INSUFFICIENT_NUMBER_OF_SYSTEM_INODES,
             IStatusReceiver::ERR_INSTALL_INSUFFICIENT_NUMBER_OF_SYSTEM_INODES },
+        { ERR_APPEXECFWK_INSTALL_BUNDLE_USER_ISOLATE_CONFLICT,
+            IStatusReceiver::ERR_INSTALL_BUNDLE_USER_ISOLATE_CONFLICT },
     };
 }
 

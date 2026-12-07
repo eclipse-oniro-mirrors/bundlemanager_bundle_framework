@@ -1177,6 +1177,26 @@ std::string BundleUtil::CopyFileToSecurityDir(const std::string &filePath, const
     return destination;
 }
 
+std::string BundleUtil::GetUserBundleCodePath(int32_t userId, const std::string &bundleName)
+{
+    // Canonical user-isolate layout: /data/app/el1/bundle/public/<userId>/<bundleName>.
+    // Segment sanity only: bundle-name legality is enforced upstream by profile validation
+    // (CheckBundleNameIsValid), and user-isolate records never use prefixed effective names
+    // (dual-mode variants stay in the shared layer). userId must be positive:
+    // DEFAULT_USERID(0) is outside the isolate domain and always keeps the shared
+    // layout (FR-24 0-user exemption) - no "public/0/<name>" path is ever buildable.
+    // The empty return marks an invalid join so callers never operate on a
+    // half-built path.
+    if (userId <= 0 || bundleName.empty() || bundleName == "." || bundleName == ".." ||
+        bundleName.find(ServiceConstants::PATH_SEPARATOR) != std::string::npos) {
+        APP_LOGE("invalid segments for user bundle code path, userId: %{public}d bundleName:%{public}s",
+            userId, bundleName.c_str());
+        return "";
+    }
+    return std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        std::to_string(userId) + ServiceConstants::PATH_SEPARATOR + bundleName;
+}
+
 std::string BundleUtil::GetAppInstallPrefix(const std::string &filePath, bool rename)
 {
     // get ${bundleName} and ${userId} from

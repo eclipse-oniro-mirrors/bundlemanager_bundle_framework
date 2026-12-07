@@ -145,6 +145,7 @@ private:
 public:
     static constexpr const char* RENAME_INSTALL_KEY = "ohos.bms.param.renameInstall";
     static constexpr const char* ENTERPRISE_FOR_ALL_USER_KEY = "ohos.bms.param.enterpriseForAllUser";
+    static constexpr const char* USER_ISOLATE_INSTALL_KEY = "ohos.bms.param.bundleUserIsolate";
     static constexpr const char* PARAMETERS_VALUE_TRUE = "true";
 
     bool GetForceExecuted() const
@@ -214,6 +215,16 @@ public:
     {
         return parameters.find(ENTERPRISE_FOR_ALL_USER_KEY) != parameters.end() &&
             parameters.at(ENTERPRISE_FOR_ALL_USER_KEY) == PARAMETERS_VALUE_TRUE;
+    }
+
+    // Whether this install request carries the user-isolate intent marker
+    // (parameters[USER_ISOLATE_INSTALL_KEY] == "true"). A value convention on the existing
+    // parameters map - the map is already marshalled over IPC and exposed by the JS/ANI
+    // install options - so there is no signature, protocol or public API change.
+    bool IsUserIsolateInstall() const
+    {
+        return parameters.find(USER_ISOLATE_INSTALL_KEY) != parameters.end() &&
+            parameters.at(USER_ISOLATE_INSTALL_KEY) == PARAMETERS_VALUE_TRUE;
     }
 
     int32_t GetNotarizationCredentialStatus() const
