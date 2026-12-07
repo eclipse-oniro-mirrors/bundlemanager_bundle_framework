@@ -15,6 +15,9 @@
 
 #include <ani_signature_builder.h>
 
+#include <map>
+#include <string>
+
 #include "app_log_wrapper.h"
 #include "bundle_errors.h"
 #include "bundle_mgr_interface.h"
@@ -29,6 +32,7 @@ namespace AppExecFwk {
 using namespace OHOS::AAFwk;
 namespace {
 constexpr const char* NS_NAME_DEFAULTAPPMANAGER = "@ohos.bundle.defaultAppManager.defaultAppManager";
+constexpr const char* APPLICATIONTYPE_CLASSNAME = "@ohos.bundle.defaultAppManager.defaultAppManager.ApplicationType";
 } // namespace
 
 static bool ParseType(ani_env *env, ani_string aniType, std::string& result)
@@ -143,6 +147,109 @@ static ani_object AniGetDefaultApplicationCandidates(ani_env *env,
     }
 
     return CommonFunAni::ConvertAniArray(env, abilityInfos, CommonFunAni::ConvertAbilityInfo);
+}
+
+static ani_object ConvertPresetBundleInfoMap(ani_env *env, const std::map<std::string, BundleInfo> &bundleInfos)
+{
+    ani_class cls = nullptr;
+    static const std::string className = "std.core.Map";
+    if (env->FindClass(className.c_str(), &cls) != ANI_OK || cls == nullptr) {
+        APP_LOGE("FindClass std.core.Map failed");
+        return nullptr;
+    }
+    ani_method mapCtor = nullptr;
+    if (env->Class_FindMethod(cls, "<ctor>",
+        "X{C{std.core.Iterable}C{std.core.Null}C{std.core.ReadonlyArray}}:", &mapCtor) != ANI_OK) {
+        APP_LOGE("Find Map ctor failed");
+        return nullptr;
+    }
+    ani_ref undefinedArg = nullptr;
+    if (env->GetUndefined(&undefinedArg) != ANI_OK) {
+        APP_LOGE("GetUndefined failed");
+        return nullptr;
+    }
+    ani_object aniMap = nullptr;
+    if (env->Object_New(cls, mapCtor, &aniMap, undefinedArg) != ANI_OK || aniMap == nullptr) {
+        APP_LOGE("Map Object_New failed");
+        return nullptr;
+    }
+    ani_method setMethod = nullptr;
+    if (env->Class_FindMethod(cls, "set", "YY:C{std.core.Map}", &setMethod) != ANI_OK) {
+        APP_LOGE("Find Map set failed");
+        return nullptr;
+    }
+    ani_class enumCls = nullptr;
+    static const std::string enumClassName =
+        arkts::ani_signature::Builder::BuildClass(APPLICATIONTYPE_CLASSNAME).Descriptor();
+    if (env->FindClass(enumClassName.c_str(), &enumCls) != ANI_OK || enumCls == nullptr) {
+        APP_LOGE("FindClass ApplicationType failed");
+        return nullptr;
+    }
+    for (const auto &item : bundleInfos) {
+        ani_static_field keyField {};
+        if (env->Class_FindStaticField(enumCls, item.first.c_str(), &keyField) != ANI_OK) {
+            APP_LOGE("Find ApplicationType.%{public}s failed", item.first.c_str());
+            return nullptr;
+        }
+        ani_ref key = nullptr;
+        if (env->Class_GetStaticField_Ref(enumCls, keyField, &key) != ANI_OK || key == nullptr) {
+            APP_LOGE("Get ApplicationType.%{public}s failed", item.first.c_str());
+            return nullptr;
+        }
+        ani_object value = CommonFunAni::ConvertDefaultAppBundleInfo(env, item.second);
+        if (value == nullptr) {
+            APP_LOGE("ConvertDefaultAppBundleInfo failed");
+            return nullptr;
+        }
+        ani_ref setResult = nullptr;
+        if (env->Object_CallMethod_Ref(aniMap, setMethod, &setResult, key, value) != ANI_OK) {
+            APP_LOGE("Map set failed");
+            return nullptr;
+        }
+    }
+    return aniMap;
+}
+
+static ani_object AniGetPresetDefaultApplications(ani_env *env, ani_string aniAppType, ani_boolean aniHasAppType)
+{
+    APP_LOGD("ani GetPresetDefaultApplications called");
+    bool hasAppType = CommonFunAni::AniBooleanToBool(aniHasAppType);
+    std::string appType;
+    if (hasAppType && !ParseType(env, aniAppType, appType)) {
+        APP_LOGE("appType invalid");
+        BusinessErrorAni::ThrowCommonError(env, ERROR_PARAM_CHECK_ERROR, TYPE_CHECK, TYPE_STRING);
+        return nullptr;
+    }
+    if (hasAppType && appType.empty()) {
+        APP_LOGE("appType is empty");
+        BusinessErrorAni::ThrowError(env, ERROR_INVALID_TYPE, "The specified type is invalid");
+        return nullptr;
+    }
+    auto defaultAppProxy = CommonFunc::GetDefaultAppProxy();
+    if (defaultAppProxy == nullptr) {
+        APP_LOGE("defaultAppProxy is null");
+        BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
+            GET_PRESET_DEFAULT_APPLICATIONS, Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+        return nullptr;
+    }
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = defaultAppProxy->GetPresetDefaultApplications(appType, bundleInfos);
+    if (ret != ERR_OK) {
+        APP_LOGE("GetPresetDefaultApplications failed ret: %{public}d", ret);
+        BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
+            GET_PRESET_DEFAULT_APPLICATIONS, Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+        return nullptr;
+    }
+
+    ani_object result = ConvertPresetBundleInfoMap(env, bundleInfos);
+    if (result == nullptr) {
+        APP_LOGE("ConvertPresetBundleInfoMap failed");
+        BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
+            GET_PRESET_DEFAULT_APPLICATIONS, Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+        return nullptr;
+    }
+    return result;
 }
 
 static void AniSetDefaultApplication(ani_env *env,
@@ -275,6 +382,8 @@ ANI_EXPORT ani_status ANI_Constructor(ani_vm* vm, uint32_t* result)
             reinterpret_cast<void*>(AniGetDefaultApplication) },
         ani_native_function { "getDefaultApplicationCandidatesNative", nullptr,
             reinterpret_cast<void*>(AniGetDefaultApplicationCandidates) },
+        ani_native_function { "getPresetDefaultApplicationsNative", nullptr,
+            reinterpret_cast<void*>(AniGetPresetDefaultApplications) },
         ani_native_function { "setDefaultApplicationNative", nullptr,
             reinterpret_cast<void*>(AniSetDefaultApplication) },
         ani_native_function { "resetDefaultApplicationNative", nullptr,

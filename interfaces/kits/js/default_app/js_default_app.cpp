@@ -37,6 +37,16 @@ using namespace OHOS::AAFwk;
 namespace {
 constexpr int32_t NAPI_RETURN_ZERO = 0;
 const char* PARAM_TYPE_CHECK_ERROR_WITH_POS = "param type check error, error position : ";
+
+std::string GetAppTypeDisplayName(const std::string& appType)
+{
+    for (const auto& item : TYPE_MAPPING) {
+        if (item.second == appType) {
+            return item.first;
+        }
+    }
+    return appType;
+}
 }
 
 static bool ParseType(napi_env env, napi_value value, std::string& result)
@@ -536,6 +546,97 @@ napi_value GetDefaultApplicationCandidates(napi_env env, napi_callback_info info
         GetDefaultApplicationCandidatesComplete);
     callbackPtr.release();
     APP_LOGD("call GetDefaultApplicationCandidates done");
+    return promise;
+}
+
+static ErrCode InnerGetPresetDefaultApplications(DefaultAppCallbackInfo *info)
+{
+    if (info == nullptr) {
+        APP_LOGE("info is null");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    auto defaultAppProxy = CommonFunc::GetDefaultAppProxy();
+    if (defaultAppProxy == nullptr) {
+        APP_LOGE("defaultAppProxy is null");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    ErrCode ret = defaultAppProxy->GetPresetDefaultApplications(info->type, info->bundleInfos);
+    APP_LOGD("GetPresetDefaultApplications ErrCode : %{public}d", ret);
+    return CommonFunc::ConvertErrCode(ret);
+}
+
+void GetPresetDefaultApplicationsExec(napi_env env, void *data)
+{
+    DefaultAppCallbackInfo *asyncCallbackInfo = reinterpret_cast<DefaultAppCallbackInfo *>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return;
+    }
+    asyncCallbackInfo->err = InnerGetPresetDefaultApplications(asyncCallbackInfo);
+}
+
+void GetPresetDefaultApplicationsComplete(napi_env env, napi_status status, void *data)
+{
+    DefaultAppCallbackInfo *asyncCallbackInfo = reinterpret_cast<DefaultAppCallbackInfo *>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return;
+    }
+    std::unique_ptr<DefaultAppCallbackInfo> callbackPtr {asyncCallbackInfo};
+    napi_value result[ARGS_SIZE_TWO] = {0};
+    if (asyncCallbackInfo->err == NO_ERROR) {
+        NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[ARGS_POS_ZERO]));
+        NAPI_CALL_RETURN_VOID(env, napi_create_map(env, &result[ARGS_POS_ONE]));
+        for (const auto &item : asyncCallbackInfo->bundleInfos) {
+            napi_value key = nullptr;
+            napi_value value = nullptr;
+            std::string displayName = GetAppTypeDisplayName(item.first);
+            NAPI_CALL_RETURN_VOID(env,
+                napi_create_string_utf8(env, displayName.c_str(), NAPI_AUTO_LENGTH, &key));
+            NAPI_CALL_RETURN_VOID(env, napi_create_object(env, &value));
+            ConvertBundleInfo(env, value, item.second);
+            NAPI_CALL_RETURN_VOID(env, napi_map_set_property(env, result[ARGS_POS_ONE], key, value));
+        }
+    } else {
+        result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
+            GET_PRESET_DEFAULT_APPLICATIONS, Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+    }
+    CommonFunc::NapiReturnDeferred<DefaultAppCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
+}
+
+napi_value GetPresetDefaultApplications(napi_env env, napi_callback_info info)
+{
+    APP_LOGD("begin to GetPresetDefaultApplications");
+    DefaultAppCallbackInfo *asyncCallbackInfo = new (std::nothrow) DefaultAppCallbackInfo(env);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        BusinessError::ThrowError(env, ERROR_BUNDLE_SERVICE_EXCEPTION, "alloc callback info failed");
+        return nullptr;
+    }
+    std::unique_ptr<DefaultAppCallbackInfo> callbackPtr {asyncCallbackInfo};
+    NapiArg args(env, info);
+    if (!args.Init(ARGS_SIZE_ZERO, ARGS_SIZE_ONE)) {
+        APP_LOGE("param count invalid");
+        BusinessError::ThrowTooFewParametersError(env, ERROR_PARAM_CHECK_ERROR);
+        return nullptr;
+    }
+    if (args.GetMaxArgc() == ARGS_SIZE_ONE) {
+        if (!ParseType(env, args[ARGS_POS_ZERO], asyncCallbackInfo->type)) {
+            APP_LOGE("appType invalid");
+            BusinessError::ThrowParameterTypeError(env, ERROR_PARAM_CHECK_ERROR, TYPE_CHECK, TYPE_STRING);
+            return nullptr;
+        }
+        if (asyncCallbackInfo->type.empty()) {
+            APP_LOGE("appType is empty");
+            BusinessError::ThrowError(env, ERROR_INVALID_TYPE, "The specified type is invalid");
+            return nullptr;
+        }
+    }
+    auto promise = CommonFunc::AsyncCallNativeMethod<DefaultAppCallbackInfo>(
+        env, asyncCallbackInfo, GET_PRESET_DEFAULT_APPLICATIONS, GetPresetDefaultApplicationsExec,
+        GetPresetDefaultApplicationsComplete);
+    callbackPtr.release();
+    APP_LOGD("call GetPresetDefaultApplications done");
     return promise;
 }
 

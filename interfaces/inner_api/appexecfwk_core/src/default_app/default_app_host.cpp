@@ -15,6 +15,8 @@
 
 #include "default_app_host.h"
 
+#include <cstdint>
+
 #include "app_log_tag_wrapper.h"
 #include "app_log_wrapper.h"
 #include "appexecfwk_errors.h"
@@ -67,6 +69,8 @@ int DefaultAppHost::OnRemoteRequest(
             return HandleSetDefaultApplicationForCustom(data, reply);
         case static_cast<uint32_t>(DefaultAppInterfaceCode::GET_DEFAULT_APPLICATION_CANDIDATES):
             return HandleGetDefaultApplicationCandidates(data, reply);
+        case static_cast<uint32_t>(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS):
+            return HandleGetPresetDefaultApplications(data, reply);
         default:
             LOG_W(BMS_TAG_DEFAULT, "DefaultAppHost receive unknown code, code =  %{public}d", code);
             return IPCObjectStub::OnRemoteRequest(code, data, reply, option);
@@ -203,6 +207,42 @@ ErrCode DefaultAppHost::HandleGetDefaultApplicationCandidates(MessageParcel& dat
         return ERR_OK;
     }
     return WriteVectorToParcel<AbilityInfo>(abilityInfos, reply);
+}
+
+ErrCode DefaultAppHost::HandleGetPresetDefaultApplications(MessageParcel& data, MessageParcel& reply)
+{
+    LOG_I(BMS_TAG_DEFAULT, "begin to HandleGetPresetDefaultApplications");
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string appType = data.ReadString();
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = GetPresetDefaultApplications(appType, bundleInfos);
+    if (ret == ERR_OK && bundleInfos.size() > static_cast<size_t>(INT32_MAX)) {
+        LOG_E(BMS_TAG_DEFAULT, "preset app count %{public}zu exceeds INT32_MAX", bundleInfos.size());
+        ret = ERR_APPEXECFWK_PARCEL_ERROR;
+        bundleInfos.clear();
+    }
+    if (!reply.WriteInt32(ret)) {
+        LOG_E(BMS_TAG_DEFAULT, "write ret failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret != ERR_OK) {
+        return ERR_OK;
+    }
+    if (!reply.WriteInt32(static_cast<int32_t>(bundleInfos.size()))) {
+        LOG_E(BMS_TAG_DEFAULT, "write size failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    for (auto& item : bundleInfos) {
+        if (!reply.WriteString(item.first)) {
+            LOG_E(BMS_TAG_DEFAULT, "write type failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        if (!reply.WriteParcelable(&item.second)) {
+            LOG_E(BMS_TAG_DEFAULT, "write BundleInfo failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+    }
+    return ERR_OK;
 }
 
 int32_t DefaultAppHost::AllocatAshmemNum()

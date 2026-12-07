@@ -15,6 +15,8 @@
 
 #include "default_app_mgr.h"
 
+#include <vector>
+
 #include "app_log_tag_wrapper.h"
 #include "bms_extension_client.h"
 #include "browser_permission_config.h"
@@ -1359,6 +1361,121 @@ ErrCode DefaultAppMgr::GetDefaultApplicationCandidates(int32_t userId, const std
     std::vector<AbilityInfo> result;
     CollectBrowserCandidates(userId, abilityFlags, dataMgr, result);
     abilityInfos = std::move(result);
+    return ERR_OK;
+}
+
+ErrCode DefaultAppMgr::GetPresetBundleInfo(
+    int32_t userId, const std::string& bundleName, BundleInfo& bundleInfo) const
+{
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    int32_t flags = static_cast<int32_t>(GET_BUNDLE_WITH_ABILITIES) |
+        static_cast<int32_t>(GET_BUNDLE_WITH_EXTENSION_INFO);
+    if (!dataMgr->GetBundleInfo(bundleName, flags, bundleInfo, userId)) {
+        LOG_W(BMS_TAG_DEFAULT, "bundle %{public}s is not installed for user %{public}d",
+            bundleName.c_str(), userId);
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    if (!bundleInfo.isPreInstallApp) {
+        LOG_W(BMS_TAG_DEFAULT, "bundle %{public}s is not a preinstalled application", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    return ERR_OK;
+}
+
+std::string DefaultAppMgr::GetApplicationType(const std::string& type)
+{
+    if (IsAppType(type)) {
+        return type;
+    }
+    size_t len = sizeof(APP_TYPES_KEY) / sizeof(APP_TYPES_KEY[0]);
+    for (size_t i = 0; i < len; ++i) {
+        if (APP_TYPES_VALUE[i].find(type) != APP_TYPES_VALUE[i].end()) {
+            return APP_TYPES_KEY[i];
+        }
+    }
+    return "";
+}
+
+ErrCode DefaultAppMgr::GetPresetDefaultApplications(const std::string& appType,
+    std::map<std::string, BundleInfo>& bundleInfos) const
+{
+    bundleInfos.clear();
+    int32_t userId = IPCSkeleton::GetCallingUid() / Constants::BASE_USER_RANGE;
+    bool hasAppType = !appType.empty();
+
+    std::map<std::string, Element> primaryInfos;
+    std::map<std::string, Element> backupInfos;
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    defaultAppDb_->GetPresetInfosFromJson(primaryInfos, backupInfos);
+
+    // Only entries that correspond to an ApplicationType are kept, and UTD entries are merged into
+    // their ApplicationType. An exact ApplicationType entry wins over a UTD entry of the same type.
+    auto mergeConfig = [](const std::map<std::string, Element>& infos) {
+        std::map<std::string, Element> result;
+        for (const auto& item : infos) {
+            std::string applicationType = GetApplicationType(item.first);
+            if (applicationType.empty()) {
+                continue;
+            }
+            if (item.first == applicationType) {
+                result[applicationType] = item.second;
+            } else {
+                result.emplace(applicationType, item.second);
+            }
+        }
+        return result;
+    };
+    // The primary config takes precedence over the backup config.
+    std::map<std::string, Element> appTypeInfos = mergeConfig(backupInfos);
+    for (const auto& item : mergeConfig(primaryInfos)) {
+        appTypeInfos[item.first] = item.second;
+    }
+    if (hasAppType) {
+        std::vector<std::string> keys = Normalize(appType);
+        if (keys.empty()) {
+            LOG_W(BMS_TAG_DEFAULT, "normalized appType empty");
+            return ERR_BUNDLE_MANAGER_INVALID_TYPE;
+        }
+        std::map<std::string, Element> selectedInfos;
+        for (const auto& key : keys) {
+            std::string applicationType = GetApplicationType(key);
+            auto iter = appTypeInfos.find(applicationType);
+            if (iter != appTypeInfos.end()) {
+                selectedInfos.insert(*iter);
+            }
+        }
+        if (selectedInfos.empty()) {
+            LOG_W(BMS_TAG_DEFAULT, "preset config has no matched appType");
+            return ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST;
+        }
+        appTypeInfos.swap(selectedInfos);
+    }
+    for (const auto& item : appTypeInfos) {
+        BundleInfo bundleInfo;
+        ErrCode itemRet = GetPresetBundleInfo(userId, item.second.bundleName, bundleInfo);
+        if (itemRet == ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST) {
+            LOG_W(BMS_TAG_DEFAULT, "skip type %{public}s", item.first.c_str());
+            continue;
+        }
+        if (itemRet != ERR_OK) {
+            LOG_E(BMS_TAG_DEFAULT, "get preset bundle info failed, type:%{public}s, ret:%{public}d",
+                item.first.c_str(), itemRet);
+            bundleInfos.clear();
+            return itemRet;
+        }
+        bundleInfos.emplace(item.first, std::move(bundleInfo));
+    }
+    if (hasAppType && bundleInfos.empty()) {
+        LOG_W(BMS_TAG_DEFAULT, "preset app of the specified appType is not installed");
+        return ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST;
+    }
     return ERR_OK;
 }
 }

@@ -41,6 +41,8 @@ public:
     ErrCode retSetCustom_ = ERR_OK;
     ErrCode retGetCandidates_ = ERR_OK;
     std::vector<AbilityInfo> candidates_;
+    ErrCode retPreset_ = ERR_OK;
+    std::map<std::string, BundleInfo> presetInfos_;
 
     ErrCode IsDefaultApplication(const std::string &type, bool &isDefaultApp) override
     {
@@ -75,6 +77,12 @@ public:
     {
         abilityInfos = candidates_;
         return retGetCandidates_;
+    }
+    ErrCode GetPresetDefaultApplications(const std::string &appType,
+        std::map<std::string, BundleInfo> &bundleInfos) override
+    {
+        bundleInfos = presetInfos_;
+        return retPreset_;
     }
 };
 
@@ -305,6 +313,64 @@ TEST_F(BmsDefaultAppHostTest, HandleGetDefaultApplicationCandidates_HostError)
     EXPECT_EQ(ret, NO_ERROR);
     ErrCode errCode = reply.ReadInt32();
     EXPECT_EQ(errCode, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+// === HandleGetPresetDefaultApplications ===
+
+TEST_F(BmsDefaultAppHostTest, HandleGetPresetDefaultApplications_Success)
+{
+    BundleInfo info;
+    info.name = "com.test.preset";
+    host_->presetInfos_.emplace("BROWSER", info);
+
+    MessageParcel data;
+    WriteInterfaceToken(data);
+    data.WriteString("BROWSER");
+    MessageParcel reply;
+    MessageOption option;
+    int32_t ret = host_->OnRemoteRequest(
+        static_cast<uint32_t>(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS), data, reply, option);
+    EXPECT_EQ(ret, NO_ERROR);
+    ErrCode errCode = reply.ReadInt32();
+    EXPECT_EQ(errCode, ERR_OK);
+    int32_t size = reply.ReadInt32();
+    EXPECT_EQ(size, 1);
+    EXPECT_EQ(reply.ReadString(), "BROWSER");
+    std::unique_ptr<BundleInfo> readInfo(reply.ReadParcelable<BundleInfo>());
+    ASSERT_NE(readInfo, nullptr);
+    EXPECT_EQ(readInfo->name, "com.test.preset");
+}
+
+TEST_F(BmsDefaultAppHostTest, HandleGetPresetDefaultApplications_Empty)
+{
+    MessageParcel data;
+    WriteInterfaceToken(data);
+    data.WriteString("");
+    MessageParcel reply;
+    MessageOption option;
+    int32_t ret = host_->OnRemoteRequest(
+        static_cast<uint32_t>(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS), data, reply, option);
+    EXPECT_EQ(ret, NO_ERROR);
+    ErrCode errCode = reply.ReadInt32();
+    EXPECT_EQ(errCode, ERR_OK);
+    int32_t size = reply.ReadInt32();
+    EXPECT_EQ(size, 0);
+}
+
+TEST_F(BmsDefaultAppHostTest, HandleGetPresetDefaultApplications_HostError)
+{
+    host_->retPreset_ = ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST;
+
+    MessageParcel data;
+    WriteInterfaceToken(data);
+    data.WriteString("AUDIO");
+    MessageParcel reply;
+    MessageOption option;
+    int32_t ret = host_->OnRemoteRequest(
+        static_cast<uint32_t>(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS), data, reply, option);
+    EXPECT_EQ(ret, NO_ERROR);
+    ErrCode errCode = reply.ReadInt32();
+    EXPECT_EQ(errCode, ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST);
 }
 
 // === AllocatAshmemNum / WriteParcelableIntoAshmem ===

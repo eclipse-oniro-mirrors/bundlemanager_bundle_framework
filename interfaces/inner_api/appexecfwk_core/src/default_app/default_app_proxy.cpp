@@ -256,6 +256,51 @@ ErrCode DefaultAppProxy::GetDefaultApplicationCandidates(int32_t userId, const s
     return GetVectorParcelInfo<AbilityInfo>(reply, abilityInfos);
 }
 
+ErrCode DefaultAppProxy::GetPresetDefaultApplications(const std::string& appType,
+    std::map<std::string, BundleInfo>& bundleInfos)
+{
+    LOG_D(BMS_TAG_DEFAULT, "begin to GetPresetDefaultApplications");
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        LOG_E(BMS_TAG_DEFAULT, "WriteInterfaceToken failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(appType)) {
+        LOG_E(BMS_TAG_DEFAULT, "write appType failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendRequest(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS, data, reply)) {
+        LOG_E(BMS_TAG_DEFAULT, "SendRequest failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    ErrCode ret = reply.ReadInt32();
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_DEFAULT, "reply err: %{public}d", ret);
+        return ret;
+    }
+    int32_t size = reply.ReadInt32();
+    if (size < 0) {
+        LOG_E(BMS_TAG_DEFAULT, "invalid size: %{public}d", size);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    bundleInfos.clear();
+    for (int32_t i = 0; i < size; ++i) {
+        std::string type = reply.ReadString();
+        std::unique_ptr<BundleInfo> info(reply.ReadParcelable<BundleInfo>());
+        if (info == nullptr) {
+            LOG_E(BMS_TAG_DEFAULT, "ReadParcelable BundleInfo failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        bundleInfos.emplace(std::move(type), std::move(*info));
+    }
+    return ERR_OK;
+}
+
 ErrCode DefaultAppProxy::ResetDefaultApplication(int32_t userId, const std::string& type)
 {
     LOG_D(BMS_TAG_DEFAULT, "begin to ResetDefaultApplication");

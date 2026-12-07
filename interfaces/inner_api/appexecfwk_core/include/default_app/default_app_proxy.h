@@ -37,6 +37,8 @@ public:
         const Want& want) override;
     virtual ErrCode GetDefaultApplicationCandidates(int32_t userId, const std::string& type,
         int32_t abilityFlags, std::vector<AbilityInfo>& abilityInfos) override;
+    virtual ErrCode GetPresetDefaultApplications(const std::string& appType,
+        std::map<std::string, BundleInfo>& bundleInfos) override;
 
 private:
     template <typename T>

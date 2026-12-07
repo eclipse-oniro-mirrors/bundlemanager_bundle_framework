@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdint>
+#include <map>
 #include <vector>
 #include "default_app_proxy.h"
 #include "bundle_framework_core_ipc_interface_code.h"
@@ -33,6 +34,7 @@ using OHOS::AAFwk::Want;
 namespace {
 constexpr int32_t MAX_PARCEL_CAPACITY = 100 * 1024 * 1024; // 100M, mirrors MAX_IPC_ALLOWED_CAPACITY
 const int32_t TEST_USER_ID = 100;
+constexpr int32_t TEST_PRESET_COUNT = 2;
 // A reply count far larger than the payload can actually hold; the proxy must reject the
 // malformed candidate buffer instead of masking the verify failure as ERR_OK.
 constexpr int32_t LIAR_CLAIMED_COUNT = 10000;
@@ -145,6 +147,30 @@ public:
             reply.WriteParcelable(&info);
         } else if (code == static_cast<uint32_t>(DefaultAppInterfaceCode::GET_DEFAULT_APPLICATION_CANDIDATES)) {
             return WriteCandidatesReply(reply);
+        } else if (code == static_cast<uint32_t>(DefaultAppInterfaceCode::GET_PRESET_DEFAULT_APPLICATIONS)) {
+            return WritePresetReply(reply);
+        }
+        return 0;
+    }
+
+    // Builds the preset-default-app reply: int32 count, then each string key and BundleInfo.
+    int WritePresetReply(MessageParcel &reply)
+    {
+        if (!reply.WriteInt32(presetSize_)) {
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        if (presetMissingInfo_) {
+            return 0;
+        }
+        for (int32_t i = 0; i < presetSize_; ++i) {
+            if (!reply.WriteString(i == 0 ? "BROWSER" : "IMAGE")) {
+                return ERR_APPEXECFWK_PARCEL_ERROR;
+            }
+            BundleInfo info;
+            info.name = "com.test.preset";
+            if (!reply.WriteParcelable(&info)) {
+                return ERR_APPEXECFWK_PARCEL_ERROR;
+            }
         }
         return 0;
     }
@@ -222,6 +248,8 @@ public:
     uint32_t lastCode_ = 0;
     bool shouldFail_ = false;
     int32_t replyErr_ = ERR_OK;
+    int32_t presetSize_ = 0;
+    bool presetMissingInfo_ = false;
     ReplyMode replyMode_ = MODE_EMPTY_VECTOR;
 };
 
@@ -463,6 +491,55 @@ TEST_F(BmsDefaultAppProxyTest, GetDefaultApplicationCandidates_ZeroCount)
     ErrCode ret = proxy_->GetDefaultApplicationCandidates(TEST_USER_ID, "BROWSER", 0, infos);
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_TRUE(infos.empty());
+}
+
+// === GetPresetDefaultApplications ===
+
+TEST_F(BmsDefaultAppProxyTest, GetPresetDefaultApplications_Success)
+{
+    remote_->presetSize_ = TEST_PRESET_COUNT;
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = proxy_->GetPresetDefaultApplications("BROWSER", bundleInfos);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(bundleInfos.size(), static_cast<size_t>(TEST_PRESET_COUNT));
+    EXPECT_EQ(bundleInfos["BROWSER"].name, "com.test.preset");
+    EXPECT_EQ(bundleInfos["IMAGE"].name, "com.test.preset");
+}
+
+TEST_F(BmsDefaultAppProxyTest, GetPresetDefaultApplications_ErrReply)
+{
+    remote_->replyErr_ = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = proxy_->GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+TEST_F(BmsDefaultAppProxyTest, GetPresetDefaultApplications_NegativeSize)
+{
+    remote_->presetSize_ = -1;
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = proxy_->GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+TEST_F(BmsDefaultAppProxyTest, GetPresetDefaultApplications_MissingBundleInfo)
+{
+    remote_->presetSize_ = 1;
+    remote_->presetMissingInfo_ = true;
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = proxy_->GetPresetDefaultApplications("BROWSER", bundleInfos);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+TEST_F(BmsDefaultAppProxyTest, GetPresetDefaultApplications_SendRequestFailed)
+{
+    remote_->shouldFail_ = true;
+    std::map<std::string, BundleInfo> bundleInfos;
+    ErrCode ret = proxy_->GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PARCEL_ERROR);
 }
 
 // === Null remote ===

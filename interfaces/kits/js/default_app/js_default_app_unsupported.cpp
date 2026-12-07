@@ -115,5 +115,14 @@ napi_value GetDefaultApplicationCandidates(napi_env env, napi_callback_info info
     napi_throw(env, error);
     return nullptr;
 }
+
+napi_value GetPresetDefaultApplications(napi_env env, napi_callback_info info)
+{
+    APP_LOGE("SystemCapability.BundleManager.BundleFramework.DefaultApp not supported");
+    napi_value error = BusinessError::CreateCommonError(env, ERROR_SYSTEM_ABILITY_NOT_FOUND,
+        GET_PRESET_DEFAULT_APPLICATIONS);
+    napi_throw(env, error);
+    return nullptr;
+}
 } // AppExecFwk
 } // OHOS

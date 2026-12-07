@@ -37,6 +37,8 @@ public:
     virtual bool DeleteDefaultApplicationInfo(int32_t userId, const std::string& type) = 0;
     virtual void RegisterDeathListener() = 0;
     virtual void UnRegisterDeathListener() = 0;
+    virtual void GetPresetInfosFromJson(std::map<std::string, Element>& primaryInfos,
+        std::map<std::string, Element>& backupInfos) = 0;
 };
 } // namespace AppExecFwk
 } // namespace OHOS
