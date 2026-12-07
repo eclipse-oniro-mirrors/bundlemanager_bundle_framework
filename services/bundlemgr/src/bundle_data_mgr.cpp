@@ -12722,7 +12722,8 @@ bool BundleDataMgr::SaveBootReconcileIdentity(const std::string &name, int32_t u
     }
     current.ReplaceIdentity(replacement);
     it->second.AddInnerBundleUserInfo(current);
-    if (records == &bundleInfos_ && expected.uid != uid) {
+    // A shared runtime UID can equal the user ID and cannot identify one bundle.
+    if (records == &bundleInfos_ && expected.uid != uid && uid >= Constants::BASE_APP_UID && uid != userId) {
         InsertBundleIdMapEntry(uid, key);
     }
     return true;

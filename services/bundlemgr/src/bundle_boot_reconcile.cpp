@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <tuple>
 #include <vector>
 
@@ -26,10 +27,10 @@
 #include "accesstoken_kit.h"
 #include "bundle_data_mgr.h"
 #include "bundle_spm_manager.h"
-#include "bundle_util.h"
 #include "dual_mode_helper.h"
 #include "ffrt.h"
 #include "installd_client.h"
+#include "ipc/create_dir_param.h"
 
 namespace OHOS::AppExecFwk {
 namespace {
@@ -65,25 +66,74 @@ AT::BundlePolicy GetPolicy(const InnerBundleInfo &info)
     return BundleSpmManager::CreateBundlePolicy(info, 0, debug);
 }
 
-bool CanAdoptIdentity(const InnerBundleInfo &info, const InnerBundleUserInfo &user, const AT::Identity &identity)
+void NormalizeReconcileIdentity(AT::Identity &identity)
+{
+    // Use appUid as the reconcile UID until ATM supplies the runtime UID in its list.
+    identity.uid = identity.appUid;
+}
+
+bool IsValidIdentity(const AT::Identity &identity)
 {
     AT::AccessTokenIDEx token {};
     token.tokenIDEx = identity.tokenId;
-    int32_t userId = user.bundleUserInfo.userId;
-    if (token.tokenIdExStruct.tokenID == 0 || identity.uid <= 0 || identity.appUid <= 0 ||
-        BundleUtil::GetUserIdByUid(identity.uid) != userId || BundleUtil::GetUserIdByUid(identity.appUid) != userId) {
-        return false;
+    return token.tokenIdExStruct.tokenID != AT::INVALID_TOKENID && identity.uid >= 0 && identity.appUid >= 0;
+}
+
+CreateDirParam BuildOwnerMigrationParam(const InnerBundleInfo &info, int32_t userId, int32_t uid)
+{
+    CreateDirParam param;
+    param.bundleName = info.GetBundleName();
+    param.userId = userId;
+    param.uid = uid;
+    param.gid = uid;
+    param.appIndex = info.IsDualModeCloneApp() ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX :
+        Constants::INITIAL_APP_INDEX;
+    param.apl = info.GetAppPrivilegeLevel();
+    param.isPreInstallApp = info.IsPreInstallApp();
+    param.debug = info.GetBaseApplicationInfo().appProvisionType == Constants::APP_PROVISION_TYPE_DEBUG;
+    param.hasDriverExtension = info.HasDriverExtension();
+    param.extensionDirs = info.GetAllExtensionDirs();
+    param.isContainsEl5Dir = info.NeedCreateEl5Dir();
+    return param;
+}
+
+bool ReconcileDirectoryOwner(const BootScope &scope, const InnerBundleInfo &info,
+    const InnerBundleUserInfo &user, int32_t uid)
+{
+    const auto name = info.GetBundleName();
+    const bool dualMode = info.IsDualModeCloneApp();
+    const int32_t userId = user.bundleUserInfo.userId;
+    const auto dirName = dualMode ? DualModeHelper::GetDualModeBundleName(name) : name;
+    const auto path = ServiceConstants::BUNDLE_APP_DATA_BASE_DIR + ServiceConstants::BUNDLE_EL[0] +
+        ServiceConstants::PATH_SEPARATOR + std::to_string(userId) + ServiceConstants::BASE + dirName;
+    auto installd = InstalldClient::GetInstance();
+    FileStat stat;
+    ErrCode ret = installd->GetFileStat(path, BundleDirScene::GET_USER_DATA_FILE_STAT, stat);
+    if (ret != ERR_OK || !stat.isDir) {
+        APP_LOGD("boot reconcile cannot inspect data dir for %{private}s user %{public}d, ret %{public}d",
+            name.c_str(), userId, ret);
+        // A token-only repair can proceed with the same runtime UID.
+        return user.uid == uid;
     }
-    if (identity.uid == user.uid) {
+    if (stat.uid == uid && user.uid == uid) {
         return true;
     }
-    auto name = info.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(info.GetBundleName()) :
-        info.GetBundleName();
-    auto path = ServiceConstants::BUNDLE_APP_DATA_BASE_DIR + ServiceConstants::BUNDLE_EL[0] +
-        ServiceConstants::PATH_SEPARATOR + std::to_string(userId) + ServiceConstants::BASE + name;
-    FileStat stat;
-    return InstalldClient::GetInstance()->GetFileStat(path, BundleDirScene::GET_USER_DATA_FILE_STAT, stat) == ERR_OK &&
-        stat.isDir && stat.uid == identity.uid;
+
+    // The EL1 root may already match after a partial migration. Replay the
+    // directory migration while the DB still records the previous UID.
+    // Serialize the owner change with install/uninstall for this bundle.
+    std::unique_lock packageLock(scope.db.GetBundleMutex(name), std::try_to_lock);
+    if (!packageLock.owns_lock() || !scope.CanSubmit(name)) {
+        return false;
+    }
+    ret = installd->MigrateBundleDirsOwner(BuildOwnerMigrationParam(info, userId, uid));
+    if (ret != ERR_OK) {
+        APP_LOGW("boot reconcile directory owner migration failed for %{private}s user %{public}d, ret %{public}d",
+            name.c_str(), userId, ret);
+        return false;
+    }
+    return installd->GetFileStat(path, BundleDirScene::GET_USER_DATA_FILE_STAT, stat) == ERR_OK &&
+        stat.isDir && stat.uid == uid;
 }
 
 bool RestoreIdentity(const BootScope &scope, const InnerBundleInfo &info, const AT::HapBaseInfo &base,
@@ -104,11 +154,12 @@ bool RestoreIdentity(const BootScope &scope, const InnerBundleInfo &info, const 
         APP_LOGW("boot reconcile prepare %{public}s failed: %{public}d", base.bundleName.c_str(), ret);
         return false;
     }
+    NormalizeReconcileIdentity(identity);
     std::map<std::string, std::string> paths;
     for (const auto &path : info.GetAllHapPaths()) {
         paths.emplace(path, path);
     }
-    bool commit = !paths.empty() && CanAdoptIdentity(info, user, identity) && scope.CanSubmit(base.bundleName);
+    bool commit = !paths.empty() && IsValidIdentity(identity) && scope.CanSubmit(base.bundleName);
     ret = BundleSpmManager::FinishHapInstall(session, commit, paths);
     return commit && ret == ERR_OK;
 }
@@ -134,28 +185,26 @@ void ReconcileIdentity(const BootScope &scope, const InnerBundleInfo &info, cons
         }
     } else {
         identity = it->second;
+        NormalizeReconcileIdentity(identity);
         if (identity.tokenId == 0) {
             APP_LOGW("boot reconcile ambiguous or invalid identity for %{public}s user %{public}d",
-                name.c_str(), base.userID);
-            return;
-        }
-        // The bulk API fills uid with appUid. Resolve the effective runtime UID
-        // separately when it could change, including shared-UID applications.
-        if ((identity.uid != user.uid || identity.appUid != user.appUid) &&
-            AT::AccessTokenKit::GetHapIdentity(base, identity) != ERR_OK) {
-            APP_LOGW("boot reconcile effective uid unavailable for %{public}s user %{public}d",
                 name.c_str(), base.userID);
             return;
         }
     }
     AT::AccessTokenIDEx token {};
     token.tokenIDEx = identity.tokenId;
+    if (!IsValidIdentity(identity) || !scope.CanSubmit(name) ||
+        !ReconcileDirectoryOwner(scope, info, user, identity.uid)) {
+        APP_LOGW("boot reconcile identity write deferred for %{public}s user %{public}d", name.c_str(), base.userID);
+        return;
+    }
     if (user.uid == identity.uid && user.appUid == identity.appUid && user.accessTokenIdEx == token.tokenIDEx &&
         user.accessTokenId == token.tokenIdExStruct.tokenID) {
         APP_LOGD("boot reconcile identity matches for %{public}s user %{public}d", name.c_str(), base.userID);
         return;
     }
-    if (!CanAdoptIdentity(info, user, identity) || !scope.CanSubmit(name) ||
+    if (!scope.CanSubmit(name) ||
         !scope.db.SaveBootReconcileIdentity(name, base.userID, user, identity.uid, identity.appUid, token)) {
         APP_LOGW("boot reconcile identity write deferred for %{public}s user %{public}d", name.c_str(), base.userID);
         return;
