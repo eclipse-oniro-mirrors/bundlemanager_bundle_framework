@@ -2128,6 +2128,9 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
         return ERR_BUNDLE_MANAGER_ALL_BUNDLES_ARE_RUNNING;
     }
 
+    APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d %{public}d "
+        "%{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType), IPCSkeleton::GetCallingUid(),
+        IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0), currentUserId);
     return ERR_OK;
 }
 
@@ -2564,6 +2567,8 @@ ErrCode BundleMgrHostImpl::CleanBundlePartialCacheAutomatic(
         APP_LOGW("cleanBundlePartialCacheAutomatic error, beforeCleanedSize = %{public}" PRIu64 ","
             "afterCleanedSize = %{public}" PRIu64, beforeCleanedSize, afterCleanedSize);
     }
+    APP_LOGI_NOFUNC("CleanBundlePartialCacheAutomatic finished %{public}s %{public}d %{public}d %{public}" PRIu64
+        " %{public}" PRIu64, bundleName.c_str(), userId, appIndex, beforeCleanedSize, afterCleanedSize);
     return ret;
 }
 
