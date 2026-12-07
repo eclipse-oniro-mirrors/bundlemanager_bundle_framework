@@ -205,6 +205,57 @@ std::string GetBundleNameForSpmPath(const std::string &bundlePath)
     }
     return BUNDLE_NAME;
 }
+
+constexpr const char* MOCK_RESOURCE_EXT_NAME = "MockBundleMgrExtForResource";
+ErrCode g_mockResourceExtRet = ERR_OK;
+
+class MockBundleMgrExtForResource : public BundleMgrExt {
+public:
+    bool CheckApiInfo(const BundleInfo &bundleInfo) override
+    {
+        return true;
+    }
+    ErrCode AddResourceInfoByBundleName(const std::string &bundleName, const int32_t userId) override
+    {
+        return g_mockResourceExtRet;
+    }
+    ErrCode AddResourceInfoByAbility(const std::string &bundleName, const std::string &moduleName,
+        const std::string &abilityName, const int32_t userId) override
+    {
+        return g_mockResourceExtRet;
+    }
+    ErrCode DeleteResourceInfo(const std::string &key) override
+    {
+        return g_mockResourceExtRet;
+    }
+};
+
+class MockExtGuard {
+public:
+    MockExtGuard()
+    {
+        origHandler_ = BmsExtensionDataMgr::handler_;
+        origExtensionName_ = BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName;
+    }
+    ~MockExtGuard()
+    {
+        BmsExtensionDataMgr::handler_ = origHandler_;
+        BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = origExtensionName_;
+        g_mockResourceExtRet = ERR_OK;
+    }
+    void Setup(ErrCode mockRet)
+    {
+        static int16_t mockHandle = 1;
+        BmsExtensionDataMgr::handler_ = &mockHandle;
+        BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = MOCK_RESOURCE_EXT_NAME;
+        BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(MOCK_RESOURCE_EXT_NAME,
+            []() -> std::shared_ptr<BundleMgrExt> { return std::make_shared<MockBundleMgrExtForResource>(); });
+        g_mockResourceExtRet = mockRet;
+    }
+private:
+    void* origHandler_ = nullptr;
+    std::string origExtensionName_;
+};
 }  // namespace
 
 class BmsBundleResourceTest : public testing::Test {
@@ -3559,9 +3610,9 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0167, Function | SmallTest
 /**
  * @tc.number: BmsBundleResourceTest_0168_Vm
  * Function: AddResourceInfoByAbility
- * @tc.name: test AddResourceInfoByAbility with VM enabled
+ * @tc.name: test AddResourceInfoByAbility with VM enabled and mock extension success
  * @tc.desc: 1. system running normally
- *           2. test AddResourceInfoByAbility when only VM is true
+ *           2. test AddResourceInfoByAbility when only VM is true and extension returns success
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0168_Vm, Function | SmallTest | Level0)
 {
@@ -3575,8 +3626,10 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0168_Vm, Function | SmallT
     if (!isEnableVm) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
+    MockExtGuard guard;
+    guard.Setup(ERR_OK);
     auto ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, ABILITY_NAME, USERID);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    EXPECT_EQ(ret, ERR_OK);
     if (isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
     }
@@ -3588,9 +3641,9 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0168_Vm, Function | SmallT
 /**
  * @tc.number: BmsBundleResourceTest_0169_Vm
  * Function: DeleteResourceInfo
- * @tc.name: test DeleteResourceInfo with VM enabled
+ * @tc.name: test DeleteResourceInfo with all brokers disabled
  * @tc.desc: 1. system running normally
- *           2. test DeleteResourceInfo when only VM is true
+ *           2. test DeleteResourceInfo when HMOS and VM are both false
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0169_Vm, Function | SmallTest | Level0)
 {
@@ -3602,25 +3655,25 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0169_Vm, Function | SmallT
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
     }
     auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
-    if (!isEnableVm) {
-        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
     }
     auto ret = bundleResourceHostImpl->DeleteResourceInfo(key);
-    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
     if (isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
     }
-    if (!isEnableVm) {
-        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
 /**
  * @tc.number: BmsBundleResourceTest_0170_Vm
  * Function: AddResourceInfoByBundleName
- * @tc.name: test AddResourceInfoByBundleName with VM enabled
+ * @tc.name: test AddResourceInfoByBundleName with VM enabled and mock extension failure
  * @tc.desc: 1. system running normally
- *           2. test AddResourceInfoByBundleName when only VM is true
+ *           2. test AddResourceInfoByBundleName when only VM is true and extension returns failure
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0170_Vm, Function | SmallTest | Level0)
 {
@@ -3634,8 +3687,10 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0170_Vm, Function | SmallT
     if (!isEnableVm) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
+    MockExtGuard guard;
+    guard.Setup(ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
     auto ret = bundleResourceHostImpl->AddResourceInfoByBundleName(BUNDLE_NAME, USERID);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
     if (isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
     }
@@ -3675,10 +3730,10 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0171_Vm, Function | SmallT
 
 /**
  * @tc.number: BmsBundleResourceTest_0172_Vm
- * Function: AddResourceInfoByBundleName / DeleteResourceInfo
- * @tc.name: test dual mode with HMOS and VM both enabled
+ * Function: AddResourceInfoByBundleName / AddResourceInfoByAbility / DeleteResourceInfo
+ * @tc.name: test dual mode with HMOS and VM both enabled and mock extension success
  * @tc.desc: 1. system running normally
- *           2. test resource interfaces when HMOS and VM are both true
+ *           2. test resource interfaces when HMOS and VM are both true and extension returns success
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0172_Vm, Function | SmallTest | Level0)
 {
@@ -3692,10 +3747,12 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0172_Vm, Function | SmallT
     if (!isEnableVm) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
+    MockExtGuard guard;
+    guard.Setup(ERR_OK);
     auto ret = bundleResourceHostImpl->AddResourceInfoByBundleName(BUNDLE_NAME, USERID);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    EXPECT_EQ(ret, ERR_OK);
     ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, ABILITY_NAME, USERID);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    EXPECT_EQ(ret, ERR_OK);
     ret = bundleResourceHostImpl->DeleteResourceInfo("test_key");
     EXPECT_EQ(ret, ERR_OK);
     if (!isEnableHmos) {
