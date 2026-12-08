@@ -2648,7 +2648,7 @@ bool BMSEventHandler::NeedProcessOtaNewPreloadInstall(const std::string &bundleN
         std::vector<std::string> filePaths;
         ErrCode checkRet = IsPreInstallCompressed(scanPath) ?
             PreCompressHandler::GetCompressedArchivesFromBundlePath(scanPath, filePaths) :
-            BundleUtil::CheckFilePath({scanPath}, filePaths);
+            BundleUtil::CheckFilePath({scanPath}, filePaths, false, PackageCheckMode::PREINSTALL);
         if (checkRet != ERR_OK || filePaths.empty()) {
             LOG_NOFUNC_W(BMS_TAG_DEFAULT, "obtain real path failed : %{public}s", bundleName.c_str());
             return false;
@@ -3259,7 +3259,7 @@ std::vector<std::string> BMSEventHandler::ObtainRealPath(const std::vector<std::
         std::vector<std::string> realHapPaths;
         for (const auto &path : filePaths) {
             std::vector<std::string> hapFilePathVec = {path};
-            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths);
+            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths, false, PackageCheckMode::PREINSTALL);
         }
         filePaths = realHapPaths.empty() ? filePaths : realHapPaths;
     }
@@ -4959,7 +4959,8 @@ bool BMSEventHandler::CheckAndParseHapFiles(
 {
     std::vector<std::string> hapFilePathVec { hapFilePath };
     std::vector<std::string> realPaths;
-    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths);
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths, false, mode);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "File path %{public}s invalid", hapFilePath.c_str());
         return false;

@@ -443,7 +443,7 @@ ErrCode AppServiceFwkInstaller::CheckAndParseFiles(
 
     std::vector<std::string> checkedHspPaths;
     // check hsp paths
-    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths);
+    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths, false, PackageCheckMode::PREINSTALL);
     CHECK_RESULT(result, "Hsp file check failed %{public}d");
 
     // check file type

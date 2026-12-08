@@ -461,6 +461,13 @@ public:
     virtual ErrCode LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
         const std::string &sha256, uint32_t &resultCode) override;
 
+    virtual ErrCode CreateReconcileCache(const ReconcileCacheParam &param) override;
+
+    virtual ErrCode RemoveReconcileCache(const std::string &bundleName) override;
+
+    virtual ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param) override;
+
 private:
     ErrCode TransactInstalldCmd(InstalldInterfaceCode code, MessageParcel &data, MessageParcel &reply,
         MessageOption &option);

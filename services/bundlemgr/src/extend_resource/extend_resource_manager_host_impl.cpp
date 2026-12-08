@@ -17,6 +17,7 @@
 
 #include "account_helper.h"
 #include "bundle_constants.h"
+#include "bundle_file_util.h"
 #include "bundle_mgr_service.h"
 #include "bundle_parser.h"
 #include "bundle_permission_mgr.h"
@@ -151,6 +152,10 @@ bool ExtendResourceManagerHostImpl::CheckFileParam(const std::string &filePath)
     }
     if (!BundleUtil::StartWith(filePath, ServiceConstants::HAP_COPY_PATH)) {
         APP_LOGE("CheckFile filePath(%{public}s) failed due to prefix error", filePath.c_str());
+        return false;
+    }
+    if (!BundleFileUtil::CheckFileSize(filePath, BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT)) {
+        APP_LOGE("extended resource file exceeds 4 GiB or cannot be read");
         return false;
     }
     return true;

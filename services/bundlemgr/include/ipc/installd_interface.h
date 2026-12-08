@@ -39,6 +39,7 @@
 #include "ipc/file_stat.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/install_hnp_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "ipc/verify_bin_param.h"
 #include "installd/installd_constants.h"
@@ -51,6 +52,11 @@ struct QuickFixTargetParam {
     QuickFixType type = QuickFixType::UNKNOWN;
     std::string targetPathSuffix;
 };
+
+// v15: the reconcile-cache record list bound of one batch transfer — shared
+// by the proxy's pre-send check (request side, invalid caller input) and the
+// host's read-side check (wire defense). Mirrors the batch-query reply bound.
+constexpr int32_t MAX_RECONCILE_CACHE_PARCEL_COUNT = 10000;
 
 class IInstalld : public IRemoteBroker {
 public:
@@ -1065,6 +1071,50 @@ public:
         // fails closed on purpose: ERR_OK with the resultCode untouched
         // would be misread as "linked" (do not "fix" this back to ERR_OK)
         return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+    }
+
+    /**
+     * @brief Create the reconcile cache file for one bundle in the public
+     *        directory (install/update path). Persists the record into a tmp file first, then
+     *        renames it over the target file (atomic replace, never overwrites in
+     *        place). Failures never block the caller's main flow.
+     * @param param Indicates the bundle-level cache record to persist (single
+     *        shared copy per bundle, no user-dimension addressing).
+     * @return Returns ERR_OK if the cache file is persisted; returns error code otherwise.
+     */
+    virtual ErrCode CreateReconcileCache(const ReconcileCacheParam &param)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Remove the reconcile cache file of one bundle in the public
+     *        directory (exact file name, uninstall path).
+     * @param bundleName Indicates the effective bundle name (also the cache file name).
+     * @return Returns ERR_OK if removed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RemoveReconcileCache(const std::string &bundleName)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Parse the reconcile cache record of one bundle in the public directory.
+     * @param bundleName Indicates the effective bundle name (also the cache file name).
+     * @param param Output parameter containing the parsed bundle-level record.
+     * @return Returns ERR_OK if parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST when no cache file
+     *         exists (v12: the state set is fully encoded in the error code, the
+     *         former isExist out-param is retired); returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED when the file
+     *         exists but cannot be parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure;
+     *         returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for param error.
+     */
+    virtual ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param)
+    {
+        return ERR_OK;
     }
 };
 

@@ -149,7 +149,7 @@ struct ZipEntry {
     uint64_t uncompressedSize = 0;
     uint64_t compressedSize = 0;
     uint64_t localHeaderOffset = 0;
-    bool zip64Sizes = false;
+    bool hasZip64Extra = false;
     uint32_t crc = 0;
     std::string fileName;
 };

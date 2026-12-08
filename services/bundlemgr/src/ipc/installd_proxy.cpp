@@ -2325,5 +2325,66 @@ ErrCode InstalldProxy::LinkDedupedSo(const std::string &bundleName, const std::s
     }
     return ERR_OK;
 }
+
+ErrCode InstalldProxy::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    if (!data.WriteParcelable(&param)) {
+        LOG_E(BMS_TAG_INSTALLD, "WriteParcelable reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::CREATE_RECONCILE_CACHE, data, reply, option);
+}
+
+ErrCode InstalldProxy::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        LOG_E(BMS_TAG_INSTALLD, "bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::REMOVE_RECONCILE_CACHE, data, reply, option);
+}
+
+ErrCode InstalldProxy::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        LOG_E(BMS_TAG_INSTALLD, "bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::PARSE_RECONCILE_CACHE, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed, errCode: %{public}d", ret);
+        return ret;
+    }
+    // TransactInstalldCmd has already consumed the errcode written by the host;
+    // the rest of the reply is the parcelable payload, present only when the
+    // errcode is ERR_OK (v12: NOT_EXIST/PARSE_FAILED/RW_FAILED carry no
+    // payload — the state set is fully encoded in the errcode).
+    std::unique_ptr<ReconcileCacheParam> infoPtr(reply.ReadParcelable<ReconcileCacheParam>());
+    if (infoPtr == nullptr) {
+        LOG_E(BMS_TAG_INSTALLD, "read reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    param = std::move(*infoPtr);
+    return ERR_OK;
+}
+
 }  // namespace AppExecFwk
 }  // namespace OHOS

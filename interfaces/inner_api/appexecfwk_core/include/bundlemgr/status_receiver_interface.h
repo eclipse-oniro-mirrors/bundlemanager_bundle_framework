@@ -273,6 +273,12 @@ public:
         ERR_INSTALL_DEDUP_SO_NO_MATCH = 9568462,
         ERR_INSTALL_DEDUP_SO_LINK_FAILED = 9568463,
         ERR_INSTALL_DEDUP_SO_VERSION_MISMATCH = 9568464,
+        // user-isolate install: same-name conflict across shared/isolated layers.
+        // The value deliberately skips 9568465~9568467: the ERR_INSTALL segment tail
+        // is pinned by the dedup-so reserved block above (9568461~9568464, do not
+        // reuse), and the three skipped slots stay unassigned as free capacity for
+        // future ERR_INSTALL codes.
+        ERR_INSTALL_BUNDLE_USER_ISOLATE_CONFLICT = 9568468,
 
         ERR_RECOVER_GET_BUNDLEPATH_ERROR = 201,
         ERR_RECOVER_INVALID_BUNDLE_NAME,

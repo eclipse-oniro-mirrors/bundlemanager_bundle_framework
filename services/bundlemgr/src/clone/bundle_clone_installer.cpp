@@ -241,6 +241,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         return ERR_APPEXECFWK_NULL_PTR;
     }
 
+    std::lock_guard bundleGuard(dataMgr->GetBundleMutex(bundleName));
     std::lock_guard<std::mutex> cloneGuard(gCloneInstallerMutex);
     // 1. check whether original application installed or not
     InnerBundleInfo info;
@@ -275,6 +276,12 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         APP_LOGE("the origin application is not installed at current user");
         return ERR_APPEXECFWK_CLONE_INSTALL_NOT_INSTALLED_AT_SPECIFIED_USERID;
     }
+
+    ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE) {
+        return ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE;
+    }
+    CHECK_RESULT(sizeResult, "clone package size check failed %{public}d");
 
     ErrCode ackRes = info.VerifyAndAckCloneAppIndex(userId, appIndex);
     if (ackRes != ERR_OK) {

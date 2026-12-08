@@ -57,6 +57,7 @@ struct InstallCheckParam {
     Constants::AppType appType = Constants::AppType::THIRD_PARTY_APP;
     int64_t crowdtestDeadline = Constants::INVALID_CROWDTEST_DEADLINE; // for crowdtesting type hap
     std::string specifiedDistributionType;
+    bool isLargeInstall = false;
 };
 
 class BundleInstallChecker {
@@ -158,6 +159,8 @@ public:
      * @return Returns ERR_OK if haps checking successfully; returns error code otherwise.
      */
     ErrCode CheckDependency(std::unordered_map<std::string, InnerBundleInfo> &infos);
+
+    static bool IsPcModule(const std::vector<std::string> &deviceTypes);
 
     void ResetProperties();
 
@@ -268,6 +271,9 @@ private:
         const std::string &bundleFilePath,
         InnerBundleInfo &info,
         BundlePackInfo &packInfo);
+
+    ErrCode CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
+        int64_t deviceLimit);
 
     ErrCode CheckSystemSize(
         const std::string &bundlePath,

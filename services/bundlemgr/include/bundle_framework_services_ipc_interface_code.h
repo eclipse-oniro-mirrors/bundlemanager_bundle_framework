@@ -149,6 +149,9 @@ enum class InstalldInterfaceCode : uint32_t {
     DELETE_BACKUP_SANDBOX_DIR = 143,
     GET_ENTERPRISE_CERT_INFO = 144,
     LINK_DEDUPED_SO = 145,
+    CREATE_RECONCILE_CACHE = 146,
+    REMOVE_RECONCILE_CACHE = 147,
+    PARSE_RECONCILE_CACHE = 148,
 };
 
 } // namespace AppExecFwk

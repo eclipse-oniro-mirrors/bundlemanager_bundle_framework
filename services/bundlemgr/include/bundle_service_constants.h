@@ -75,6 +75,7 @@ constexpr const char* BAP_SUFFIX = ".bap";
 constexpr const char* BAP_DIR = "resources/rawfile/baseline_profile/";
 const char FILE_SEPARATOR_CHAR = '/';
 constexpr const char* CURRENT_DEVICE_ID = "PHONE-001";
+constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
 constexpr const char* HAP_COPY_PATH = "/data/service/el1/public/bms/bundle_manager_service";
 constexpr const char* ENTERPRISE_CERT_PATH = "/certificates/enterprise/";
 // backup config json keys (backup_config.conf v2)
@@ -128,6 +129,10 @@ constexpr const char* EXTENSION_DIR = "+extension-";
 constexpr const char* FILE_SEPARATOR_LINE = "-";
 constexpr const char* FILE_SEPARATOR_PLUS = "+";
 constexpr const char* BUNDLE_MANAGER_SERVICE_PATH = "/data/service/el1/public/bms/bundle_manager_service";
+// Root dir of per-user reconcile cache; runtime path is "<root>/<userId>" (both levels 0700).
+constexpr const char* BUNDLE_RECONCILE_CACHE_ROOT_DIR = "/data/service/el1/public/bms/bundle_cache";
+constexpr const char* RECONCILE_CACHE_FILE_SUFFIX = ".cache";
+constexpr const char* RECONCILE_CACHE_TMP_SUFFIX = ".tmp";
 constexpr const char* ALLOW_OTA_NEW_INSTALL_WHITELIST_PATH =
     "/sys_prod/etc/app/allow_ota_new_install_whitelist.json";
 constexpr const char* SANDBOX_DATA_PATH = "/data/storage/el2/base";
@@ -369,6 +374,18 @@ constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY =
 constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICY_PARAM =
     "const.bms.devicemodedistributionpolicy";
 constexpr const char* BMS_TRUE = "true";
+// user isolate installation: capability-gate switch (bool value "true"/"false"). Default
+// "false" = the device does not support isolation; the per-request intent gate is the
+// InstallParam marker (InstallParam::USER_ISOLATE_INSTALL_KEY). Read directly on each call,
+// no cache/watcher. "const." prefix: build-time capability defined by the product parameter
+// file (.para), read-only at runtime; an absent parameter keeps the default "false"
+// (fail-closed). Named const.bms.supportBundleIsolation.
+constexpr const char* PARAM_BUNDLE_ISOLATION = "const.bms.supportBundleIsolation";
+// user-record key layout: "u" + <decimal userId> + "+" + <bundleName>, e.g. "u100+com.example.x".
+// Never collides with a legal bundleName (letter-first, "+" outside the charset - see
+// CheckBundleNameIsValid) and is distinguishable from dual-mode keys ("+clone-...": first char).
+constexpr const char* USER_RECORD_KEY_PREFIX = "u";
+constexpr const char* USER_RECORD_KEY_SEPARATOR = "+";
 // cli sandbox application
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MIN = 2000;
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MAX = 3000;

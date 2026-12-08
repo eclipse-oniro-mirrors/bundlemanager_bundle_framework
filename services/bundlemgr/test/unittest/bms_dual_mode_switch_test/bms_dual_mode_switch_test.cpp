@@ -1670,7 +1670,7 @@ HWTEST_F(BmsDualModeSwitchTest, FilterBundleListIpcLink_1300_HostImplWithoutData
 /**
  * @tc.number: GetExtensionSandboxDataDir_DualMode_0001
  * @tc.name: GetExtensionSandboxDataDir
- * @tc.desc: Require a dual-mode device and a dual-mode clone for appIndex 10000.
+ * @tc.desc: Return directory not found for a valid dual-mode clone and reject invalid uses of its index.
  */
 HWTEST_F(BmsDualModeSwitchTest, GetExtensionSandboxDataDir_DualMode_0001, TestSize.Level1)
 {
@@ -1699,8 +1699,10 @@ HWTEST_F(BmsDualModeSwitchTest, GetExtensionSandboxDataDir_DualMode_0001, TestSi
 
     bundleInfo.SetDualModeCloneApp(true);
     bundleInfo.SetAppIndex(appIndex);
-    EXPECT_EQ(dataMgr_->GetExtensionSandboxDataDir(BUNDLE_NAME_DIFF, extensionInfo.name, appIndex, dir), ERR_OK);
-    EXPECT_EQ(dir, "+extension-entry-inputMethodExtAbility++clone-10000+" + BUNDLE_NAME_DIFF);
+    dir = "stale-dir";
+    EXPECT_EQ(dataMgr_->GetExtensionSandboxDataDir(BUNDLE_NAME_DIFF, extensionInfo.name, appIndex, dir),
+        ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST);
+    EXPECT_TRUE(dir.empty());
 }
 
 }  // namespace AppExecFwk

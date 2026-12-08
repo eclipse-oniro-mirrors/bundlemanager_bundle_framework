@@ -227,7 +227,7 @@ bool HmpBundleInstaller::ParseHapFiles(
 {
     std::vector<std::string> hapFilePathVec { hapFilePath };
     std::vector<std::string> realPaths;
-    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths);
+    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths, false, PackageCheckMode::PREINSTALL);
     if (ret != ERR_OK) {
         APP_LOGE("File path %{public}s invalid", hapFilePath.c_str());
         return false;

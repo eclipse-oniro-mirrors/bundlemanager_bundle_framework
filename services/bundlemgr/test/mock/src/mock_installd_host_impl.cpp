@@ -15,6 +15,8 @@
 
 #include "installd/installd_host_impl.h"
 
+#include <vector>
+
 #include "app_log_wrapper.h"
 
 namespace OHOS {
@@ -24,6 +26,60 @@ bool g_processBinFilesCalled = false;
 VerifyBinParam g_lastVerifyBinParam;
 bool g_migrateBundleDirsOwnerCalled = false;
 CreateDirParam g_lastMigrateBundleDirsOwnerParam;
+
+// Reconcile cache hook observability: the full call history is recorded (not
+// only the last call) so multi-call assertions — e.g. the OTA rebuild walking
+// every bundle — can verify each call independently (v11: one single shared
+// copy per bundle, no user dimension).
+struct MockReconcileCacheCall {
+    ReconcileCacheParam param;  // CreateReconcileCache: the full record
+    std::string bundleName;     // Remove/ParseReconcileCache: addressing name
+};
+std::vector<MockReconcileCacheCall> g_createReconcileCacheCalls;
+std::vector<MockReconcileCacheCall> g_removeReconcileCacheCalls;
+std::vector<MockReconcileCacheCall> g_parseReconcileCacheCalls;
+ErrCode g_mockReconcileCacheResult = ERR_OK;
+}  // namespace
+
+void ResetMockInstalldReconcileCache()
+{
+    g_createReconcileCacheCalls.clear();
+    g_removeReconcileCacheCalls.clear();
+    g_parseReconcileCacheCalls.clear();
+    g_mockReconcileCacheResult = ERR_OK;
+}
+
+void SetMockReconcileCacheResult(ErrCode result)
+{
+    g_mockReconcileCacheResult = result;
+}
+
+int32_t GetMockInstalldCreateReconcileCacheCallCount()
+{
+    return static_cast<int32_t>(g_createReconcileCacheCalls.size());
+}
+
+bool GetMockInstalldCreateReconcileCacheCall(size_t index, ReconcileCacheParam &param)
+{
+    if (index >= g_createReconcileCacheCalls.size()) {
+        return false;
+    }
+    param = g_createReconcileCacheCalls[index].param;
+    return true;
+}
+
+int32_t GetMockInstalldRemoveReconcileCacheCallCount()
+{
+    return static_cast<int32_t>(g_removeReconcileCacheCalls.size());
+}
+
+bool GetMockInstalldRemoveReconcileCacheCall(size_t index, std::string &bundleName)
+{
+    if (index >= g_removeReconcileCacheCalls.size()) {
+        return false;
+    }
+    bundleName = g_removeReconcileCacheCalls[index].bundleName;
+    return true;
 }
 
 void ResetMockInstalldMigrateBundleDirsOwnerParam()
@@ -726,6 +782,32 @@ ErrCode InstalldHostImpl::LinkDedupedSo(const std::string &bundleName, const std
 {
     resultCode = 0;
     return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    MockReconcileCacheCall call;
+    call.param = param;
+    g_createReconcileCacheCalls.push_back(call);
+    return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::RemoveReconcileCache(const std::string &bundleName)
+{
+    MockReconcileCacheCall call;
+    call.bundleName = bundleName;
+    g_removeReconcileCacheCalls.push_back(call);
+    return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    MockReconcileCacheCall call;
+    call.bundleName = bundleName;
+    g_parseReconcileCacheCalls.push_back(call);
+    param = ReconcileCacheParam();
+    return g_mockReconcileCacheResult;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS
