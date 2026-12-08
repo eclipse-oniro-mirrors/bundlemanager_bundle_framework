@@ -209,6 +209,14 @@ bool MatchDataDescriptor(FILE *file, uint64_t pos, uint64_t limit, size_t sizeBy
         compressedSize == zipEntry.compressedSize && uncompressedSize == zipEntry.uncompressedSize;
 }
 
+bool MatchStreamingDescriptor(FILE *file, uint64_t pos, uint64_t limit, size_t sizeBytes,
+    uint32_t first, const ZipEntry &zipEntry)
+{
+    // The optional signature can also be the CRC of an unsigned descriptor.
+    return MatchDataDescriptor(file, pos, limit, sizeBytes, zipEntry) ||
+        (first == DATA_DESC_SIGNATURE && MatchDataDescriptor(file, pos + sizeof(first), limit, sizeBytes, zipEntry));
+}
+
 bool CheckStreamingDescriptor(FILE *file, uint64_t pos, uint64_t limit, bool zip64Sizes, const ZipEntry &zipEntry)
 {
     uint32_t first = 0;
@@ -216,10 +224,10 @@ bool CheckStreamingDescriptor(FILE *file, uint64_t pos, uint64_t limit, bool zip
         fread(&first, sizeof(first), 1, file) != 1) {
         return false;
     }
-    size_t sizeBytes = zip64Sizes ? sizeof(uint64_t) : sizeof(uint32_t);
-    // The optional signature can also be the CRC of an unsigned descriptor.
-    return MatchDataDescriptor(file, pos, limit, sizeBytes, zipEntry) ||
-        (first == DATA_DESC_SIGNATURE && MatchDataDescriptor(file, pos + sizeof(first), limit, sizeBytes, zipEntry));
+    if (zip64Sizes && MatchStreamingDescriptor(file, pos, limit, sizeof(uint64_t), first, zipEntry)) {
+        return true;
+    }
+    return MatchStreamingDescriptor(file, pos, limit, sizeof(uint32_t), first, zipEntry);
 }
 
 bool CheckLocalFileName(FILE *file, uint16_t nameSize, const std::string &expectedName)

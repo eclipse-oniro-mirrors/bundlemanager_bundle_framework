@@ -1398,8 +1398,10 @@ ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::s
         result = CheckVersionCompatibility(oldInfo);
         CheckInstallAllowDowngrade(installParam, oldInfo, result);
         CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
-        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
-        CHECK_RESULT(result, "clone update package size check failed %{public}d");
+        if (!installParam.isPreInstallApp && !installParam.isOTA && !otaInstall_) {
+            result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+            CHECK_RESULT(result, "clone update package size check failed %{public}d");
+        }
         // to check native file between oldInfo and newInfos.
         result = CheckNativeFileWithOldInfo(oldInfo, newInfos);
         CHECK_RESULT(result, "Check native so between oldInfo and newInfos failed %{public}d");
@@ -2248,8 +2250,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         result = CheckVersionCompatibility(oldInfo);
         CheckInstallAllowDowngrade(installParam, oldInfo, result);
         CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
-        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
-        CHECK_RESULT(result, "clone update package size check failed %{public}d");
+        if (!installParam.isPreInstallApp && !installParam.isOTA && !otaInstall_) {
+            result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+            CHECK_RESULT(result, "clone update package size check failed %{public}d");
+        }
     }
     if (isLargeInstall) {
         if (isAppExist_ && versionCode_ == oldInfo.GetVersionCode()) {

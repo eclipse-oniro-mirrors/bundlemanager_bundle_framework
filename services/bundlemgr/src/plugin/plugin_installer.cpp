@@ -372,8 +372,17 @@ ErrCode PluginInstaller::ParseFiles(const std::vector<std::string> &pluginFilePa
     CHECK_RESULT(result, "hsp file parse failed %{public}d");
     // check file paths
     std::vector<std::string> inBundlePaths;
-    result = BundleUtil::CheckFilePath(parsedPaths, inBundlePaths, true, PackageCheckMode::LEGACY_INSTALL);
+    result = BundleUtil::CheckFilePath(parsedPaths, inBundlePaths, true, PackageCheckMode::INSTALL);
     CHECK_RESULT(result, "hsp files check failed %{public}d");
+
+    int64_t totalSize = 0;
+    result = BundleUtil::AccumulateInstallPackageSize(inBundlePaths, totalSize);
+    CHECK_RESULT(result, "get plugin package size failed %{public}d");
+    isLargeInstall_ = BundleUtil::IsLargeInstallPackage(totalSize);
+    if (isLargeInstall_ && !BundleUtil::CheckLargeInstallSpace(totalSize)) {
+        APP_LOGE("insufficient disk space for large plugin install");
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
 
     // copy the haps to the dir which cannot be accessed from caller
     result = CopyHspToSecurityDir(inBundlePaths, installPluginParam);
@@ -408,6 +417,7 @@ ErrCode PluginInstaller::ParseFiles(const std::vector<std::string> &pluginFilePa
     // parse bundle infos
     InstallCheckParam checkParam;
     checkParam.needSendEvent = false;
+    checkParam.isLargeInstall = isLargeInstall_;
     result = bundleInstallChecker_->ParseHapFiles(bundlePaths, checkParam, hapVerifyResults, parsedBundles_);
     if (result != ERR_OK) {
         APP_LOGE("parse haps file failed %{public}d", result);
@@ -532,7 +542,7 @@ ErrCode PluginInstaller::CopyHspToSecurityDir(std::vector<std::string> &bundlePa
     const InstallPluginParam &installPluginParam)
 {
     for (size_t index = 0; index < bundlePaths.size(); ++index) {
-        if (!BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
+        if (!isLargeInstall_ && !BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
             APP_LOGE("install %{public}s failed insufficient disk memory", bundlePaths[index].c_str());
             return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
         }

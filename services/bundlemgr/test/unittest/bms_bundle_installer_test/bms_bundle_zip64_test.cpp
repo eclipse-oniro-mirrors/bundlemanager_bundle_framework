@@ -14,14 +14,21 @@
  */
 
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
+#include <string>
+#include <vector>
 #include <unistd.h>
 
 #include <gtest/gtest.h>
 
+#define private public
+#define protected public
 #include "zip_file.h"
+#undef protected
+#undef private
 
 using namespace testing::ext;
 
@@ -109,6 +116,226 @@ constexpr unsigned char STREAMING_ZIP32[] = {
     0x00, 0x33, 0x00, 0x00, 0x00, 0x3a, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
+// A ZIP64 archive whose single entry declares >4GB sizes in an overflow-only extra field,
+// with a ZIP64 locator, ZIP64 data descriptor and a >4GB central directory offset.
+constexpr unsigned char STANDARD_ZIP64_PREFIX[] = {
+    0x50, 0x4b, 0x03, 0x04, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0x05, 0x00, 0x14, 0x00, 0x65, 0x6e, 0x74, 0x72, 0x79, 0x01,
+    0x00, 0x10, 0x00, 0x7b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x7b,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+};
+constexpr unsigned char STANDARD_ZIP64_CENTRAL[] = {
+    0x50, 0x4b, 0x01, 0x02, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0x05, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x65, 0x6e,
+    0x74, 0x72, 0x79, 0x01, 0x00, 0x10, 0x00, 0x7b, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x7b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+};
+constexpr unsigned char STANDARD_ZIP64_TAIL[] = {
+0x50, 0x4b, 0x06, 0x06, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x80, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x06, 0x07,
+    0x00, 0x00, 0x00, 0x00, 0x47, 0x00, 0x00, 0x80, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x00, 0x00,
+};
+
+// STORED_ZIP64 with the central ZIP64 extra TLV size truncated below the 8 bytes its offset needs.
+constexpr unsigned char MALFORMED_ZIP64_TRUNCATED_EXTRA[] = {
+    0x50, 0x4b, 0x03, 0x04, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x65, 0x6e, 0x74, 0x72, 0x79, 0x68,
+    0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x5a, 0x49, 0x50, 0x36, 0x34, 0x50, 0x4b,
+    0x01, 0x02, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x65, 0x6e, 0x74, 0x72,
+    0x79, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x50, 0x4b, 0x06, 0x06, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2e, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x06,
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x01, 0x00, 0x3f, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0xff, 0x00, 0x00,
+};
+// STORED_ZIP64 with the locator pointing past the ZIP64 end record position.
+constexpr unsigned char MALFORMED_ZIP64_LOCATOR_OUT_OF_RANGE[] = {
+    0x50, 0x4b, 0x03, 0x04, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x65, 0x6e, 0x74, 0x72, 0x79, 0x68,
+    0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x5a, 0x49, 0x50, 0x36, 0x34, 0x50, 0x4b,
+    0x01, 0x02, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x65, 0x6e, 0x74, 0x72,
+    0x79, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x50, 0x4b, 0x06, 0x06, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2e, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x06,
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x55, 0x04, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x01, 0x00, 0x3f, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0xff, 0x00, 0x00,
+};
+// STORED_ZIP64 with the ZIP32 end record entry count disagreeing with the ZIP64 end record.
+constexpr unsigned char MALFORMED_ZIP64_EOCD_MISMATCH[] = {
+    0x50, 0x4b, 0x03, 0x04, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x65, 0x6e, 0x74, 0x72, 0x79, 0x68,
+    0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x5a, 0x49, 0x50, 0x36, 0x34, 0x50, 0x4b,
+    0x01, 0x02, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x76, 0x7c, 0xb4, 0xa1, 0x0b, 0x00, 0x00, 0x00, 0x0b, 0x00,
+    0x00, 0x00, 0x05, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x65, 0x6e, 0x74, 0x72,
+    0x79, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x50, 0x4b, 0x06, 0x06, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2d, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x2e, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x06,
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00,
+    0x00, 0x02, 0x00, 0x02, 0x00, 0x3f, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+    0xff, 0x00, 0x00,
+};
+
+// Runtime builder for archives with many entries: every entry shares the first local header.
+// Runtime ZIP builder used by the entry-count TDD cases. Verified on the host before being
+// inserted into bms_bundle_zip64_test.cpp.
+
+namespace {
+constexpr uint32_t LOCAL_FILE_SIGNATURE = 0x04034b50;
+constexpr uint32_t CENTRAL_FILE_SIGNATURE = 0x02014b50;
+constexpr uint32_t END_SIGNATURE = 0x06054b50;
+constexpr uint32_t ZIP64_END_SIGNATURE = 0x06064b50;
+constexpr uint32_t ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
+constexpr uint16_t ZIP_VERSION_CLASSIC = 20;
+constexpr uint16_t ZIP_VERSION_ZIP64 = 45;
+constexpr uint16_t ZIP_ENTRY_COUNT_SENTINEL = UINT16_MAX;
+constexpr uint32_t ZIP32_FIELD_SENTINEL = UINT32_MAX;
+constexpr uint32_t ZIP64_RECORD_SIZE = 44;
+constexpr uint32_t SINGLE_DISK = 1;
+constexpr size_t BITS_PER_BYTE = 8;
+constexpr size_t LOCAL_HEADER_WORD_COUNT = 4;
+constexpr size_t LOCAL_HEADER_SIZE_COUNT = 2;
+constexpr size_t CENTRAL_VERSION_COUNT = 2;
+constexpr size_t CENTRAL_HEADER_WORD_COUNT = 4;
+constexpr size_t CENTRAL_SIZE_COUNT = 2;
+constexpr size_t CENTRAL_TRAILING_WORD_COUNT = 3;
+constexpr size_t CENTRAL_ATTRIBUTE_AND_OFFSET_SIZE = sizeof(uint16_t) + sizeof(uint32_t) * 2;
+constexpr size_t END_DISK_COUNT = 2;
+constexpr size_t END_ENTRY_COUNT = 2;
+constexpr size_t ZIP64_END_DISK_DWORD_COUNT = 2;
+constexpr size_t ZIP64_END_ENTRY_COUNT = 2;
+constexpr char SHARED_ENTRY_NAME[] = "e0";
+constexpr char SHARED_ENTRY_PAYLOAD[] = "hello";
+constexpr uint32_t SHARED_ENTRY_CRC = 0x3610a686;
+
+void AppendLittleEndian(std::vector<unsigned char> &out, uint64_t value, size_t width)
+{
+    for (size_t index = 0; index < width; ++index) {
+        out.push_back(static_cast<unsigned char>(value >> (index * BITS_PER_BYTE)));
+    }
+}
+
+// Appends value count times as separate fields of the given width.
+void AppendRepeated(std::vector<unsigned char> &out, uint64_t value, size_t width, size_t count)
+{
+    for (size_t index = 0; index < count; ++index) {
+        AppendLittleEndian(out, value, width);
+    }
+}
+
+void AppendLocalHeader(std::vector<unsigned char> &out)
+{
+    AppendLittleEndian(out, LOCAL_FILE_SIGNATURE, sizeof(uint32_t));
+    AppendLittleEndian(out, ZIP_VERSION_CLASSIC, sizeof(uint16_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t) * LOCAL_HEADER_WORD_COUNT);
+    AppendLittleEndian(out, SHARED_ENTRY_CRC, sizeof(uint32_t));
+    AppendRepeated(out, sizeof(SHARED_ENTRY_PAYLOAD) - 1, sizeof(uint32_t), LOCAL_HEADER_SIZE_COUNT);
+    AppendLittleEndian(out, sizeof(SHARED_ENTRY_NAME) - 1, sizeof(uint16_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t));
+    out.insert(out.end(), SHARED_ENTRY_NAME, SHARED_ENTRY_NAME + sizeof(SHARED_ENTRY_NAME) - 1);
+    out.insert(out.end(), SHARED_ENTRY_PAYLOAD, SHARED_ENTRY_PAYLOAD + sizeof(SHARED_ENTRY_PAYLOAD) - 1);
+}
+
+void AppendCentralEntry(std::vector<unsigned char> &out, const std::string &name, uint16_t version)
+{
+    AppendLittleEndian(out, CENTRAL_FILE_SIGNATURE, sizeof(uint32_t));
+    AppendRepeated(out, version, sizeof(uint16_t), CENTRAL_VERSION_COUNT);
+    AppendLittleEndian(out, 0, sizeof(uint16_t) * CENTRAL_HEADER_WORD_COUNT);
+    AppendLittleEndian(out, SHARED_ENTRY_CRC, sizeof(uint32_t));
+    AppendRepeated(out, sizeof(SHARED_ENTRY_PAYLOAD) - 1, sizeof(uint32_t), CENTRAL_SIZE_COUNT);
+    AppendLittleEndian(out, name.size(), sizeof(uint16_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t) * CENTRAL_TRAILING_WORD_COUNT);
+    AppendLittleEndian(out, 0, CENTRAL_ATTRIBUTE_AND_OFFSET_SIZE);
+    out.insert(out.end(), name.begin(), name.end());
+}
+
+void AppendZip64EndRecords(std::vector<unsigned char> &out, uint32_t entryCount, uint64_t centralSize,
+    uint64_t centralOffset)
+{
+    const uint64_t zip64EndOffset = out.size();
+    AppendLittleEndian(out, ZIP64_END_SIGNATURE, sizeof(uint32_t));
+    AppendLittleEndian(out, ZIP64_RECORD_SIZE, sizeof(uint64_t));
+    AppendRepeated(out, ZIP_VERSION_ZIP64, sizeof(uint16_t), CENTRAL_VERSION_COUNT);
+    AppendLittleEndian(out, 0, sizeof(uint32_t) * ZIP64_END_DISK_DWORD_COUNT);
+    AppendRepeated(out, entryCount, sizeof(uint64_t), ZIP64_END_ENTRY_COUNT);
+    AppendLittleEndian(out, centralSize, sizeof(uint64_t));
+    AppendLittleEndian(out, centralOffset, sizeof(uint64_t));
+    AppendLittleEndian(out, ZIP64_LOCATOR_SIGNATURE, sizeof(uint32_t));
+    AppendLittleEndian(out, 0, sizeof(uint32_t));
+    AppendLittleEndian(out, zip64EndOffset, sizeof(uint64_t));
+    AppendLittleEndian(out, SINGLE_DISK, sizeof(uint32_t));
+    AppendLittleEndian(out, END_SIGNATURE, sizeof(uint32_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t) * END_DISK_COUNT);
+    AppendRepeated(out, ZIP_ENTRY_COUNT_SENTINEL, sizeof(uint16_t), END_ENTRY_COUNT);
+    AppendRepeated(out, ZIP32_FIELD_SENTINEL, sizeof(uint32_t), CENTRAL_SIZE_COUNT);
+    AppendLittleEndian(out, 0, sizeof(uint16_t));
+}
+
+void AppendEndRecord(std::vector<unsigned char> &out, uint32_t entryCount, uint64_t centralSize,
+    uint64_t centralOffset)
+{
+    AppendLittleEndian(out, END_SIGNATURE, sizeof(uint32_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t) * END_DISK_COUNT);
+    AppendRepeated(out, entryCount, sizeof(uint16_t), END_ENTRY_COUNT);
+    AppendLittleEndian(out, centralSize, sizeof(uint32_t));
+    AppendLittleEndian(out, centralOffset, sizeof(uint32_t));
+    AppendLittleEndian(out, 0, sizeof(uint16_t));
+}
+
+// Every entry shares the first local header; only the end records differ between
+// the ZIP64 and ZIP32 forms.
+std::vector<unsigned char> BuildArchiveWithEntries(uint32_t entryCount, bool zip64)
+{
+    std::vector<unsigned char> archive;
+    AppendLocalHeader(archive);
+    const uint64_t centralOffset = archive.size();
+    const uint16_t version = zip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_CLASSIC;
+    for (uint32_t index = 0; index < entryCount; ++index) {
+        AppendCentralEntry(archive, "e" + std::to_string(index), version);
+    }
+    const uint64_t centralSize = archive.size() - centralOffset;
+    if (zip64) {
+        AppendZip64EndRecords(archive, entryCount, centralSize, centralOffset);
+    } else {
+        AppendEndRecord(archive, entryCount, centralSize, centralOffset);
+    }
+    return archive;
+}
+} // namespace
+
 class TempZip {
 public:
     ~TempZip()
@@ -124,6 +351,11 @@ public:
         return fd_ >= 0 && pwrite(fd_, data, size, static_cast<off_t>(offset)) == static_cast<ssize_t>(size);
     }
 
+    bool Truncate(uint64_t size) const
+    {
+        return fd_ >= 0 && ftruncate(fd_, static_cast<off_t>(size)) == 0;
+    }
+
     const char *Path() const
     {
         return path_;
@@ -134,6 +366,44 @@ private:
     int fd_ = mkstemp(path_);
 };
 } // namespace
+
+std::vector<unsigned char> MakeStreamingZip32Descriptor()
+{
+    constexpr size_t descriptorOffset = 46;
+    constexpr size_t centralDirOffset = 70;
+    constexpr size_t zip64EndOffset = 133;
+    constexpr size_t locatorOffset = 189;
+    constexpr size_t descriptorSignatureAndCrcSize = 8;
+    constexpr size_t sizeFieldSize = sizeof(uint32_t);
+    constexpr size_t descriptorShrink = 8;
+    constexpr size_t zip64EndCentralDirOffsetField = 48;
+    constexpr size_t zip64LocatorEndRecordOffsetField = 8;
+
+    std::vector<unsigned char> archive;
+    archive.insert(archive.end(), STREAMING_ZIP64, STREAMING_ZIP64 + descriptorOffset);
+    archive.insert(archive.end(), STREAMING_ZIP64 + descriptorOffset,
+        STREAMING_ZIP64 + descriptorOffset + descriptorSignatureAndCrcSize);
+    archive.insert(archive.end(), STREAMING_ZIP64 + descriptorOffset + descriptorSignatureAndCrcSize,
+        STREAMING_ZIP64 + descriptorOffset + descriptorSignatureAndCrcSize + sizeFieldSize);
+    archive.insert(archive.end(), STREAMING_ZIP64 + descriptorOffset + descriptorSignatureAndCrcSize + sizeof(uint64_t),
+        STREAMING_ZIP64 + descriptorOffset + descriptorSignatureAndCrcSize + sizeof(uint64_t) + sizeFieldSize);
+    archive.insert(archive.end(), STREAMING_ZIP64 + centralDirOffset,
+        STREAMING_ZIP64 + sizeof(STREAMING_ZIP64));
+    if (archive.size() != sizeof(STREAMING_ZIP64) - descriptorShrink) {
+        return {};
+    }
+    auto writeLe64 = [&archive](size_t offset, uint64_t value) {
+        for (size_t index = 0; index < sizeof(uint64_t); ++index) {
+            archive[offset + index] = static_cast<unsigned char>(value >> (index * 8));
+        }
+    };
+    // The archive is stored at LARGE_OFFSET, so the recorded offsets must keep that base.
+    writeLe64(zip64EndOffset - descriptorShrink + zip64EndCentralDirOffsetField,
+        LARGE_OFFSET + centralDirOffset - descriptorShrink);
+    writeLe64(locatorOffset - descriptorShrink + zip64LocatorEndRecordOffsetField,
+        LARGE_OFFSET + zip64EndOffset - descriptorShrink);
+    return archive;
+}
 
 class BmsZip64Test : public testing::Test {};
 
@@ -179,4 +449,124 @@ HWTEST_F(BmsZip64Test, ExtractStreamingEntry, Function | SmallTest | Level1)
         EXPECT_EQ(output.str(), expected);
     }
 }
+HWTEST_F(BmsZip64Test, ExtractStreamingEntryWithZip32Descriptor, Function | SmallTest | Level1)
+{
+    constexpr char expected[] = "hello ZIP64";
+    TempZip file;
+    const auto archiveData = MakeStreamingZip32Descriptor();
+    ASSERT_FALSE(archiveData.empty());
+    ASSERT_TRUE(file.WriteAt(archiveData.data(), archiveData.size(), LARGE_OFFSET));
+
+    ZipFile archive(file.Path());
+    ASSERT_TRUE(archive.Open());
+    std::ostringstream output;
+    ASSERT_TRUE(archive.ExtractFile("entry", output));
+    EXPECT_EQ(output.str(), expected);
+}
+
+/**
+ * @tc.name: Zip64CentralDirectoryEntryLimit
+ * @tc.desc: ZIP64 archives accept up to 655350 central directory entries and reject more.
+ */
+HWTEST_F(BmsZip64Test, Zip64CentralDirectoryEntryLimit, Function | SmallTest | Level1)
+{
+    constexpr uint64_t entryLimit = 655350;
+    constexpr uint64_t smallEntryCount = 1024;
+    ZipFile file("/test.zip");
+    file.hasZip64EndDirectory_ = true;
+    for (uint64_t entryCount : {smallEntryCount, entryLimit - 1, entryLimit}) {
+        SCOPED_TRACE(entryCount);
+        file.totalEntries_ = entryCount;
+        EXPECT_TRUE(file.CheckCentralDirectoryLimits());
+    }
+    file.totalEntries_ = entryLimit + 1;
+    EXPECT_FALSE(file.CheckCentralDirectoryLimits());
+
+    // legacy ZIP without a ZIP64 end record keeps the original entry count policy
+    file.hasZip64EndDirectory_ = false;
+    file.totalEntries_ = entryLimit + 1;
+    EXPECT_TRUE(file.CheckCentralDirectoryLimits());
+}
+
+/**
+ * @tc.name: StandardZip64Structure
+ * @tc.desc: A standard ZIP64 archive with >4GB entry sizes, >4GB central directory
+ *           offset and overflow-only extra fields is parsed correctly. ZIP64 data
+ *           descriptor coverage is provided by ExtractStreamingEntry.
+ */
+HWTEST_F(BmsZip64Test, StandardZip64Structure, Function | SmallTest | Level1)
+{
+    constexpr size_t localZip64ExtraSize = sizeof(uint16_t) + sizeof(uint16_t) + 2 * sizeof(uint64_t);
+    constexpr uint64_t largeOffset = 6ULL * 1024 * 1024 * 1024;
+    constexpr uint64_t sizeOverflow = 123;
+    constexpr uint64_t largeSize = 4ULL * 1024 * 1024 * 1024 + sizeOverflow;
+    constexpr uint64_t centralOffset = largeOffset;
+    constexpr uint64_t tailOffset = centralOffset + sizeof(STANDARD_ZIP64_CENTRAL);
+
+    TempZip file;
+    ASSERT_TRUE(file.WriteAt(STANDARD_ZIP64_PREFIX, sizeof(STANDARD_ZIP64_PREFIX), 0));
+    ASSERT_TRUE(file.WriteAt(STANDARD_ZIP64_CENTRAL, sizeof(STANDARD_ZIP64_CENTRAL), centralOffset));
+    ASSERT_TRUE(file.WriteAt(STANDARD_ZIP64_TAIL, sizeof(STANDARD_ZIP64_TAIL), tailOffset));
+    ASSERT_TRUE(file.Truncate(tailOffset + sizeof(STANDARD_ZIP64_TAIL)));
+
+    ZipFile archive(file.Path());
+    ASSERT_TRUE(archive.Open());
+    ZipPos offset = 0;
+    uint64_t length = 0;
+    ASSERT_TRUE(archive.GetDataOffsetRelative("entry", offset, length));
+    EXPECT_EQ(offset, sizeof(LocalHeader) + sizeof("entry") - 1 + localZip64ExtraSize);
+    EXPECT_EQ(length, largeSize);
+}
+
+/**
+ * @tc.name: MalformedZip64ArchivesRejected
+ * @tc.desc: ZIP64 archives with a truncated extra field, an out-of-range locator offset or
+ *           disagreeing ZIP32/ZIP64 end records are rejected instead of being misparsed.
+ */
+HWTEST_F(BmsZip64Test, MalformedZip64ArchivesRejected, Function | SmallTest | Level1)
+{
+    const unsigned char *archives[] = {
+        MALFORMED_ZIP64_TRUNCATED_EXTRA,
+        MALFORMED_ZIP64_LOCATOR_OUT_OF_RANGE,
+        MALFORMED_ZIP64_EOCD_MISMATCH,
+    };
+    for (const unsigned char *archiveData : archives) {
+        TempZip file;
+        ASSERT_TRUE(file.WriteAt(archiveData, sizeof(STORED_ZIP64), LARGE_OFFSET));
+        ZipFile archive(file.Path());
+        EXPECT_FALSE(archive.Open());
+    }
+}
+
+/**
+ * @tc.name: LargeEntryCountArchives
+ * @tc.desc: Real archives with 1024, 655349 and 655350 entries open on the ZIP64 path, and a
+ *           65534-entry ZIP32 archive opens without the ZIP64 entry limit.
+ */
+HWTEST_F(BmsZip64Test, LargeEntryCountArchives, Function | SmallTest | Level1)
+{
+    constexpr uint32_t zip64EntryLimit = 655350;
+    constexpr uint32_t smallEntryCount = 1024;
+    // 65535 in a ZIP32 end record marks a larger archive, so 65534 is its unambiguous maximum.
+    const uint32_t zip32EntryCount = ZIP_ENTRY_COUNT_SENTINEL - 1;
+    const std::vector<std::pair<uint32_t, bool>> cases = {
+        {smallEntryCount, true}, {zip64EntryLimit - 1, true}, {zip64EntryLimit, true},
+        {zip32EntryCount, false},
+    };
+    for (const auto &entryCase : cases) {
+        SCOPED_TRACE(std::to_string(entryCase.first) + (entryCase.second ? " zip64" : " zip32"));
+        const auto archiveData = BuildArchiveWithEntries(entryCase.first, entryCase.second);
+        TempZip file;
+        ASSERT_TRUE(file.WriteAt(archiveData.data(), archiveData.size(), 0));
+        ZipFile archive(file.Path());
+        ASSERT_TRUE(archive.Open());
+        EXPECT_TRUE(archive.HasEntry("e0"));
+        EXPECT_TRUE(archive.HasEntry("e" + std::to_string(entryCase.first - 1)));
+        EXPECT_FALSE(archive.HasEntry("e" + std::to_string(entryCase.first)));
+        std::ostringstream output;
+        ASSERT_TRUE(archive.ExtractFile("e0", output));
+        EXPECT_EQ(output.str(), "hello");
+    }
+}
+
 } // namespace OHOS::AppExecFwk

@@ -241,7 +241,7 @@ void BmsBundleCloneInstallerTest::SetUserIdToDataMgr(const std::int32_t userId)
 /**
  * @tc.number: CloneInstall_PackageSizeError_0100
  * @tc.name: Distinguish an oversized clone host package from a missing package
- * @tc.desc: Reject a package above 4 GiB as unsupported and propagate stat failures.
+ * @tc.desc: Reject a package above 4 GiB as unsupported and report a missing package as an internal error.
  */
 HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_PackageSizeError_0100, TestSize.Level1)
 {
@@ -272,7 +272,7 @@ HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_PackageSizeError_0100, TestSi
 
     ASSERT_EQ(unlink(hapPath), 0);
     EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
-        ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED);
+        ERR_APPEXECFWK_CLONE_INSTALL_INTERNAL_ERROR);
     EXPECT_EQ(appIndex, 0);
 }
 

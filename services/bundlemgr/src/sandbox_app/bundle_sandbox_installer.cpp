@@ -103,6 +103,10 @@ ErrCode BundleSandboxInstaller::InstallSandboxApp(const std::string &bundleName,
         return ERR_APPEXECFWK_SANDBOX_INSTALL_NOT_INSTALLED_AT_SPECIFIED_USERID;
     }
     ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult == ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED) {
+        APP_LOGE("sandbox package stat failed %{public}d", sizeResult);
+        return ERR_APPEXECFWK_SANDBOX_INSTALL_INTERNAL_ERROR;
+    }
     if (sizeResult != ERR_OK) {
         APP_LOGE("sandbox package size check failed %{public}d", sizeResult);
         return sizeResult;
