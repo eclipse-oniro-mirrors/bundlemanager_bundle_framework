@@ -2117,6 +2117,10 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
             }
             if (cleanCacheSum >= cacheSize) {
                 cleanedSize = cleanCacheSum;
+                APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d "
+                    "%{public}d %{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType),
+                    IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0),
+                    currentUserId);
                 return ERR_OK;
             }
         }
@@ -4354,9 +4358,10 @@ ErrCode BundleMgrHostImpl::QueryExtensionAbilityInfoOptimal(const Want &want, co
     (void)dataMgr->QueryExtensionAbilityInfos(want, flag, userId, extensionInfos);
     dataMgr->QueryAllCloneExtensionInfos(want, flag, userId, extensionInfos);
     if (extensionInfos.empty()) {
+        auto element = want.GetElement();
         LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal failed %{public}s/%{public}s/%{public}s %{public}d %{public}d",
-            extensionInfo.bundleName.c_str(), extensionInfo.moduleName.c_str(), extensionInfo.name.c_str(), flag,
-            userId);
+            element.GetBundleName().c_str(), element.GetModuleName().c_str(), element.GetAbilityName().c_str(),
+            flag, userId);
         return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
     }
     dataMgr->SortExtensionAbilityInfos(extensionInfos);
