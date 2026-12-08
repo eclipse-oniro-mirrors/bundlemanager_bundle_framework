@@ -75,6 +75,7 @@ constexpr const char* BAP_SUFFIX = ".bap";
 constexpr const char* BAP_DIR = "resources/rawfile/baseline_profile/";
 const char FILE_SEPARATOR_CHAR = '/';
 constexpr const char* CURRENT_DEVICE_ID = "PHONE-001";
+constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
 constexpr const char* HAP_COPY_PATH = "/data/service/el1/public/bms/bundle_manager_service";
 constexpr const char* ENTERPRISE_CERT_PATH = "/certificates/enterprise/";
 // backup config json keys (backup_config.conf v2)

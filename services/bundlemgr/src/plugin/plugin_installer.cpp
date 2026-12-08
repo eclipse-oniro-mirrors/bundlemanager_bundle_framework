@@ -372,7 +372,7 @@ ErrCode PluginInstaller::ParseFiles(const std::vector<std::string> &pluginFilePa
     CHECK_RESULT(result, "hsp file parse failed %{public}d");
     // check file paths
     std::vector<std::string> inBundlePaths;
-    result = BundleUtil::CheckFilePath(parsedPaths, inBundlePaths);
+    result = BundleUtil::CheckFilePath(parsedPaths, inBundlePaths, true, PackageCheckMode::LEGACY_INSTALL);
     CHECK_RESULT(result, "hsp files check failed %{public}d");
 
     // copy the haps to the dir which cannot be accessed from caller

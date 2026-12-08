@@ -15,6 +15,9 @@
 
 #include "inner_shared_bundle_installer.h"
 
+#include <set>
+#include <tuple>
+
 #include <algorithm>
 #include <fcntl.h>
 
@@ -50,15 +53,27 @@ InnerSharedBundleInstaller::~InnerSharedBundleInstaller()
     BundleUtil::DeleteTempDirs(toDeleteTempHspPath_);
 }
 
+ErrCode InnerSharedBundleInstaller::PrepareFiles(int64_t &totalSize, bool isPreInstallApp, bool checkTotalSize)
+{
+    inputPaths_.clear();
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    ErrCode result = BundleUtil::CheckFilePath({sharedBundlePath_}, inputPaths_, checkTotalSize, mode);
+    CHECK_RESULT(result, "hsp files check failed %{public}d");
+    return checkTotalSize ? BundleUtil::AccumulateInstallPackageSize(inputPaths_, totalSize) : ERR_OK;
+}
+
 ErrCode InnerSharedBundleInstaller::ParseFiles(const InstallCheckParam &checkParam)
 {
     APP_LOGD("parsing shared bundle files, path : %{private}s", sharedBundlePath_.c_str());
-    ErrCode result = ERR_OK;
-
-    // check file paths
+    if (inputPaths_.empty()) {
+        int64_t totalSize = 0;
+        ErrCode result = PrepareFiles(totalSize, checkParam.isPreInstallApp, false);
+        CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
+    }
+    isLargeInstall_ = checkParam.isLargeInstall;
     std::vector<std::string> inBundlePaths;
-    result = BundleUtil::CheckFilePath({sharedBundlePath_}, inBundlePaths);
-    CHECK_RESULT(result, "hsp files check failed %{public}d");
+    inBundlePaths.swap(inputPaths_);
+    ErrCode result = ERR_OK;
 
     if (!checkParam.isPreInstallApp) {
         // copy the haps to the dir which cannot be accessed from caller
@@ -253,6 +268,10 @@ ErrCode InnerSharedBundleInstaller::Install(const InstallParam &installParam)
     result = CheckWithInstalledInfo();
     isSoFakeDecompression_ = false;
     CHECK_RESULT(result, "CheckWithInstalledInfo failed %{public}d");
+    if (isLargeInstall_ && isBundleExist_) {
+        result = CheckRetainedPcModules();
+        CHECK_RESULT(result, "large shared bundle update requires PC-only modules, err=%{public}d");
+    }
     installStarted_ = true;
     AddAppProvisionInfo(bundleName_, hapVerifyResults_[0].GetProvisionInfo());
     for (auto &item : parsedBundles_) {
@@ -580,6 +599,28 @@ void InnerSharedBundleInstaller::UpdateInnerModuleInfo(const std::string package
     } else {
         APP_LOGW("update path failed %{public}s %{public}d", moduleDir.c_str(), result);
     }
+}
+
+ErrCode InnerSharedBundleInstaller::CheckRetainedPcModules() const
+{
+    std::set<std::tuple<std::string, uint32_t, bool>> incomingModules;
+    for (const auto &item : parsedBundles_) {
+        for (const auto &entry : item.second.GetInnerSharedModuleInfos()) {
+            if (!entry.second.empty()) {
+                const auto &module = entry.second.front();
+                incomingModules.emplace(module.modulePackage, module.versionCode, module.alternateModule);
+            }
+        }
+    }
+    for (const auto &entry : oldBundleInfo_.GetInnerSharedModuleInfos()) {
+        for (const auto &module : entry.second) {
+            if (incomingModules.count({entry.first, module.versionCode, module.alternateModule}) == 0 &&
+                !BundleInstallChecker::IsPcModule(module.deviceTypes)) {
+                return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+            }
+        }
+    }
+    return ERR_OK;
 }
 
 void InnerSharedBundleInstaller::MergeBundleInfos()

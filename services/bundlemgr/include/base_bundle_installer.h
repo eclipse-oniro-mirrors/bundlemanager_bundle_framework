@@ -500,7 +500,7 @@ private:
         const InstallParam &installParam,
         const Constants::AppType appType,
         std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes,
-        std::unordered_map<std::string, InnerBundleInfo> &infos);
+        std::unordered_map<std::string, InnerBundleInfo> &infos, bool isLargeInstall = false);
 
     ErrCode CheckShellInstall(std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes);
 
@@ -797,7 +797,10 @@ private:
     void ProcessAOT(const InstallParam &installParam) const;
     void RemoveOldHapIfOTA(const InstallParam &installParam,
         const std::unordered_map<std::string, InnerBundleInfo> &newInfos, const InnerBundleInfo &oldInfo);
-    ErrCode CopyHapsToSecurityDir(const InstallParam &installParam, std::vector<std::string> &bundlePaths);
+    ErrCode PrepareInstallPackages(const std::vector<std::string> &inBundlePaths, const InstallParam &installParam,
+        SharedBundleInstaller &sharedBundleInstaller, std::vector<std::string> &bundlePaths, bool &isLargeInstall);
+    ErrCode CopyHapsToSecurityDir(const InstallParam &installParam, std::vector<std::string> &bundlePaths,
+        bool isLargeInstall = false);
     ErrCode ParseHapPaths(const InstallParam &installParam, const std::vector<std::string> &inBundlePaths,
         std::vector<std::string> &parsedPaths);
     ErrCode PrepareCompressedPreloadPaths(const InstallParam &installParam,

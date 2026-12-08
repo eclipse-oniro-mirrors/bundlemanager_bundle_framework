@@ -42,7 +42,9 @@ public:
      * @brief Parse cross-app hsp files.
      * @return Returns ERR_OK if the files are parsed successfully; returns error code otherwise.
      */
+    ErrCode PrepareFiles(int64_t &totalSize);
     ErrCode ParseFiles();
+    ErrCode ParseFiles(bool isLargeInstall);
 
     /**
      * @brief Checks whether to install cross-app shared bundles.
@@ -75,6 +77,7 @@ private:
 
     InstallParam installParam_;
     const Constants::AppType appType_;
+    std::vector<std::shared_ptr<InnerSharedBundleInstaller>> preparedInstallers_;
     // the key is the bundle name of cross-app shared bundle to be installed
     std::unordered_map<std::string, std::shared_ptr<InnerSharedBundleInstaller>> innerInstallers_;
 

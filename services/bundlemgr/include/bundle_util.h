@@ -33,7 +33,9 @@ namespace OHOS {
 namespace AppExecFwk {
 enum class PackageCheckMode : uint8_t {
     INSTALL,
-    ARCHIVE_QUERY
+    ARCHIVE_QUERY,
+    PREINSTALL,
+    LEGACY_INSTALL
 };
 
 enum class DirType : uint8_t {
@@ -65,7 +67,8 @@ public:
      * @param realPaths Indicates the real paths of HAP files.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths);
+    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+        bool rejectOversized = false, PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file is the specific type file.
      * @param fileName Indicates the file path.
@@ -106,6 +109,11 @@ public:
      * @return Returns true if the file size checked successfully; returns false otherwise.
      */
     static bool CheckSystemSize(const std::string &bundlePath, const std::string &diskPath);
+    static bool CheckLargeInstallSpace(int64_t packageSize);
+    static ErrCode GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize);
+    static ErrCode AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize);
+    static bool IsLargeInstallPackage(int64_t packageSize);
+    static ErrCode CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths);
 
     static bool CheckSystemFreeSize(const std::string &path, int64_t size);
 
@@ -123,7 +131,8 @@ public:
      * @return Returns ERR_OK if the hap path obtained successfully; returns errcode otherwise.
      */
     static ErrCode GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-        std::vector<std::string>& hapFileList);
+        std::vector<std::string>& hapFileList, bool rejectOversized = false,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief to obtain the current time.
      * @return Returns current time.
@@ -312,7 +321,8 @@ public:
      */
     static bool DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
         std::vector<std::string> &filePaths,
-        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL);
+        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL,
+        ErrCode *sizeError = nullptr);
     static std::vector<std::string> GetPathsToSetContext(const std::string &bundleName,
         int32_t userId, int32_t appIndex);
     static bool IsExecutableBinaryFile(const std::string &filePath);
