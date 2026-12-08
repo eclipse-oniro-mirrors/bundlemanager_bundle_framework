@@ -29,6 +29,13 @@ public:
      * @param succeeded Indicates the result of the clean cache files progress.
      */
     virtual void OnCleanCacheFinished(bool succeeded) = 0;
+
+    /**
+     * @brief Called when clean cache files progress finished with the cleaned size.
+     * @param result Indicates the result code of the clean cache files progress.
+     * @param cleanedSize Indicates the size of the cleaned cache files.
+     */
+    virtual void OnCleanCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) {}
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

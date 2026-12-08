@@ -1335,6 +1335,37 @@ HWTEST_F(BmsSystemAppPermissionDeniedTest, AlternateModuleDenied_0001, TestSize.
 }
 
 /**
+ * @tc.number: BundleMgrHostImpl_CleanWithSize_0100
+ * @tc.name: BmsSystemAppPermissionDeniedTest
+ * @tc.desc: CleanBundleCacheFilesWithSize SystemAppPermission Denied
+ */
+HWTEST_F(BmsSystemAppPermissionDeniedTest, BundleMgrHostImpl_CleanWithSize_0100, TestSize.Level1)
+{
+    std::shared_ptr<BundleMgrHostImpl> localBundleMgrHostImpl = std::make_shared<BundleMgrHostImpl>();
+    ASSERT_NE(localBundleMgrHostImpl, nullptr);
+
+    std::string bundleName = "com.example.test";
+    sptr<ICleanCacheCallback> cleanCacheCallback;
+    auto ret = localBundleMgrHostImpl->CleanBundleCacheFilesWithSize(
+        bundleName, cleanCacheCallback, Constants::DEFAULT_USERID, 0);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED);
+}
+
+/**
+ * @tc.number: BundleMgrHostImpl_CleanWithSize_0200
+ * @tc.name: BmsSystemAppPermissionDeniedTest
+ * @tc.desc: CleanAllBundleCacheWithSize SystemAppPermission Denied
+ */
+HWTEST_F(BmsSystemAppPermissionDeniedTest, BundleMgrHostImpl_CleanWithSize_0200, TestSize.Level1)
+{
+    std::shared_ptr<BundleMgrHostImpl> localBundleMgrHostImpl = std::make_shared<BundleMgrHostImpl>();
+    ASSERT_NE(localBundleMgrHostImpl, nullptr);
+
+    auto ret = localBundleMgrHostImpl->CleanAllBundleCacheWithSize(nullptr);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED);
+}
+
+/**
  * @tc.number: GetExtensionSandboxDataDir_NullDataMgr_0100
  * @tc.name: GetExtensionSandboxDataDir
  * @tc.desc: Missing service data is reported without a system-app permission rejection.

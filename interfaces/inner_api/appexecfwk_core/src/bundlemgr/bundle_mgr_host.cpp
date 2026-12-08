@@ -280,6 +280,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES):
             errCode = this->HandleCleanBundleCacheFiles(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE):
+            errCode = this->HandleCleanBundleCacheFilesWithSize(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR):
             errCode = this->HandleCreateBundleDataDir(data, reply);
             break;
@@ -775,6 +778,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE):
             errCode = HandleCleanAllBundleCache(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE):
+            errCode = HandleCleanAllBundleCacheWithSize(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::SET_APP_DISTRIBUTION_TYPES):
             errCode = HandleSetAppDistributionTypes(data, reply);
@@ -2175,6 +2181,31 @@ ErrCode BundleMgrHost::HandleCleanBundleCacheFiles(MessageParcel &data, MessageP
     int32_t appIndex = data.ReadInt32();
 
     ErrCode ret = CleanBundleCacheFiles(bundleName, cleanCacheCallback, userId, appIndex);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCleanBundleCacheFilesWithSize(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string bundleName = data.ReadString();
+    sptr<IRemoteObject> object = data.ReadRemoteObject();
+    if (object == nullptr) {
+        APP_LOGE("read failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    sptr<ICleanCacheCallback> cleanCacheCallback = iface_cast<ICleanCacheCallback>(object);
+    if (cleanCacheCallback == nullptr) {
+        APP_LOGE("params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    int32_t userId = data.ReadInt32();
+    int32_t appIndex = data.ReadInt32();
+
+    ErrCode ret = CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("write failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
@@ -5760,6 +5791,27 @@ ErrCode BundleMgrHost::HandleCleanAllBundleCache(MessageParcel &data, MessagePar
         return ERR_BUNDLE_MANAGER_PARAM_ERROR;
     }
     ErrCode ret = CleanAllBundleCache(processCacheCallback);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCleanAllBundleCacheWithSize(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    sptr<IRemoteObject> object = data.ReadRemoteObject();
+    if (object == nullptr) {
+        APP_LOGE("read failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    sptr<IProcessCacheCallback> processCacheCallback = iface_cast<IProcessCacheCallback>(object);
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    ErrCode ret = CleanAllBundleCacheWithSize(processCacheCallback);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("write result failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;

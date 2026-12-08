@@ -39,6 +39,13 @@ public:
     virtual void OnCleanAllBundleCacheFinished(int32_t resulted) override;
     
     /**
+     * @brief Called when process cache files progress finished through the proxy object.
+     * @param result Indicates the result of the delete cache files progress.
+     * @param cleanedSize Indicates the size of the cleaned cache files.
+     */
+    virtual void OnCleanAllBundleCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) override;
+
+    /**
      * @brief get all bundle cache stat.
      */
     virtual uint64_t GetCacheStat() override;

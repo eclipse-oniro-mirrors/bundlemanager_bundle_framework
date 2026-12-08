@@ -2434,6 +2434,92 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFiles(
     return ERR_OK;
 }
 
+ErrCode BundleMgrHostImpl::CheckCleanBundleCachePermission(const std::string &bundleName,
+    int32_t userId, int32_t appIndex)
+{
+    // dedicated chain for CleanBundleCacheFilesWithSize: system app + REMOVECACHEFILE / self-calling only,
+    // no developer-mode + ALLOW_USE_BM leg (requirement owner decision, 2026-12-09)
+    if (!BundlePermissionMgr::IsSystemApp() ||
+        (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_REMOVECACHEFILE) &&
+        !BundlePermissionMgr::IsBundleSelfCalling(bundleName, appIndex))) {
+        APP_LOGE_NOFUNC("CleanBundleCacheFilesWithSize permission denied %{public}d %{public}d",
+            IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    if (!BundlePermissionMgr::CheckUserFromShell(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "check shell user fail");
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    if (userId < 0) {
+        APP_LOGE("userId is invalid");
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHostImpl::CheckCleanCacheTargetApp(const std::string &bundleName, int32_t userId,
+    int32_t appIndex, const ApplicationInfo &applicationInfo)
+{
+    if (!CheckAppIndex(bundleName, userId, appIndex) && !CheckCliSandboxAppIndex(bundleName, userId, appIndex)) {
+        return ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE;
+    }
+    if (!applicationInfo.userDataClearable) {
+        APP_LOGE("can not clean cacheFiles of %{public}s due to userDataClearable is false", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_CAN_NOT_CLEAR_USER_DATA;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHostImpl::CleanBundleCacheFilesWithSize(const std::string &bundleName,
+    const sptr<ICleanCacheCallback> cleanCacheCallback, int32_t userId, int32_t appIndex)
+{
+    BUNDLE_MANAGER_HITRACE_CHAIN_NAME("CleanBundleCacheFilesWithSize", HITRACE_FLAG_INCLUDE_ASYNC);
+    userId = (userId == Constants::UNSPECIFIED_USERID) ? BundleUtil::GetUserIdByCallingUid() : userId;
+    APP_LOGI("start -n %{public}s -u %{public}d -i %{public}d", bundleName.c_str(), userId, appIndex);
+    if (!BundlePermissionMgr::IsSystemApp()) {
+        APP_LOGE("non-system app calling system api");
+        return ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED;
+    }
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        EventReport::SendCleanCacheSysEventWithIndex(bundleName, userId, appIndex, true, true, callingUid, "");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+    std::string callingBundleName;
+    (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
+    if (bundleName.empty() || !cleanCacheCallback) {
+        EventReport::SendCleanCacheSysEventWithIndex(bundleName, userId, appIndex, true, true,
+            callingUid, callingBundleName);
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    ErrCode ret = CheckCleanBundleCachePermission(bundleName, userId, appIndex);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    ApplicationInfo applicationInfo;
+    ret = dataMgr->GetApplicationInfoWithResponseId(bundleName,
+        static_cast<int32_t>(GetApplicationFlag::GET_APPLICATION_INFO_WITH_DISABLE), userId, applicationInfo);
+    if (ret != ERR_OK) {
+        APP_LOGE("can not get application info of %{public}s", bundleName.c_str());
+        if (ret != ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST) {
+            EventReport::SendCleanCacheSysEventWithIndex(bundleName, userId, appIndex, true, true,
+                callingUid, callingBundleName);
+        }
+        return ret;
+    }
+    ret = CheckCleanCacheTargetApp(bundleName, userId, appIndex, applicationInfo);
+    if (ret != ERR_OK) {
+        if (ret == ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE) {
+            EventReport::SendCleanCacheSysEventWithIndex(bundleName, userId, appIndex, true, true,
+                callingUid, callingBundleName);
+        }
+        return ret;
+    }
+    CleanBundleCacheTaskWithSize(bundleName, cleanCacheCallback, dataMgr, userId, appIndex);
+    return ERR_OK;
+}
+
 ErrCode BundleMgrHostImpl::CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCallback> cleanCacheCallback)
 {
     BUNDLE_MANAGER_HITRACE_CHAIN_NAME("CleanBundleCacheFilesForSelf", HITRACE_FLAG_INCLUDE_ASYNC);
@@ -2572,13 +2658,13 @@ void BundleMgrHostImpl::CleanBundleCacheTask(const std::string &bundleName,
     const std::shared_ptr<BundleDataMgr> &dataMgr,
     int32_t userId, int32_t appIndex)
 {
-    std::vector<std::string> rootDir;
     std::vector<std::string> moduleNameList;
     dataMgr->GetBundleModuleNames(bundleName, moduleNameList);
-    int32_t callingUid =  IPCSkeleton::GetCallingUid();
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
     std::string callingBundleName;
     (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
-    rootDir = BundleCacheMgr().GetBundleCachePath(bundleName, userId, appIndex, moduleNameList);
+    std::vector<std::string> rootDir = BundleCacheMgr().GetBundleCachePath(
+        bundleName, userId, appIndex, moduleNameList);
     auto traceId = HiviewDFX::HiTraceChain::GetId();
     auto cleanCache = [bundleName, userId, rootDir, dataMgr, cleanCacheCallback, appIndex, traceId,
         this, callingUid, callingBundleName]() {
@@ -2590,7 +2676,7 @@ void BundleMgrHostImpl::CleanBundleCacheTask(const std::string &bundleName,
         std::vector<std::string> caches = rootDir;
         bool succeed = true;
         if (!caches.empty()) {
-            for (const auto& cache : caches) {
+            for (const auto &cache : caches) {
                 ErrCode ret = InstalldClient::GetInstance()->CleanBundleDataDir(cache, bundleName, userId);
                 if (ret != ERR_OK) {
                     APP_LOGE("CleanBundleDataDir failed, path: %{private}s", cache.c_str());
@@ -2602,73 +2688,95 @@ void BundleMgrHostImpl::CleanBundleCacheTask(const std::string &bundleName,
         EventReport::SendCleanCacheSysEvent(bundleName, userId, true, !succeed, callingUid, callingBundleName);
         APP_LOGD("CleanBundleCacheFiles with succeed %{public}d", succeed);
         cleanCacheCallback->OnCleanCacheFinished(succeed);
-        InnerBundleUserInfo innerBundleUserInfo;
-        if (!this->GetBundleUserInfo(bundleName, userId, innerBundleUserInfo)) {
-            APP_LOGW("Get calling userInfo in bundle(%{public}s) failed", bundleName.c_str());
-            return;
-        }
-
-        InnerBundleInfo innerBundleInfo;
-        if (!dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
-            APP_LOGE("get innerBundleInfo fail");
-            return;
-        }
-
-        NotifyBundleEvents installRes;
-        if (appIndex > 0 && appIndex <= BundleFileUtil::GetCloneMaxCount()) {
-            std::map<std::string, InnerBundleCloneInfo> cloneInfos = innerBundleUserInfo.cloneInfos;
-            auto cloneInfoIter = cloneInfos.find(std::to_string(appIndex));
-            if (cloneInfoIter == cloneInfos.end()) {
-                APP_LOGW("Get calling userCloneInfo in bundle(%{public}s) failed, appIndex:%{public}d",
-                    bundleName.c_str(), appIndex);
-                return;
-            }
-            int32_t uid = cloneInfoIter->second.uid;
-            installRes = {
-                .type = NotifyType::BUNDLE_CACHE_CLEARED,
-                .resultCode = ERR_OK,
-                .accessTokenId = innerBundleUserInfo.accessTokenId,
-                .uid = uid,
-                .appIndex = appIndex,
-                .bundleName = bundleName,
-                .appDistributionType = innerBundleInfo.GetAppDistributionType(),
-            };
-            NotifyBundleStatus(installRes);
-            return;
-        }
-        if (appIndex >= ServiceConstants::CLI_SANDBOX_APP_INDEX_MIN &&
-            appIndex != ServiceConstants::DUAL_MODE_CLONE_APP_INDEX) {
-            std::map<std::string, InnerCliSandboxInfo> sandboxInfos = innerBundleUserInfo.sandboxInfos;
-            auto iter = sandboxInfos.find(std::to_string(appIndex));
-            if (iter == sandboxInfos.end()) {
-                APP_LOGW("Get calling userCloneInfo in bundle(%{public}s) failed, appIndex:%{public}d",
-                    bundleName.c_str(), appIndex);
-                return;
-            }
-            int32_t uid = iter->second.uid;
-            installRes = {
-                .type = NotifyType::BUNDLE_CACHE_CLEARED,
-                .resultCode = ERR_OK,
-                .accessTokenId = innerBundleUserInfo.accessTokenId,
-                .uid = uid,
-                .appIndex = appIndex,
-                .bundleName = bundleName,
-                .appDistributionType = innerBundleInfo.GetAppDistributionType(),
-            };
-            NotifyBundleStatus(installRes);
-            return;
-        }
-        installRes = {
-            .type = NotifyType::BUNDLE_CACHE_CLEARED,
-            .resultCode = ERR_OK,
-            .accessTokenId = innerBundleUserInfo.accessTokenId,
-            .uid = innerBundleUserInfo.uid,
-            .bundleName = bundleName,
-            .appDistributionType = innerBundleInfo.GetAppDistributionType(),
-        };
-        NotifyBundleStatus(installRes);
+        NotifyCleanCacheStatus(bundleName, userId, appIndex, dataMgr);
     };
     ffrt::submit(cleanCache);
+}
+
+void BundleMgrHostImpl::NotifyCleanCacheStatus(const std::string &bundleName, int32_t userId,
+    int32_t appIndex, const std::shared_ptr<BundleDataMgr> &dataMgr)
+{
+    NotifyBundleEvents installRes;
+    installRes.type = NotifyType::BUNDLE_CACHE_CLEARED;
+    installRes.resultCode = ERR_OK;
+    InnerBundleUserInfo innerBundleUserInfo;
+    if (!GetBundleUserInfo(bundleName, userId, innerBundleUserInfo)) {
+        APP_LOGW("Get calling userInfo in bundle(%{public}s) failed", bundleName.c_str());
+        return;
+    }
+    InnerBundleInfo innerBundleInfo;
+    if (!dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
+        APP_LOGE("get innerBundleInfo fail");
+        return;
+    }
+    installRes.accessTokenId = innerBundleUserInfo.accessTokenId;
+    installRes.uid = innerBundleUserInfo.uid;
+    installRes.bundleName = bundleName;
+    installRes.appDistributionType = innerBundleInfo.GetAppDistributionType();
+    if (appIndex > 0 && appIndex <= BundleFileUtil::GetCloneMaxCount()) {
+        auto cloneInfoIter = innerBundleUserInfo.cloneInfos.find(std::to_string(appIndex));
+        if (cloneInfoIter == innerBundleUserInfo.cloneInfos.end()) {
+            APP_LOGW("Get calling userCloneInfo in bundle(%{public}s) failed, appIndex:%{public}d",
+                bundleName.c_str(), appIndex);
+            return;
+        }
+        installRes.appIndex = appIndex;
+        installRes.uid = cloneInfoIter->second.uid;
+    } else if (appIndex >= ServiceConstants::CLI_SANDBOX_APP_INDEX_MIN &&
+        appIndex != ServiceConstants::DUAL_MODE_CLONE_APP_INDEX) {
+        auto iter = innerBundleUserInfo.sandboxInfos.find(std::to_string(appIndex));
+        if (iter == innerBundleUserInfo.sandboxInfos.end()) {
+            APP_LOGW("Get calling userCloneInfo in bundle(%{public}s) failed, appIndex:%{public}d",
+                bundleName.c_str(), appIndex);
+            return;
+        }
+        installRes.appIndex = appIndex;
+        installRes.uid = iter->second.uid;
+    }
+    NotifyBundleStatus(installRes);
+}
+
+void BundleMgrHostImpl::CleanBundleCacheTaskWithSize(const std::string &bundleName,
+    const sptr<ICleanCacheCallback> cleanCacheCallback,
+    const std::shared_ptr<BundleDataMgr> &dataMgr,
+    int32_t userId, int32_t appIndex)
+{
+    std::vector<std::string> moduleNameList;
+    dataMgr->GetBundleModuleNames(bundleName, moduleNameList);
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    std::string callingBundleName;
+    (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
+    auto traceId = HiviewDFX::HiTraceChain::GetId();
+    auto cleanCacheWithSize = [bundleName, userId, moduleNameList, dataMgr, cleanCacheCallback, appIndex, traceId,
+        this, callingUid, callingBundleName]() {
+        BUNDLE_MANAGER_TASK_CHAIN_ID(traceId);
+        if (!BundleCacheMgr::TryMarkAppCleaning(bundleName, userId, appIndex)) {
+            APP_LOGI("%{public}s is already being cleaned", bundleName.c_str());
+            EventReport::SendCleanCacheSysEvent(bundleName, userId, true, true, callingUid, callingBundleName);
+            if (cleanCacheCallback != nullptr) {
+                cleanCacheCallback->OnCleanCacheFinishedWithSize(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT, 0);
+            }
+            return;
+        }
+        uint64_t cleanedSize = 0;
+        ErrCode ret = ERR_OK;
+        {
+            ScopeGuard appGuard([&bundleName, &userId, &appIndex]() {
+                BundleCacheMgr::MarkCleaningDone(bundleName, userId, appIndex);
+            });
+            ret = BundleCacheMgr::CleanBundleCacheWithSize(
+                bundleName, userId, appIndex, moduleNameList, cleanedSize);
+        }
+        if (cleanCacheCallback != nullptr) {
+            cleanCacheCallback->OnCleanCacheFinishedWithSize(ret, cleanedSize);
+        }
+        bool succeed = (ret == ERR_OK);
+        EventReport::SendCleanCacheSysEvent(bundleName, userId, true, !succeed, callingUid, callingBundleName);
+        APP_LOGD("CleanBundleCacheFilesWithSize with succeed %{public}d, cleanedSize %{public}" PRIu64,
+            succeed, cleanedSize);
+        NotifyCleanCacheStatus(bundleName, userId, appIndex, dataMgr);
+    };
+    ffrt::submit(cleanCacheWithSize);
 }
 
 bool BundleMgrHostImpl::VerifyCleanBundleDataFilesPermission(bool &isCheckDebugApp)
@@ -5285,6 +5393,26 @@ ErrCode BundleMgrHostImpl::CleanAllBundleCache(const sptr<IProcessCacheCallback>
         return ERR_BUNDLE_MANAGER_PARAM_ERROR;
     }
     return BundleCacheMgr().CleanAllBundleCache(processCacheCallback);
+}
+
+ErrCode BundleMgrHostImpl::CleanAllBundleCacheWithSize(
+    const sptr<IProcessCacheCallback> processCacheCallback)
+{
+    if (!BundlePermissionMgr::IsSystemApp()) {
+        APP_LOGE("non-system app calling system api");
+        return ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED;
+    }
+    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_REMOVECACHEFILE)) {
+        APP_LOGE_NOFUNC("CleanAllBundleCacheWithSize permission denied %{public}d %{public}d",
+            IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("the processCacheCallback is nullptr");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    return BundleCacheMgr::CleanAllBundleCacheWithSize(processCacheCallback);
 }
 
 std::string BundleMgrHostImpl::GetStringById(const std::string &bundleName, const std::string &moduleName,

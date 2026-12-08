@@ -627,6 +627,17 @@ public:
         const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
         int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) override;
     /**
+     * @brief Clears cache data of a specified application and returns the cleaned size.
+     * @param bundleName Indicates the bundle name of the application whose cache data is to be cleared.
+     * @param cleanCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @param userId description the user id.
+     * @param appIndex Indicates the app index.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanBundleCacheFilesWithSize(
+        const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
+        int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) override;
+    /**
      * @brief Clears cache data of the current application.
      * @param cleanCacheCallback Indicates the callback to be invoked for returning the operation result.
      * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
@@ -1115,6 +1126,14 @@ public:
 
     virtual ErrCode CleanAllBundleCache(const sptr<IProcessCacheCallback> processCacheCallback) override;
 
+    /**
+     * @brief Clears cache data of all applications and returns the cleaned size.
+     * @param processCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanAllBundleCacheWithSize(
+        const sptr<IProcessCacheCallback> processCacheCallback) override;
+
     virtual ErrCode SetShortcutVisibleForSelf(const std::string &shortcutId, bool visible) override;
 
     virtual ErrCode AddDynamicShortcutInfos(const std::vector<ShortcutInfo> &shortcutInfos, int32_t userId) override;
@@ -1532,7 +1551,13 @@ private:
     std::set<int32_t> GetExistsCommonUserIs();
     bool VerifyDependency(const std::string &sharedBundleName);
     void CleanBundleCacheTask(const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
+        const std::shared_ptr<BundleDataMgr> &dataMgr,
+        int32_t userId, int32_t appIndex = 0);
+    void CleanBundleCacheTaskWithSize(const std::string &bundleName,
+        const sptr<ICleanCacheCallback> cleanCacheCallback,
         const std::shared_ptr<BundleDataMgr> &dataMgr, int32_t userId, int32_t appIndex = 0);
+    void NotifyCleanCacheStatus(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        const std::shared_ptr<BundleDataMgr> &dataMgr);
     ErrCode CleanBundleCacheFilesGetCleanSize(const std::string &bundleName,
         int32_t userId, CleanType cleanType, int32_t appIndex, uint64_t &cleanCacheSize);
     void CleanBundleCacheTaskGetCleanSize(const std::string &bundleName, int32_t userId, CleanType cleanType,
@@ -1634,6 +1659,10 @@ private:
     bool CheckBundleExistInCallingUser(const std::string &bundleName);
     bool VerifyCleanBundleCacheFilesPermission(const std::string &bundleName, int32_t appIndex, bool &isCheckDebugApp);
     bool VerifyCleanBundleDataFilesPermission(bool &isCheckDebugApp);
+    ErrCode CheckCleanBundleCachePermission(const std::string &bundleName, int32_t userId,
+        int32_t appIndex);
+    ErrCode CheckCleanCacheTargetApp(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        const ApplicationInfo &applicationInfo);
 
     // Frequency limit for GetTopNLargestItemsInAppDataDir
     std::mutex lastSuccessCallTimeMutex_;

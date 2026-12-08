@@ -37,6 +37,8 @@ public:
     void OnCleanAllBundleCacheFinished(int32_t result) override;
     int32_t GetCleanRet();
     bool WaitForCleanRet(int64_t timeoutMs, int32_t &result);
+    void OnCleanAllBundleCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) override;
+    uint64_t GetCleanSize();
     void setAllComplete(bool getAllcomplete)
     {
         std::lock_guard<std::mutex> lock(getAllMutex_);
@@ -53,6 +55,7 @@ private:
     bool cleanAllcomplete_ = false;
     std::promise<int32_t> cleanAllPromise_;
     std::future<int32_t> cleanAllFuture_ = cleanAllPromise_.get_future();
+    uint64_t cleanSize_ = 0;
 
     DISALLOW_COPY_AND_MOVE(ProcessCacheCallbackHost);
 };

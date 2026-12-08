@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 #include <gtest/gtest.h>
@@ -38,8 +39,10 @@
 #include "bundle_mgr_proxy.h"
 #include "bundle_status_callback_proxy.h"
 #include "bundle_stream_installer_host_impl.h"
+#include "clean_cache_callback.h"
 #include "clean_cache_callback_proxy.h"
 #include "clone_param.h"
+#include "common_event_manager.h"
 #include "directory_ex.h"
 #include "hidump_helper.h"
 #include "install_param.h"
@@ -1029,6 +1032,85 @@ HWTEST_F(BmsCleanAllBundleCacheTest, InnerCleanBundleCacheForSelfCallback_0300, 
 }
 
 /**
+ * @tc.number: InnerCleanBundleCacheWithSizeCallback_0100
+ * @tc.name: test InnerCleanBundleCacheWithSizeCallback with null callback
+ * @tc.desc: 1. system run normally
+ *           2. cleanCacheCallback is nullptr
+ *           3. return ERROR_BUNDLE_SERVICE_EXCEPTION and cleanedSize is not changed
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, InnerCleanBundleCacheWithSizeCallback_0100, Function | SmallTest | Level1)
+{
+    std::string bundleName = BUNDLE_NAME_TEST;
+    int32_t appIndex = 0;
+    uint64_t cleanedSize = 100;
+    ErrCode result = BundleManagerHelper::InnerCleanBundleCacheWithSizeCallback(
+        bundleName, appIndex, nullptr, cleanedSize);
+    EXPECT_EQ(result, ERROR_BUNDLE_SERVICE_EXCEPTION);
+    EXPECT_EQ(cleanedSize, 100);
+}
+
+/**
+ * @tc.number: InnerCleanBundleCacheWithSizeCallback_0200
+ * @tc.name: test InnerCleanBundleCacheWithSizeCallback with valid callback
+ * @tc.desc: 1. system run normally
+ *           2. cleanCacheCallback is valid
+ *           3. test error handling when bundle manager operations fail, cleanedSize is not changed
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, InnerCleanBundleCacheWithSizeCallback_0200, Function | SmallTest | Level1)
+{
+    std::string bundleName = BUNDLE_NAME_TEST;
+    int32_t appIndex = 0;
+    sptr<CleanCacheCallback> cleanCacheCallback = new (std::nothrow) CleanCacheCallback();
+    EXPECT_NE(cleanCacheCallback, nullptr);
+    uint64_t cleanedSize = 100;
+
+    ErrCode result = BundleManagerHelper::InnerCleanBundleCacheWithSizeCallback(
+        bundleName, appIndex, cleanCacheCallback, cleanedSize);
+    EXPECT_NE(result, ERR_OK);
+    EXPECT_EQ(cleanedSize, 100);
+}
+
+/**
+ * @tc.number: InnerCleanAllBundleCacheWithSizeCallback_0100
+ * @tc.name: test InnerCleanAllBundleCacheWithSizeCallback with null callback
+ * @tc.desc: 1. system run normally
+ *           2. processCacheCallback is nullptr
+ *           3. return ERROR_BUNDLE_SERVICE_EXCEPTION and cleanedSize is not changed
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, InnerCleanAllBundleCacheWithSizeCallback_0100, Function | SmallTest | Level1)
+{
+    uint64_t cleanedSize = 100;
+    ErrCode result = BundleManagerHelper::InnerCleanAllBundleCacheWithSizeCallback(nullptr, cleanedSize);
+    EXPECT_EQ(result, ERROR_BUNDLE_SERVICE_EXCEPTION);
+    EXPECT_EQ(cleanedSize, 100);
+}
+
+/**
+ * @tc.number: ProcessCacheCallbackHostCompleteTwice_0100
+ * @tc.name: test ProcessCacheCallbackHost notified repeatedly with size
+ * @tc.desc: 1. system run normally
+ *           2. first notification sets result and size, later notifications hit
+ *              the cleanAllcomplete_ early-return branch
+ *           3. clean size keeps unchanged and no crash
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, ProcessCacheCallbackHostCompleteTwice_0100, Function | SmallTest | Level1)
+{
+    sptr<ProcessCacheCallbackHost> callback = new (std::nothrow) ProcessCacheCallbackHost();
+    ASSERT_NE(callback, nullptr);
+    callback->OnCleanAllBundleCacheFinishedWithSize(ERR_OK, 8521276);
+    int32_t cleanResult = ERR_OK;
+    EXPECT_TRUE(callback->WaitForCleanRet(CLEAN_RET_TIMEOUT_MS, cleanResult));
+    EXPECT_EQ(cleanResult, ERR_OK);
+    EXPECT_EQ(callback->GetCleanSize(), static_cast<uint64_t>(8521276));
+    // repeated with-size notification early-returns: result and clean size must keep unchanged
+    callback->OnCleanAllBundleCacheFinishedWithSize(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT, 0);
+    EXPECT_EQ(callback->GetCleanSize(), static_cast<uint64_t>(8521276));
+    // plain finished notification also early-returns once completed
+    callback->OnCleanAllBundleCacheFinished(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT);
+    EXPECT_EQ(callback->GetCleanSize(), static_cast<uint64_t>(8521276));
+}
+
+/**
  * @tc.number: HandleCleanBundleCacheFilesForSelf_0100
  * @tc.name: test with null remote object
  * @tc.desc: 1. Prepare MessageParcel data without writing remote object
@@ -1299,5 +1381,284 @@ HWTEST_F(BmsCleanAllBundleCacheTest, CleanAllBundleCache_PerfScene_0200, Functio
     auto result = BundleCacheMgr::CleanAllBundleCache(nullptr);
     EXPECT_EQ(result, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
     EXPECT_TRUE(OHOS::ResourceSchedule::GetMockResSchedReports().empty());
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0100
+ * @tc.name: test CleanBundleCacheFilesWithSize normal path and cleaned size diff
+ * @tc.desc: 1. install bundle and create cache files
+ *           2. call CleanBundleCacheFilesWithSize
+ *           3. expect ERR_OK, callback succeed and cleaned size > 0
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0100, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    CreateFileDir();
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_TRUE(result == ERR_OK);
+    EXPECT_TRUE(cleanCache->WaitForCompletion());
+    EXPECT_TRUE(cleanCache->GetErr());
+    EXPECT_GT(cleanCache->GetCleanSize(), static_cast<uint64_t>(0));
+    CleanFileDir();
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0200
+ * @tc.name: test CleanBundleCacheFilesWithSize with empty cache
+ * @tc.desc: 1. install bundle without cache files
+ *           2. call CleanBundleCacheFilesWithSize
+ *           3. expect ERR_OK, callback succeed and cleaned size == 0
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0200, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_TRUE(result == ERR_OK);
+    EXPECT_TRUE(cleanCache->WaitForCompletion());
+    EXPECT_TRUE(cleanCache->GetErr());
+    EXPECT_EQ(cleanCache->GetCleanSize(), static_cast<uint64_t>(0));
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0300
+ * @tc.name: test CleanBundleCacheFilesWithSize proceeds while full-cache cleaning in progress
+ * @tc.desc: 1. mark all-cleaning in progress (global flag)
+ *           2. call CleanBundleCacheFilesWithSize
+ *           3. expect normal completion: per-app mutex only checks cleaningList_,
+ *              the global flag does not gate single-app clean
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0300, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    ASSERT_TRUE(BundleCacheMgr::TryMarkAllCleaning());
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(cleanCache->WaitForCompletion());
+    EXPECT_EQ(cleanCache->GetResult(), ERR_OK);
+    BundleCacheMgr::MarkCleaningDone();
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0400
+ * @tc.name: test CleanBundleCacheFilesWithSize conflict with same bundle cleaning in progress
+ * @tc.desc: 1. mark bundle A cleaning
+ *           2. call CleanBundleCacheFilesWithSize for A
+ *           3. expect ERR_OK and callback CLEAN_CACHE_TASK_CONFLICT with size 0
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0400, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    ASSERT_TRUE(BundleCacheMgr::TryMarkCleaning(BUNDLE_NAME_TEST, DEFAULT_USERID, DEFAULT_APP_INDEX));
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(cleanCache->WaitForCompletion());
+    EXPECT_EQ(cleanCache->GetResult(), ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT);
+    EXPECT_EQ(cleanCache->GetCleanSize(), static_cast<uint64_t>(0));
+    BundleCacheMgr::MarkCleaningDone(BUNDLE_NAME_TEST, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheWithSize_0500
+ * @tc.name: test CleanBundleCacheWithSize for bundle B is not affected by bundle A cleaning mark
+ * @tc.desc: 1. mark other bundle cleaning
+ *           2. call BundleCacheMgr::CleanBundleCacheWithSize for BUNDLE_NAME_TEST
+ *           3. expect ERR_OK
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheWithSize_0500, Function | SmallTest | Level1)
+{
+    const std::string otherCleaningBundle = "com.example.cleaning.other";
+    ASSERT_TRUE(BundleCacheMgr::TryMarkCleaning(otherCleaningBundle, DEFAULT_USERID, DEFAULT_APP_INDEX));
+    std::vector<std::string> moduleNames = {"entry"};
+    uint64_t cleanedSize = 0;
+    auto result = BundleCacheMgr::CleanBundleCacheWithSize(
+        BUNDLE_NAME_TEST, DEFAULT_USERID, DEFAULT_APP_INDEX, moduleNames, cleanedSize);
+    EXPECT_EQ(result, ERR_OK);
+    BundleCacheMgr::MarkCleaningDone(otherCleaningBundle, DEFAULT_USERID, DEFAULT_APP_INDEX);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0600
+ * @tc.name: test CleanBundleCacheFilesWithSize with empty bundle name
+ * @tc.desc: expect ERR_BUNDLE_MANAGER_PARAM_ERROR
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0600, Function | SmallTest | Level1)
+{
+    std::string emptyBundleName;
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        emptyBundleName, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_EQ(result, ERR_BUNDLE_MANAGER_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0700
+ * @tc.name: test CleanBundleCacheFilesWithSize with not exist bundle
+ * @tc.desc: expect ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0700, Function | SmallTest | Level1)
+{
+    const std::string notExistBundle = "com.example.not.exist.bundle";
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        notExistBundle, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_EQ(result, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0800
+ * @tc.name: test CleanBundleCacheFilesWithSize with out of range appIndex
+ * @tc.desc: 1. install bundle
+ *           2. call CleanBundleCacheFilesWithSize with appIndex out of clone and CLI sandbox ranges
+ *           3. expect ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0800, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    const int32_t outOfRangeAppIndex = 2;
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, outOfRangeAppIndex);
+    EXPECT_EQ(result, ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0900
+ * @tc.name: test CleanBundleCacheFilesWithSize with userDataClearable false
+ * @tc.desc: 1. install bundle with userDataClearable false
+ *           2. call CleanBundleCacheFilesWithSize
+ *           3. expect ERR_BUNDLE_MANAGER_CAN_NOT_CLEAR_USER_DATA
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesWithSize_0900, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, false);
+    auto cleanCache = sptr<CleanCacheCallback>(new CleanCacheCallback());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanBundleCacheFilesWithSize(
+        BUNDLE_NAME_TEST, cleanCache, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    EXPECT_EQ(result, ERR_BUNDLE_MANAGER_CAN_NOT_CLEAR_USER_DATA);
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0100
+ * @tc.name: test CleanAllBundleCacheWithSize normal path and total cleaned size
+ * @tc.desc: 1. install bundle and create cache files
+ *           2. call BundleCacheMgr::CleanAllBundleCacheWithSize
+ *           3. expect ERR_OK and cleaned size > 0, all-cleaning mark released after worker done
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanAllBundleCacheWithSize_0100, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    CreateFileDir();
+    auto callback = sptr<ProcessCacheCallbackHost>(new ProcessCacheCallbackHost());
+    auto result = BundleCacheMgr::CleanAllBundleCacheWithSize(callback);
+    EXPECT_EQ(result, ERR_OK);
+    int32_t cleanResult = -1;
+    EXPECT_TRUE(callback->WaitForCleanRet(CLEAN_RET_TIMEOUT_MS, cleanResult));
+    EXPECT_EQ(cleanResult, ERR_OK);
+    EXPECT_GT(callback->GetCleanSize(), static_cast<uint64_t>(0));
+    // bounded poll instead of a fixed sleep: the mark is released before the result callback is invoked
+    bool allMarkReleased = false;
+    for (int32_t i = 0; i < 20 && !allMarkReleased; ++i) {
+        allMarkReleased = !BundleCacheMgr::isCleaningAllCache_.load();
+        if (!allMarkReleased) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    EXPECT_TRUE(allMarkReleased);
+    CleanFileDir();
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0200
+ * @tc.name: test CleanAllBundleCacheWithSize with no bundle installed
+ * @tc.desc: 1. no bundle installed for caller user
+ *           2. call BundleCacheMgr::CleanAllBundleCacheWithSize
+ *           3. expect synchronous callback with (ERR_OK, 0) and all-cleaning mark released
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanAllBundleCacheWithSize_0200, Function | SmallTest | Level1)
+{
+    auto callback = sptr<ProcessCacheCallbackHost>(new ProcessCacheCallbackHost());
+    auto result = BundleCacheMgr::CleanAllBundleCacheWithSize(callback);
+    EXPECT_EQ(result, ERR_OK);
+    int32_t cleanResult = -1;
+    EXPECT_TRUE(callback->WaitForCleanRet(CLEAN_RET_TIMEOUT_MS, cleanResult));
+    EXPECT_EQ(cleanResult, ERR_OK);
+    EXPECT_FALSE(BundleCacheMgr::isCleaningAllCache_.load());
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0300
+ * @tc.name: test CleanAllBundleCacheWithSize conflict with full-cache cleaning in progress
+ * @tc.desc: 1. mark all-cleaning in progress
+ *           2. call HostImpl CleanAllBundleCacheWithSize, worker reports conflict via callback
+ *           3. expect ERR_OK and callback CLEAN_CACHE_TASK_CONFLICT with size 0
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanAllBundleCacheWithSize_0300, Function | SmallTest | Level1)
+{
+    ASSERT_TRUE(BundleCacheMgr::TryMarkAllCleaning());
+    auto callback = sptr<ProcessCacheCallbackHost>(new ProcessCacheCallbackHost());
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    auto result = hostImpl->CleanAllBundleCacheWithSize(callback);
+    EXPECT_EQ(result, ERR_OK);
+    int32_t cleanResult = -1;
+    EXPECT_TRUE(callback->WaitForCleanRet(CLEAN_RET_TIMEOUT_MS, cleanResult));
+    EXPECT_EQ(cleanResult, ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT);
+    EXPECT_EQ(callback->GetCleanSize(), static_cast<uint64_t>(0));
+    BundleCacheMgr::MarkCleaningDone();
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0400
+ * @tc.name: test CleanAllBundleCacheWithSize skips bundle marked as cleaning
+ * @tc.desc: 1. install bundle and create cache files
+ *           2. mark bundle A cleaning
+ *           3. call BundleCacheMgr::CleanAllBundleCacheWithSize
+ *           4. expect bundle skipped: total size 0, external mark not consumed, all-cleaning mark released
+ */
+HWTEST_F(BmsCleanAllBundleCacheTest, CleanAllBundleCacheWithSize_0400, Function | SmallTest | Level1)
+{
+    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST, true);
+    CreateFileDir();
+    ASSERT_TRUE(BundleCacheMgr::TryMarkCleaning(BUNDLE_NAME_TEST, DEFAULT_USERID, DEFAULT_APP_INDEX));
+    auto callback = sptr<ProcessCacheCallbackHost>(new ProcessCacheCallbackHost());
+    auto result = BundleCacheMgr::CleanAllBundleCacheWithSize(callback);
+    EXPECT_EQ(result, ERR_OK);
+    int32_t cleanResult = -1;
+    EXPECT_TRUE(callback->WaitForCleanRet(CLEAN_RET_TIMEOUT_MS, cleanResult));
+    EXPECT_EQ(cleanResult, ERR_OK);
+    // bounded poll instead of a fixed sleep: the mark is released before the result callback is invoked
+    bool allMarkReleased = false;
+    for (int32_t i = 0; i < 20 && !allMarkReleased; ++i) {
+        allMarkReleased = !BundleCacheMgr::isCleaningAllCache_.load();
+        if (!allMarkReleased) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    EXPECT_TRUE(allMarkReleased);
+    BundleCacheMgr::MarkCleaningDone(BUNDLE_NAME_TEST, DEFAULT_USERID, DEFAULT_APP_INDEX);
+    CleanFileDir();
+    MockUninstallBundle(BUNDLE_NAME_TEST);
 }
 }

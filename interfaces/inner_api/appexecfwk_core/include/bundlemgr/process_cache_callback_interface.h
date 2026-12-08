@@ -37,6 +37,13 @@ public:
     virtual void OnCleanAllBundleCacheFinished(int32_t resulted) = 0;
 
     /**
+     * @brief Called when clean all bundle cache files progress finished with the cleaned size.
+     * @param result Indicates the result of progress.
+     * @param cleanedSize Indicates the size of the cleaned cache files.
+     */
+    virtual void OnCleanAllBundleCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) {}
+
+    /**
      * @brief get all bundle cache stat.
      */
     virtual uint64_t GetCacheStat() = 0;

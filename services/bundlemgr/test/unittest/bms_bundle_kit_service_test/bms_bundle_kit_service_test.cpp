@@ -54,6 +54,7 @@
 #include "parameter.h"
 #include "perf_profile.h"
 #include "process_cache_callback_host.h"
+#include "process_cache_callback_proxy.h"
 #include "scope_guard.h"
 #include "service_control.h"
 #include "shortcut_info.h"
@@ -8616,6 +8617,40 @@ HWTEST_F(BmsBundleKitServiceTest, SeriviceStatusCallback_005, Function | SmallTe
     bool testRet = true;
     proxy->OnCleanCacheFinished(testRet);
     EXPECT_TRUE(testRet);
+}
+
+/**
+ * @tc.number: SeriviceStatusCallback_010
+ * @tc.name: OnCleanCacheFinishedWithSize
+ * @tc.desc: 1.Test CleanCacheCallbackProxy with cleaned size
+ */
+HWTEST_F(BmsBundleKitServiceTest, SeriviceStatusCallback_010, Function | SmallTest | Level1)
+{
+    sptr<ISystemAbilityManager> systemAbilityManager =
+        SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
+    sptr<IRemoteObject> remoteObject = systemAbilityManager->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
+    APP_LOGI("get proxy success.");
+    auto proxy = iface_cast<CleanCacheCallbackProxy>(remoteObject);
+    uint64_t cleanSize = 100;
+    proxy->OnCleanCacheFinishedWithSize(ERR_OK, cleanSize);
+    EXPECT_EQ(cleanSize, static_cast<uint64_t>(100));
+}
+
+/**
+ * @tc.number: SeriviceStatusCallback_011
+ * @tc.name: OnCleanAllBundleCacheFinishedWithSize
+ * @tc.desc: 1.Test ProcessCacheCallbackProxy with cleaned size
+ */
+HWTEST_F(BmsBundleKitServiceTest, SeriviceStatusCallback_011, Function | SmallTest | Level1)
+{
+    sptr<ISystemAbilityManager> systemAbilityManager =
+        SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
+    sptr<IRemoteObject> remoteObject = systemAbilityManager->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
+    APP_LOGI("get proxy success.");
+    auto proxy = iface_cast<ProcessCacheCallbackProxy>(remoteObject);
+    uint64_t cleanSize = 100;
+    proxy->OnCleanAllBundleCacheFinishedWithSize(ERR_OK, cleanSize);
+    EXPECT_EQ(cleanSize, static_cast<uint64_t>(100));
 }
 
 /**

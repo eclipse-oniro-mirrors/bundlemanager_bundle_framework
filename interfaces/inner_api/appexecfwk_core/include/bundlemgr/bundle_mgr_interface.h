@@ -868,6 +868,21 @@ public:
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
+    /**
+     * @brief Clears cache data of a specified application and returns the cleaned size.
+     * @param bundleName Indicates the bundle name of the application whose cache data is to be cleared.
+     * @param cleanCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @param userId description the user id.
+     * @param appIndex Indicates the app index.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanBundleCacheFilesWithSize(
+        const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
+        int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
     virtual ErrCode CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCallback> cleanCacheCallback)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
@@ -1574,6 +1589,16 @@ public:
     }
 
     virtual ErrCode CleanAllBundleCache(const sptr<IProcessCacheCallback> processCacheCallback)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    /**
+     * @brief Clears cache data of all applications and returns the cleaned size.
+     * @param processCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> processCacheCallback)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }

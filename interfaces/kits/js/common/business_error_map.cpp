@@ -215,6 +215,8 @@ constexpr const char* ERR_MSG_DUAL_MODE_POLICY_INVALID =
 constexpr const char* ERR_MSG_DUAL_MODE_SWITCH_BUSY =
     "The device is installing or uninstalling an application, or a previous API call is still being "
     "processed. Please try again.";
+constexpr const char* ERR_MSG_CLEAN_CACHE_TASK_CONFLICT =
+    "The cache cleaning task is in progress, Please try again later.";
 
 static std::unordered_map<int32_t, const char*> ERR_MSG_MAP = {
     { ERROR_PERMISSION_DENIED_ERROR, ERR_MSG_PERMISSION_DENIED_ERROR },
@@ -330,7 +332,8 @@ static std::unordered_map<int32_t, const char*> ERR_MSG_MAP = {
     { ERROR_GET_ALTERNATE_ICONS, ERROR_MSG_GET_ALTERNATE_ICONS_FAILED},
     { ERROR_DUAL_MODE_DEVICE_NOT_SUPPORTED, ERR_MSG_DUAL_MODE_DEVICE_NOT_SUPPORTED },
     { ERROR_DUAL_MODE_POLICY_INVALID, ERR_MSG_DUAL_MODE_POLICY_INVALID },
-    { ERROR_DUAL_MODE_SWITCH_BUSY, ERR_MSG_DUAL_MODE_SWITCH_BUSY }
+    { ERROR_DUAL_MODE_SWITCH_BUSY, ERR_MSG_DUAL_MODE_SWITCH_BUSY },
+    { ERROR_CLEAN_CACHE_TASK_CONFLICT, ERR_MSG_CLEAN_CACHE_TASK_CONFLICT }
 };
 
 static std::unordered_map<int32_t, const char*> ERR_NEW_MSG_MAP = {
