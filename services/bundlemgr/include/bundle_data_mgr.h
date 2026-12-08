@@ -43,6 +43,7 @@
 #include "running_process_info.h"
 #endif
 #include "bundle_data_storage_interface.h"
+#include "user_record_key_helper.h"
 #include "bundle_event_callback_interface.h"
 #include "bundle_option.h"
 #include "bundle_promise.h"
@@ -125,6 +126,23 @@ public:
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
     bool LoadDataFromPersistentStorage();
+
+    /**
+     * @brief Split a freshly loaded DB map into the shared layer (bundleInfos_) and the
+     *        per-user isolate layer (userBundleInfos_) by key form: user-record keys
+     *        (u<userId>+<bundleName>) route to the isolate layer, everything else keeps
+     *        the historical shared-layer placement under its raw key. Per routed record
+     *        it also registers the install state under the raw DB key (record identity,
+     *        R9) and feeds the app-service HSP name set (bare bundleName for isolate
+     *        records — the set is consumed and erased by bare name).
+     *        A user-record key that hits the shape check but fails the strict parse is
+     *        skipped with a warning: not routed into any layer, not registered in
+     *        installStates_, never deleted (the DB row stays; the storage-layer
+     *        self-heal is exempted from user-record keys). A record whose
+     *        recordUserId diverges from its key resolves in favor of the key (R4).
+     * Note: This function does not lock bundleInfoMutex_, caller must hold the lock.
+     */
+    void SplitLoadedDataNoLock(std::map<std::string, InnerBundleInfo> &loadedData);
 
     bool IsBopdModeEnabled();
 
@@ -259,18 +277,33 @@ public:
      * @brief Add new InnerBundleInfo.
      * @param bundleName Indicates the bundle name.
      * @param info Indicates the InnerBundleInfo object to be save.
+     * @param checkStatus Indicates whether the install state is checked before saving.
+     * @param toTempBundle Indicates whether to save into tempBundleInfos_ (dual-mode
+     *        cross-mode install); it never combines with a valid recordUserId - the R6
+     *        disjoint-features rule (user-isolate installs are not supported on
+     *        dual-mode devices) rejects the combination.
+     * @param recordUserId Indicates the owner user of a user-isolate record: the record is
+     *        written into the per-user layer (userBundleInfos_), pinned with this identity
+     *        and registered in installStates_ under its user-record key. Also enables the
+     *        device-wide same-name mutex (a shared target is refused when any user already
+     *        holds an isolated record of the same name, and vice versa).
+     *        A shared target normalizes a residual identity on the info to invalid so
+     *        the storage key stays self-describing.
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
     bool AddInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &info, bool checkStatus = true,
-        bool toTempBundle = false);
+        bool toTempBundle = false, int32_t recordUserId = Constants::INVALID_USERID);
     /**
      * @brief Add new module info to an exist InnerBundleInfo.
      * @param bundleName Indicates the bundle name.
      * @param newInfo Indicates the new InnerBundleInfo object.
      * @param oldInfo Indicates the old InnerBundleInfo object.
+     * @param recordUserId Indicates the owner user of a user-isolate record; the module is
+     *        added to the per-user layer (userBundleInfos_) instead of the shared layer.
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
-    bool AddNewModuleInfo(const std::string &bundleName, const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
+    bool AddNewModuleInfo(const std::string &bundleName, const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo,
+        int32_t recordUserId = Constants::INVALID_USERID);
     bool AddNewModuleInfo(const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
 
     /**
@@ -278,10 +311,13 @@ public:
      * @param bundleName Indicates the bundle name.
      * @param modulePackage Indicates the module Package.
      * @param oldInfo Indicates the old InnerBundleInfo object.
+     * @param needSaveStorage Indicates whether to persist the updated record.
+     * @param recordUserId Indicates the owner user of a user-isolate record; the module is
+     *        removed from the per-user layer (userBundleInfos_) instead of the shared layer.
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
     bool RemoveModuleInfo(const std::string &bundleName, const std::string &modulePackage, InnerBundleInfo &oldInfo,
-        bool needSaveStorage = true);
+        bool needSaveStorage = true, int32_t recordUserId = Constants::INVALID_USERID);
 
     bool RemoveHspModuleByVersionCode(int32_t versionCode, InnerBundleInfo &info);
     /**
@@ -289,13 +325,31 @@ public:
      * @param bundleName Indicates the bundle name.
      * @param newInfo Indicates the new InnerBundleInfo object.
      * @param oldInfo Indicates the old InnerBundleInfo object.
+     * @param recordUserId Indicates the owner user of a user-isolate record; the update is
+     *        applied to the per-user layer (userBundleInfos_) instead of the shared layer.
      * @return Returns true if this function is successfully called; returns false otherwise.
      */
-    bool UpdateInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
+    bool UpdateInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo,
+        int32_t recordUserId = Constants::INVALID_USERID);
     bool UpdateInnerBundleInfo(InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
     void UpdateBaseBundleInfoIntoOld(const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
+    /**
+     * @brief Update an existing InnerBundleInfo in its owning layer.
+     * @param innerBundleInfo Indicates the staged InnerBundleInfo to write back.
+     * @param needSaveStorage Indicates whether the update is persisted to storage.
+     * @param toTempBundle Indicates whether the target record lives in tempBundleInfos_
+     *        (dual-mode cross-mode install); it never combines with a valid recordUserId -
+     *        the R6 disjoint-features rule (user-isolate installs are not supported on
+     *        dual-mode devices) rejects the combination.
+     * @param recordUserId Indicates the owner user of a user-isolate record: the update
+     *        is applied to the per-user layer (userBundleInfos_) instead of the shared
+     *        layer, pinning this identity before persisting. A shared target normalizes
+     *        a residual identity on the info to invalid so the storage key stays
+     *        self-describing.
+     * @return Returns true if this function is successfully called; returns false otherwise.
+     */
     bool UpdateInnerBundleInfo(InnerBundleInfo &innerBundleInfo, bool needSaveStorage = true,
-        bool toTempBundle = false);
+        bool toTempBundle = false, int32_t recordUserId = Constants::INVALID_USERID);
     // Update ONLY the device mode distribution policy and persist. No ODID side-effect
     // (unlike UpdateInnerBundleInfo), which is why OTA policy refresh uses it.
     bool UpdateAppCategoryAndPersist(const std::string &bundleName,
@@ -1016,6 +1070,19 @@ public:
      */
     bool RestoreUidAndGid();
     /**
+     * @brief Restore the uid/gid identities of one record into bundleIdMap_ and the fs
+     *        config. Shared-layer records pass an empty userRecordKey and keep the
+     *        historical restore name (dual-mode clones restore under the prefixed name);
+     *        isolate records pass their user-record key (u<userId>+<bundleName>) so the
+     *        main identity registers under the record identity (design 2.8.6-4, the
+     *        dual-mode prefixed-restoreName precedent). Clone/cli-sandbox identities
+     *        keep deriving from the bare bundleName (identity-structure follow-ups).
+     * Note: This function does not lock bundleInfoMutex_, caller must hold the lock
+     *       (bundleIdMapMutex_ is taken internally, as the historical code did).
+     */
+    void RestoreUidAndGidForRecordNoLock(const InnerBundleInfo &innerBundleInfo,
+        const std::string &userRecordKey);
+    /**
      * @brief Load all bundle state data from jsonDb .
      * @return
      */
@@ -1029,6 +1096,19 @@ public:
      * @return
      */
     void ApplyDualModeCloneBundleState(const std::string &stateKey,
+        const std::map<int32_t, BundleUserInfo> &bundleUserStates);
+    /**
+     * @brief Route a persisted user-record state key (u<userId>+<bundleName>) back onto
+     *        its per-user layer record: parse the key, locate the isolate-layer record
+     *        and apply the per-user states. A dirty key, a missing owner or a missing
+     *        record is skipped with a warning (never guessed), still reported as handled.
+     * @param stateKey Indicates the raw state row key.
+     * @param bundleUserStates Indicates the persisted per-user bundle states.
+     * @return true if the key is a user-record key and the row is handled (routed or
+     *         skipped); false if the key is not a user-record key (caller falls through).
+     * Note: This function does not lock bundleInfoMutex_, caller must hold the lock.
+     */
+    bool ApplyUserRecordStateNoLock(const std::string &stateKey,
         const std::map<int32_t, BundleUserInfo> &bundleUserStates);
 
     bool QueryExtensionAbilityInfos(const ExtensionAbilityType &extensionType, const int32_t &userId,
@@ -1072,6 +1152,16 @@ public:
     bool IsDynamicIconModuleExist(const std::string &bundleName);
     void CreateAppInstallDir(int32_t userId);
     void RemoveAppInstallDir(int32_t userId);
+    /**
+     * @brief Purge every user-isolate record of one user (FR-10, design 2.2(9)):
+     * the per-record delete chain (storage row, uid/gid recycle, shortcut, HSP
+     * reverse set) per record, then the whole per-owner layer entry and every
+     * installStates_ row keyed "u<userId>+<name>". Unconditional by design:
+     * residue created before a capability switch-off must still be purged.
+     * No-op when the user owns no isolate record (never materializes an entry).
+     * @param userId Indicates the owner user being removed.
+     */
+    void RemoveUserBundleInfos(const int32_t userId);
     bool IsObtainAbilityInfo(const Want &want, int32_t userId, AbilityInfo &abilityInfo);
     ErrCode GetExtendResourceInfo(const std::string &bundleName, const std::string &moduleName,
         ExtendResourceInfo &extendResourceInfos);
@@ -1188,6 +1278,8 @@ public:
         int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) const;
     bool GetInnerBundleInfoWithBundleFlagsAndLock(const std::string &bundleName, int32_t flags,
         InnerBundleInfo &info, int32_t userId = Constants::UNSPECIFIED_USERID) const;
+    // Two-layer lookup (design 2.2(6)): isolated layer (userBundleInfos_[userId])
+    // first, shared layer fallback — same resolution order as the overloads above.
     ErrCode GetInnerBundleInfoWithFlagsV9(const std::string &bundleName, int32_t flags,
         const InnerBundleInfo *&info, int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) const;
     ErrCode GetInnerBundleInfoWithBundleFlagsV9(const std::string &bundleName, int32_t flags,
@@ -1271,11 +1363,27 @@ public:
     // (GetEventsForOtherUsers) acquires it via GetUserIds/GetApplicationInfoV9
     void NotifyBundleEventCallback(const EventFwk::CommonEventData &eventData) const;
 
-    const std::map<std::string, InnerBundleInfo> GetAllInnerBundleInfos() const
-    {
-        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
-        return bundleInfos_;
-    }
+    // Full-device snapshot, record granularity (FR-20): the shared layer keeps
+    // its bare/prefixed keys; every isolated record joins under its user-record
+    // key (u<userId>+<bundleName>). The key is the record identity: consumers
+    // needing the bare bundleName must read it from info.GetBundleName(),
+    // never from the map key; boot-time consumers without record context
+    // (aging/AOT/OTA/permission-restore scans) must skip user-record keys via
+    // UserRecordKeyHelper::IsUserRecordKey — per-user handling arrives with
+    // the user-isolate install matrix. Same-name mutex keeps isolated keys
+    // from ever colliding with shared ones (bundleName charset excludes '+').
+    const std::map<std::string, InnerBundleInfo> GetAllInnerBundleInfos() const;
+
+    // Per-user view: the shared layer (bare and clone-prefixed keys verbatim)
+    // plus exactly the given user's isolated records, each joined under its
+    // bare bundleName key — within one user's scope there is no cross-user
+    // ambiguity to encode, so unlike the full snapshot every entry's key
+    // equals info.GetBundleName(). The 0 user is outside the isolate domain
+    // (FR-24 0-user exemption): its view is the shared layer alone, which also
+    // fail-closes planted u0 rows. The same-name mutex (R1) keeps isolated
+    // keys from colliding with shared ones; a collision means corrupted state
+    // and the isolated record is skipped fail-closed (the shared record wins).
+    const std::map<std::string, InnerBundleInfo> GetAllInnerBundleInfos(int32_t userId) const;
 
     // dual-mode: counterpart of GetAllInnerBundleInfos over tempBundleInfos_
     // (the other-mode hidden variants, keyed by the original bundle name).
@@ -1549,8 +1657,15 @@ public:
         std::vector<ExtensionAbilityInfo> &infos) const;
     ErrCode GetAppIdByBundleName(const std::string &bundleName, std::string &appId) const;
 
+    // Shared-layer-only semantics: bare-bundleName lookup that never sees the
+    // isolated layer. Dispose-rule query entries with a user context must use
+    // the userId overload below (R12-3 layer awareness).
     ErrCode GetAppIdAndAppIdentifierByBundleName(const std::string &bundleName, std::string &appId,
         std::string &appIdentifier) const;
+    // Layer-aware variant (R12-3, AMS dispose query entries): isolated layer
+    // (userBundleInfos_[userId]) first, shared layer fallback unchanged.
+    ErrCode GetAppIdAndAppIdentifierByBundleName(const std::string &bundleName, int32_t userId,
+        std::string &appId, std::string &appIdentifier) const;
 
     std::string AppIdAndAppIdentifierTransform(const std::string appIdOrAppIdentifier) const;
 
@@ -1819,6 +1934,17 @@ private:
      */
     void DeleteBundleInfo(const std::string &bundleName, const InstallState state, const bool isKeepData = false);
     /**
+     * @brief Delete a user-isolate record from the per-user layer, the mirror of
+     *        DeleteBundleInfo for userBundleInfos_ (reached through the install-state
+     *        deletion routing when the state key is a user-record key).
+     * @param recordUserId Indicates the owner user of the user-isolate record.
+     * @param bundleName Indicates the bundle name.
+     * @param state Indicates the InstallState object.
+     * @param isKeepData Indicates whether to keep the uid reserved for a keep-data reinstall.
+     */
+    void DeleteUserBundleInfo(const int32_t recordUserId, const std::string &bundleName,
+        const InstallState state, const bool isKeepData = false);
+    /**
      * @brief Implicit query abilityInfos by the given Want.
      * @param want Indicates the information of the ability.
      * @param flags Indicates the information contained in the AbilityInfo object to be returned.
@@ -1910,6 +2036,17 @@ private:
     bool MatchUtd(const std::string &skillUtd, const std::string &wantUtd) const;
     bool MatchTypeWithUtd(const std::string &mimeType, const std::string &wantUtd) const;
     std::vector<int32_t> GetCloneAppIndexesNoLock(const std::string &bundleName, int32_t userId) const;
+    // Two-layer lookups (design 2.2(6)). Callers must hold bundleInfoMutex_ (the
+    // lock covering both layers); the NoLock suffix follows the existing convention.
+    // Cross-layer variant for user-less queries: bundle-level invariants (type,
+    // appId, signature, ...) are identical across isolated owners, so any isolated
+    // hit is authoritative; shared layer keeps its historical behavior as fallback.
+    const InnerBundleInfo *GetInnerBundleInfoCrossLayerNoLock(const std::string &bundleName) const;
+    // Isolated-layer-only variant for request-user-scoped queries: an exact
+    // (userId, bundleName) hit, nullptr otherwise; the shared layer fallback stays
+    // in the caller so its historical miss behavior is kept verbatim.
+    const InnerBundleInfo *GetIsolatedInnerBundleInfoByUserNoLock(
+        int32_t userId, const std::string &bundleName) const;
     ErrCode ProcessDisableForBundle(InnerBundleInfo &innerBundleInfo,
         const InnerBundleUserInfo *innerBundleUserInfoPtr, const std::string &bundleName,
         int32_t disableAppIndex, const std::string &caller, int32_t requestUserId,
@@ -2080,8 +2217,18 @@ private:
         const std::vector<std::string> &supportMimeTypes, const std::vector<std::string> &paramMimeTypes) const;
     bool UpdateOverlayInfo(const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo);
     void ResetExternalOverlayModuleState(const std::string &bundleName, const std::string &modulePackage);
-    void BuildExternalOverlayConnection(const std::string &moduleName, InnerBundleInfo &oldInfo, int32_t userId);
+    // The record identity scopes the carrier scan (CC-001 fix); the default
+    // keeps the shared-target scope for legacy 3-arg callers (tests).
+    void BuildExternalOverlayConnection(const std::string &moduleName, InnerBundleInfo &oldInfo,
+        int32_t userId, int32_t recordUserId = Constants::INVALID_USERID);
     void RemoveOverlayInfoAndConnection(const InnerBundleInfo &innerBundleInfo, const std::string &bundleName);
+    // User-isolate (CC-001 fix): per-map scan bodies shared by the layered overlay
+    // connection/removal passes; a false return mirrors the historical
+    // whole-function early exits on validation failures.
+    bool ProcessExternalOverlayCarriers(std::map<std::string, InnerBundleInfo> &carriers,
+        const std::string &moduleName, InnerBundleInfo &oldInfo, const char *layer);
+    void InvalidateOverlayCarrierStates(std::map<std::string, InnerBundleInfo> &carriers,
+        const std::string &bundleName);
     ErrCode FindAbilityInfoInBundleInfo(const InnerBundleInfo &innerBundleInfo, const std::string &moduleName,
         const std::string &abilityName, AbilityInfo &abilityInfo) const;
     void RestoreSandboxUidAndGid(std::map<int32_t, std::string> &bundleIdMap);
@@ -2236,6 +2383,14 @@ private:
     // key:bundleName
     // value:innerbundleInfo
     std::map<std::string, InnerBundleInfo> bundleInfos_;
+    // === USER_ISOLATE: per-user isolate records, split from the shared layer on load by
+    // user-record keys (u<userId>+<bundleName>). Same lock domain as bundleInfos_
+    // (bundleInfoMutex_); invariant R1: a (userId, bundleName) lives in at most one layer
+    // and same-name shared/isolate records never coexist device-wide.
+    // key:userId (record owner)
+    // value:bundleName -> innerbundleInfo
+    std::map<int32_t, std::map<std::string, InnerBundleInfo>> userBundleInfos_;
+    // === USER_ISOLATE END ===
     // === DUAL_MODE: Apps not queryable in current mode ===
     // Secondary mode: different-package apps (stored in DB with +clone-10000+ prefix, loaded as original bundleName)
     // Primary mode: different-package apps (stored with original bundleName, but not queryable)

@@ -7961,4 +7961,54 @@ HWTEST_F(BmsBundleDataStorageDatabaseTest, AppUid_CliSandboxInfo_RoundTrip, Func
     EXPECT_EQ(untouched.uid, 0);
     EXPECT_EQ(untouched.appUid, 0);
 }
+
+/**
+ * @tc.name: RecordUserId_Persistence
+ * @tc.desc: Preserve recordUserId in stored JSON; legacy records without the field read back
+ *           as INVALID_USERID (shared record), so old data keeps its shared-layer semantics.
+ */
+HWTEST_F(BmsBundleDataStorageDatabaseTest, RecordUserId_Persistence, Function | SmallTest | Level1)
+{
+    const std::string bundleName = "com.example.userisolate";
+    InnerBundleInfo source = CreateBundleInfoForBundleInfoV9Test(
+        bundleName, "entry", "entry", Constants::START_USERID, 20010001);
+    EXPECT_EQ(source.GetRecordUserId(), Constants::INVALID_USERID);  // default means shared record
+    source.SetRecordUserId(100);
+    nlohmann::json stored;
+    source.ToJson(stored);
+    EXPECT_EQ(stored["recordUserId"].get<int32_t>(), 100);
+    InnerBundleInfo restored;
+    ASSERT_EQ(restored.FromJson(stored), ERR_OK);
+    EXPECT_EQ(restored.GetRecordUserId(), 100);
+    EXPECT_EQ(restored.GetBundleName(), bundleName);
+
+    stored.erase("recordUserId");  // legacy JSON layout without the field
+    InnerBundleInfo legacy;
+    ASSERT_EQ(legacy.FromJson(stored), ERR_OK);
+    EXPECT_EQ(legacy.GetRecordUserId(), Constants::INVALID_USERID);
+}
+
+/**
+ * @tc.name: RecordUserId_NonRequiredAndCopySemantics
+ * @tc.desc: recordUserId is a non-required field: a wrong-typed value fails the parse while the
+ *           member keeps its previous value; the hand-written operator= must propagate the field.
+ */
+HWTEST_F(BmsBundleDataStorageDatabaseTest, RecordUserId_NonRequiredAndCopySemantics,
+    Function | SmallTest | Level1)
+{
+    InnerBundleInfo source = CreateBundleInfoForBundleInfoV9Test(
+        "com.example.userisolate.b", "entry", "entry", Constants::START_USERID, 20010002);
+    source.SetRecordUserId(101);
+    nlohmann::json stored;
+    source.ToJson(stored);
+
+    stored["recordUserId"] = "notANumber";
+    InnerBundleInfo restored;
+    EXPECT_NE(restored.FromJson(stored), ERR_OK);  // type error fails the parse
+    EXPECT_EQ(restored.GetRecordUserId(), Constants::INVALID_USERID);  // member untouched
+
+    InnerBundleInfo assigned;
+    assigned = source;  // hand-written operator= must propagate the field
+    EXPECT_EQ(assigned.GetRecordUserId(), 101);
+}
 } // OHOS
