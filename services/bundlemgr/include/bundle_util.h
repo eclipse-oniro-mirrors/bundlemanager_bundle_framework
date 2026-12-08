@@ -264,6 +264,18 @@ public:
     static std::string CopyFileToSecurityDir(const std::string &filePath, const DirType &dirType,
         std::vector<std::string> &toDeletePaths, bool rename = false);
     static std::string GetAppInstallPrefix(const std::string &bundleName, bool rename);
+    /**
+     * @brief Build the code path of a user-isolate installed bundle:
+     *        /data/app/el1/bundle/public/<userId>/<bundleName>.
+     *        All user-isolate path joins (install, rollback, exception recovery, uninstall)
+     *        go through this helper; shared-layer paths keep the existing joins.
+     * @param userId Indicates the record owner user id (> 0; DEFAULT_USERID(0) keeps the
+     *               shared layout per the FR-24 0-user exemption and never builds here).
+     * @param bundleName Indicates the bundle name.
+     * @return Returns the code path; returns an empty string for invalid segments so
+     *         callers never operate on a half-built path.
+     */
+    static std::string GetUserBundleCodePath(int32_t userId, const std::string &bundleName);
     static void RestoreAppInstallHaps();
     static void RestoreHaps(const std::string &sourcePath, const std::string &bundleName, const std::string &userId);
     static void DeleteTempDirs(const std::vector<std::string> &tempDirs);

@@ -373,6 +373,18 @@ constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY =
 constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICY_PARAM =
     "const.bms.devicemodedistributionpolicy";
 constexpr const char* BMS_TRUE = "true";
+// user isolate installation: capability-gate switch (bool value "true"/"false"). Default
+// "false" = the device does not support isolation; the per-request intent gate is the
+// InstallParam marker (InstallParam::USER_ISOLATE_INSTALL_KEY). Read directly on each call,
+// no cache/watcher. "const." prefix: build-time capability defined by the product parameter
+// file (.para), read-only at runtime; an absent parameter keeps the default "false"
+// (fail-closed). Named const.bms.supportBundleIsolation.
+constexpr const char* PARAM_BUNDLE_ISOLATION = "const.bms.supportBundleIsolation";
+// user-record key layout: "u" + <decimal userId> + "+" + <bundleName>, e.g. "u100+com.example.x".
+// Never collides with a legal bundleName (letter-first, "+" outside the charset - see
+// CheckBundleNameIsValid) and is distinguishable from dual-mode keys ("+clone-...": first char).
+constexpr const char* USER_RECORD_KEY_PREFIX = "u";
+constexpr const char* USER_RECORD_KEY_SEPARATOR = "+";
 // cli sandbox application
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MIN = 2000;
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MAX = 3000;
