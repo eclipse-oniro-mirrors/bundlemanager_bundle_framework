@@ -39,7 +39,7 @@ namespace {
 int32_t AccountHelper::IsOsAccountExists(const int32_t id, bool &isOsAccountExists)
 {
 #ifdef ACCOUNT_ENABLE
-    return AccountSA::OsAccountManager::IsOsAccountCompleted(id, isOsAccountExists);
+    return AccountSA::OsAccountManager::IsOsAccountExists(id, isOsAccountExists);
 #else
     APP_LOGI("ACCOUNT_ENABLE is false");
     // ACCOUNT_ENABLE is false, do nothing and return -1.
