@@ -2858,7 +2858,9 @@ HWTEST_F(BmsDualModeQueryTest, GetRecoverablePreInstallBundleInfos_DualMode_0200
 // MAIN_ONLY: recoverable in its own (primary) mode; not recoverable in secondary mode. In
 // secondary mode the mode filter (IsPreInstallRecordVisibleInMode) skips the record
 // before the installed-state check, so the result does not depend on tempBundleInfos_ (the
-// hidden-state branch itself is covered by _0500 below).
+// hidden-state branch itself is covered by _0500 below). No persisted policy set is seeded
+// here, so the filter applies the mode-based defaults; the policy-set-driven behavior
+// (in-set visible in BOTH modes) is covered by GetRecoverablePreInstallBundleInfos_PolicySet_*.
 HWTEST_F(BmsDualModeQueryTest, GetRecoverablePreInstallBundleInfos_DualMode_0300,
     Function | SmallTest | Level0)
 {
@@ -2979,5 +2981,174 @@ HWTEST_F(BmsDualModeQueryTest, GetRecoverablePreInstallBundleInfos_NonDualMode_1
     SeedDiffPackageRecords(dataMgr);
     auto infos = dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID);
     EXPECT_EQ(CountRecoverableEntries(infos, BUNDLE_NAME), static_cast<size_t>(2));
+}
+
+// Dual-mode policy-set fixture: swaps the service's BmsParam for an in-memory instance so the
+// policy-set cases seed the persisted policy CSV deterministically (SavePolicies writes the
+// key; SetUp deletes it first, TearDown restores the original value or deletes it again) and
+// never leak state into other cases. Self-contained by design: the recovery-adaptation change
+// must compile on the dual-mode recovery feature line, which does not necessarily carry the
+// uninstall-keep-data test fixture — so this class only relies on the BmsDualModeQueryTest
+// base, the BmsParam API and the test-injection system parameters.
+class BmsDualModePolicySetQueryTest : public BmsDualModeQueryTest {
+public:
+    void SetUp() override
+    {
+        oldTestMode_ = OHOS::system::GetParameter(TEST_DUAL_MODE_PARAM, "false");
+        oldCurrentMode_ = OHOS::system::GetParameter(TEST_ISPCMODE_PARAM, "-1");
+        oldMainMode_ = OHOS::system::GetParameter(TEST_MAINMODE_PARAM, "-1");
+        BmsDualModeQueryTest::SetUp();
+        auto service = DelayedSingleton<BundleMgrService>::GetInstance();
+        oldBmsParam_ = service->bmsParam_;
+        bmsParam_ = std::make_shared<BmsParam>();
+        ASSERT_NE(bmsParam_, nullptr);
+        hadPolicies_ = bmsParam_->GetBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, oldPolicies_);
+        EXPECT_TRUE(bmsParam_->DeleteBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY));
+        service->bmsParam_ = bmsParam_;
+    }
+
+    void TearDown() override
+    {
+        if (bmsParam_ != nullptr) {
+            if (hadPolicies_) {
+                EXPECT_TRUE(bmsParam_->SaveBmsParam(
+                    ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, oldPolicies_));
+            } else {
+                EXPECT_TRUE(bmsParam_->DeleteBmsParam(
+                    ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY));
+            }
+        }
+        DelayedSingleton<BundleMgrService>::GetInstance()->bmsParam_ = oldBmsParam_;
+        EXPECT_TRUE(OHOS::system::SetParameter(TEST_DUAL_MODE_PARAM, oldTestMode_));
+        EXPECT_TRUE(OHOS::system::SetParameter(TEST_ISPCMODE_PARAM, oldCurrentMode_));
+        EXPECT_TRUE(OHOS::system::SetParameter(TEST_MAINMODE_PARAM, oldMainMode_));
+    }
+
+    void SavePolicies(const std::string &policies)
+    {
+        EXPECT_TRUE(bmsParam_->SaveBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, policies));
+    }
+
+protected:
+    std::shared_ptr<BmsParam> bmsParam_;
+    std::shared_ptr<BmsParam> oldBmsParam_;
+    bool hadPolicies_ = false;
+    std::string oldPolicies_;
+    std::string oldTestMode_;
+    std::string oldCurrentMode_;
+    std::string oldMainMode_;
+};
+
+// ====================== GetRecoverablePreInstallBundleInfos dual-mode policy set ======================
+// The recovery visibility follows the persisted policy set (the same source the installed-app
+// classification ClassifyDualModeAppsByPolicyNoLock consults), not the static mode defaults:
+// in-set filterable policies are visible in BOTH modes, out-of-set ones in neither. The cases
+// run under BmsDualModePolicySetQueryTest (above) for deterministic policy-set seeding.
+
+// MAIN_ONLY uninstalled, policy set contains MAIN_ONLY: recoverable in secondary mode (the
+// user uninstalled it there — the recovery entry must exist there too) and in primary mode.
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1200,
+    Function | SmallTest | Level0)
+{
+    SavePolicies("1,4,6,8");
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::MAIN_ONLY);
+    EnableSecondaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+    EnablePrimaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+}
+
+// MAIN_ONLY uninstalled, valid policy set WITHOUT MAIN_ONLY: hidden in the current mode, so
+// not recoverable in either mode (recovering it would reinstall an app the mode hides).
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1300,
+    Function | SmallTest | Level0)
+{
+    SavePolicies("4,6,8");
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::MAIN_ONLY);
+    EnablePrimaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(0));
+    EnableSecondaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(0));
+}
+
+// SUB_ONLY uninstalled, policy set contains SUB_ONLY: recoverable in primary mode (the
+// mirrored case of _1200) and in secondary mode.
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1400,
+    Function | SmallTest | Level0)
+{
+    SavePolicies("2,4,6,8");
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::SUB_ONLY);
+    EnablePrimaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+    EnableSecondaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+}
+
+// Identical-package filterable policy (UNIVERSAL_IDENTICAL_PACKAGE) uninstalled: out-of-set ->
+// not recoverable; in-set -> recoverable. Recovery visibility tracks the set on both sides.
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1500,
+    Function | SmallTest | Level0)
+{
+    EnableSecondaryMode();
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::UNIVERSAL_IDENTICAL_PACKAGE);
+    SavePolicies("4,6,8");
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(0));
+    SavePolicies("3,4,6,8");
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+}
+
+// Invalid persisted policy set (value out of the enum range): falls back to the mode-based
+// defaults — MAIN_ONLY not recoverable in secondary mode, SUB_ONLY recoverable there.
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1600,
+    Function | SmallTest | Level0)
+{
+    const std::string subOnlyName = "com.example.policyset.subonly";
+    SavePolicies("9");
+    EnableSecondaryMode();
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    auto storage = SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::MAIN_ONLY);
+    PreInstallBundleInfo subOnly;
+    subOnly.SetBundleName(subOnlyName);
+    subOnly.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::SUB_ONLY);
+    storage->preInstallRecords_[subOnlyName] = subOnly;
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(0));
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        subOnlyName), static_cast<size_t>(1));
+}
+
+// UNSPECIFIED uninstalled with a valid policy set that excludes UNSPECIFIED itself: the record
+// stays visible (hence recoverable) in both modes. The policy-set membership check must never
+// apply to UNSPECIFIED records — the query-side contract keeps them always visible
+// (ClassifyDualModeAppsByPolicyNoLock). Pins the UNSPECIFIED early-return branch in
+// IsPreInstallRecordVisibleInMode against reordering regressions: moving the policy-set check
+// before the early return would hide this record under "4,6,8" and fail both assertions.
+HWTEST_F(BmsDualModePolicySetQueryTest, GetRecoverablePreInstallBundleInfos_PolicySet_1700,
+    Function | SmallTest | Level0)
+{
+    SavePolicies("4,6,8");
+    auto dataMgr = InstallTestDataMgr(TEST_USERID);
+    SeedSingleRecord(dataMgr, BUNDLE_NAME, DeviceModeDistributionPolicy::UNSPECIFIED);
+    EnableSecondaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
+    EnablePrimaryMode();
+    EXPECT_EQ(CountRecoverableEntries(dataMgr->GetRecoverablePreInstallBundleInfos(TEST_USERID),
+        BUNDLE_NAME), static_cast<size_t>(1));
 }
 } // OHOS
