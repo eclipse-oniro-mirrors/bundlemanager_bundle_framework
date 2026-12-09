@@ -1440,7 +1440,7 @@ static void CleanBundleCacheFilesNative(ani_env* env, ani_string aniBundleName, 
     sptr<CleanCacheCallback> cleanCacheCallback = new (std::nothrow) CleanCacheCallback();
     ErrCode ret = BundleManagerHelper::InnerCleanBundleCacheCallback(bundleName, aniAppIndex, cleanCacheCallback);
     if ((ret == ERR_OK) && (cleanCacheCallback != nullptr)) {
-        APP_LOGI("clean exec wait");
+        APP_LOGD("clean exec wait");
         if (cleanCacheCallback->WaitForCompletion()) {
             ret = cleanCacheCallback->GetErr() ? ERR_OK : ERROR_BUNDLE_SERVICE_EXCEPTION;
         } else {

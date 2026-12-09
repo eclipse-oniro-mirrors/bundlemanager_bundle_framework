@@ -25,12 +25,12 @@ namespace AppExecFwk {
 CleanCacheCallbackProxy::CleanCacheCallbackProxy(const sptr<IRemoteObject> &object)
     : IRemoteProxy<ICleanCacheCallback>(object)
 {
-    APP_LOGI("create clean cache callback proxy instance");
+    APP_LOGD("create clean cache callback proxy instance");
 }
 
 CleanCacheCallbackProxy::~CleanCacheCallbackProxy()
 {
-    APP_LOGI("destroy clean cache callback proxy instance");
+    APP_LOGD("destroy clean cache callback proxy instance");
 }
 
 void CleanCacheCallbackProxy::OnCleanCacheFinished(bool succeeded)

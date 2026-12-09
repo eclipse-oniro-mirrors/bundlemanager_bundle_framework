@@ -2316,7 +2316,7 @@ void CleanBundleCacheFilesExec(napi_env env, void *data)
         asyncCallbackInfo->bundleName, asyncCallbackInfo->appIndex, asyncCallbackInfo->cleanCacheCallback);
     if ((asyncCallbackInfo->err == NO_ERROR) && (asyncCallbackInfo->cleanCacheCallback != nullptr)) {
         // wait for OnCleanCacheFinished
-        APP_LOGI("clean exec wait");
+        APP_LOGD("clean exec wait");
         if (asyncCallbackInfo->cleanCacheCallback->WaitForCompletion()) {
             asyncCallbackInfo->err = asyncCallbackInfo->cleanCacheCallback->GetErr() ?
                 NO_ERROR : ERROR_BUNDLE_SERVICE_EXCEPTION;
@@ -2325,7 +2325,7 @@ void CleanBundleCacheFilesExec(napi_env env, void *data)
             asyncCallbackInfo->err = ERROR_BUNDLE_SERVICE_EXCEPTION;
         }
     }
-    APP_LOGI("clean exec end");
+    APP_LOGD("clean exec end");
 }
 
 void CleanBundleCacheFilesForSelfExec(napi_env env, void *data)

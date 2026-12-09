@@ -6211,11 +6211,12 @@ ErrCode BundleDataMgr::GetBundleNameAndIndex(const int32_t uid, std::string &bun
     // ON: miss (or cross-check mismatch) — the access token service is the
     // authoritative resolver for AT-allocated identities (covers identities
     // installed after the last restore and the DLP sandbox store).
-    APP_LOGW_NOFUNC("uid %{public}d not resolved locally, fallback to access token service", uid);
+    APP_LOGD("uid %{public}d not resolved locally, fallback to access token service", uid);
     Security::AccessToken::HapBaseInfo baseInfo;
     if (Security::AccessToken::AccessTokenKit::GetHapBaseInfoByUid(uid, baseInfo) !=
         Security::AccessToken::AccessTokenKitRet::RET_SUCCESS) {
-        APP_LOGW_NOFUNC("uid %{public}d is not existed in access token service", uid);
+        APP_LOGW_NOFUNC("uid %{public}d not existed in access token service, calling pid %{public}d",
+            uid, IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_INVALID_UID;
     }
     bundleName = baseInfo.bundleName;
@@ -6449,7 +6450,7 @@ std::vector<int32_t> BundleDataMgr::GetNoRunningBundleCloneIndexes(const sptr<IA
     for (const auto &appIndex : cloneAppIndexes) {
         bool running = SystemAbilityHelper::IsAppRunning(appMgrProxy, bundleName, appIndex, userId);
         if (running) {
-            APP_LOGW_NOFUNC("No del cache -n %{public}s -i %{public}d -u %{public}d is running",
+            APP_LOGW_NOFUNC("No del cache %{public}s %{public}d %{public}d",
                 bundleName.c_str(), appIndex, userId);
             continue;
         }

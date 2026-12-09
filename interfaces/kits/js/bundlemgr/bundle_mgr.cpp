@@ -2808,14 +2808,14 @@ napi_value ClearBundleCache(napi_env env, napi_callback_info info)
                     InnerCleanBundleCacheCallback(asyncCallbackInfo->bundleName, asyncCallbackInfo->cleanCacheCallback);
                 if (asyncCallbackInfo->ret && asyncCallbackInfo->cleanCacheCallback != nullptr) {
                     // wait for OnCleanCacheFinished
-                    APP_LOGI("clean exec wait");
+                    APP_LOGD("clean exec wait");
                     if (asyncCallbackInfo->cleanCacheCallback->WaitForCompletion()) {
                         asyncCallbackInfo->ret = asyncCallbackInfo->cleanCacheCallback->GetErr() ? false : true;
                     } else {
                         APP_LOGI("clean exec timeout");
                         asyncCallbackInfo->ret = false;
                     }
-                    APP_LOGI("clean exec end");
+                    APP_LOGD("clean exec end");
                 }
             }
         },

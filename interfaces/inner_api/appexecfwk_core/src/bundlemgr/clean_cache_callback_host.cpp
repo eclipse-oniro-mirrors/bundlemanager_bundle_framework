@@ -24,12 +24,12 @@ namespace OHOS {
 namespace AppExecFwk {
 CleanCacheCallbackHost::CleanCacheCallbackHost()
 {
-    APP_LOGI("create clean cache callback host instance");
+    APP_LOGD("create clean cache callback host instance");
 }
 
 CleanCacheCallbackHost::~CleanCacheCallbackHost()
 {
-    APP_LOGI("destroyclean cache callback host instance");
+    APP_LOGD("destroy clean cache callback host instance");
 }
 
 int CleanCacheCallbackHost::OnRemoteRequest(
