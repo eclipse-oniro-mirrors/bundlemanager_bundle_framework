@@ -1554,7 +1554,7 @@ bool InstalldOperator::FakeDecompression(const BundleExtractor &extractor, const
         param.srcPath, targetPath, offset, length,
         param.isSystemApp, param.bundleName, fileType, param.hasBuildHash};
     if (!FileManagement::Decompress::CreateInnerFile(innerFileParam)) {
-        LOG_NOFUNC_W(BMS_TAG_INSTALLD,
+        LOG_D(BMS_TAG_INSTALLD,
             "CreateInnerFile failed %{public}s %{public}s %{public}s %{public}llu %{public}llu %{public}d %{public}d",
             entryName.c_str(),
             param.srcPath.c_str(),

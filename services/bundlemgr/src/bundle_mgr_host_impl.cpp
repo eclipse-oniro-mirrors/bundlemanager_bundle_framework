@@ -2117,6 +2117,10 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
             }
             if (cleanCacheSum >= cacheSize) {
                 cleanedSize = cleanCacheSum;
+                APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d "
+                    "%{public}d %{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType),
+                    IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0),
+                    currentUserId);
                 return ERR_OK;
             }
         }
@@ -2128,6 +2132,9 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
         return ERR_BUNDLE_MANAGER_ALL_BUNDLES_ARE_RUNNING;
     }
 
+    APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d %{public}d "
+        "%{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType), IPCSkeleton::GetCallingUid(),
+        IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0), currentUserId);
     return ERR_OK;
 }
 
@@ -2459,6 +2466,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCa
     }
 
     CleanBundleCacheTask(bundleName, cleanCacheCallback, dataMgr, userId, appIndex);
+    APP_LOGI("CleanBundleCacheFilesForSelf %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     return ERR_OK;
 }
 
@@ -2564,6 +2572,8 @@ ErrCode BundleMgrHostImpl::CleanBundlePartialCacheAutomatic(
         APP_LOGW("cleanBundlePartialCacheAutomatic error, beforeCleanedSize = %{public}" PRIu64 ","
             "afterCleanedSize = %{public}" PRIu64, beforeCleanedSize, afterCleanedSize);
     }
+    APP_LOGI_NOFUNC("CleanBundlePartialCacheAutomatic finished %{public}s %{public}d %{public}d %{public}" PRIu64
+        " %{public}" PRIu64, bundleName.c_str(), userId, appIndex, beforeCleanedSize, afterCleanedSize);
     return ret;
 }
 
@@ -2688,8 +2698,7 @@ bool BundleMgrHostImpl::VerifyCleanBundleDataFilesPermission(bool &isCheckDebugA
 bool BundleMgrHostImpl::CleanBundleDataFiles(const std::string &bundleName, const int userId,
     const int appIndex, const int callerUid)
 {
-    APP_LOGD("start CleanBundleDataFiles, bundleName : %{public}s, userId:%{public}d, appIndex:%{public}d",
-        bundleName.c_str(), userId, appIndex);
+    APP_LOGI_NOFUNC("CleanBundleDataFiles %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     int32_t callingUid = callerUid;
     if (callerUid == -1) {
         callingUid =  IPCSkeleton::GetCallingUid();
@@ -4349,13 +4358,14 @@ ErrCode BundleMgrHostImpl::QueryExtensionAbilityInfoOptimal(const Want &want, co
     (void)dataMgr->QueryExtensionAbilityInfos(want, flag, userId, extensionInfos);
     dataMgr->QueryAllCloneExtensionInfos(want, flag, userId, extensionInfos);
     if (extensionInfos.empty()) {
-        LOG_NOFUNC_W(BMS_TAG_QUERY, "QEAIOptimal no valid extension info can be inquired");
+        auto element = want.GetElement();
+        LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal failed %{public}s/%{public}s/%{public}s %{public}d %{public}d",
+            element.GetBundleName().c_str(), element.GetModuleName().c_str(), element.GetAbilityName().c_str(),
+            flag, userId);
         return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
     }
     dataMgr->SortExtensionAbilityInfos(extensionInfos);
     extensionInfo = extensionInfos.front();
-    LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal %{public}s/%{public}s/%{public}s",
-        extensionInfo.bundleName.c_str(), extensionInfo.moduleName.c_str(), extensionInfo.name.c_str());
     return ERR_OK;
 }
 
