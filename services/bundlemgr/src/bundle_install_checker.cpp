@@ -485,6 +485,76 @@ bool BundleInstallChecker::VaildEnterpriseInstallPermission(const InstallParam &
     return true;
 }
 
+bool BundleInstallChecker::CheckAndParseInstalledHaps(const std::vector<std::string> &realPaths,
+    bool isPreInstallApp,
+    std::unordered_map<std::string, InnerBundleInfo> &infos)
+{
+    ErrCode checkSysCapRes = CheckSysCap(realPaths);
+    if (checkSysCapRes != ERR_OK) {
+        LOG_D(BMS_TAG_INSTALLER, "hap syscap check failed");
+    }
+
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyResults;
+    auto ret = CheckMultipleHapsSignInfo(realPaths, hapVerifyResults, true);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "CheckMultipleHapsSignInfo failed");
+        return false;
+    }
+
+    InstallCheckParam checkParam;
+    checkParam.isPreInstallApp = isPreInstallApp;
+    if (isPreInstallApp) {
+        checkParam.appType = Constants::AppType::SYSTEM_APP;
+    }
+
+    ret = ParseHapFiles(realPaths, checkParam, hapVerifyResults, infos);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "parse haps file failed");
+        return false;
+    }
+
+    if (checkSysCapRes != ERR_OK) {
+        ret = CheckDeviceType(infos, checkSysCapRes);
+        if (ret != ERR_OK) {
+            LOG_E(BMS_TAG_INSTALLER, "CheckDeviceType failed due to errorCode : %{public}d", ret);
+            return false;
+        }
+    }
+
+    ret = CheckHspInstallCondition(hapVerifyResults);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "CheckHspInstallCondition failed %{public}d", ret);
+        return false;
+    }
+
+    ret = CheckAppLabelInfo(infos);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "Check APP label failed %{public}d", ret);
+        return false;
+    }
+
+    ret = CheckMultiNativeFile(infos);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "CheckMultiNativeFile failed %{public}d", ret);
+        return false;
+    }
+    std::string developerId;
+    if (!hapVerifyResults.empty()) {
+        developerId = hapVerifyResults[0].GetProvisionInfo().bundleInfo.developerId;
+        if (developerId.empty()) {
+            developerId = hapVerifyResults[0].GetProvisionInfo().bundleInfo.bundleName;
+        }
+    }
+
+    // set hapPath
+    std::for_each(infos.begin(), infos.end(), [&developerId](auto &item) {
+        item.second.SetModuleHapPath(item.first);
+        item.second.UpdateDeveloperId(developerId);
+    });
+
+    return true;
+}
+
 ErrCode BundleInstallChecker::ParseHapFiles(
     const std::vector<std::string> &bundlePaths,
     const InstallCheckParam &checkParam,

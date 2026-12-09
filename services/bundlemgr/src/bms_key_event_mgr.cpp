@@ -63,9 +63,14 @@ void BmsKeyEventMgr::ProcessRegisterReady()
     LOG_I(BMS_TAG_DEFAULT, "ProcessRegisterReady end");
 }
 
+bool BmsKeyEventMgr::IsMainBundle(const std::string &bundleName)
+{
+    return MAIN_BUNDLES_SET.count(bundleName) != 0;
+}
+
 void BmsKeyEventMgr::ProcessMainBundleInstallFailed(const std::string &bundleName, int32_t errCode)
 {
-    if (MAIN_BUNDLES_SET.find(bundleName) == MAIN_BUNDLES_SET.end()) {
+    if (!IsMainBundle(bundleName)) {
         return;
     }
     LOG_I(BMS_TAG_DEFAULT, "bundleName:%{public}s install failed, errCode:%{public}d", bundleName.c_str(), errCode);

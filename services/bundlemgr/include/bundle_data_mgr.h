@@ -1395,7 +1395,13 @@ public:
     void GetBundleNameList(const int32_t userId, std::vector<std::string>& bundleNameList);
     // Only bundleInfos_ (the visible mode) participates. Install state changes invalidate
     // the name until this boot pass ends, including an uninstall followed by a reinstall.
+    enum class BootReconcilePriority : uint8_t { MAIN, PREINSTALLED, OTHER, COUNT };
+    static BootReconcilePriority GetBootReconcilePriority(const std::string &name, bool isPreinstalled);
     std::shared_ptr<std::set<std::string>> BeginBootReconcile(std::vector<std::string> &names);
+    // Caller holds the original bundle name's package mutex until the recovered record is published.
+    bool SaveBootReconcileBundle(InnerBundleInfo &info);
+    // Caller holds the package mutex. On success profile also contains the committed user state.
+    bool UpdateBootReconcileBundle(InnerBundleInfo &profile, const std::vector<InnerBundleUserInfo> &recoveredUsers);
     bool ReadBootReconcileInfo(const std::string &name, InnerBundleInfo &info) const;
     bool IsBootReconcileEligible(const std::string &name) const;
     bool SaveBootReconcileIdentity(const std::string &name, int32_t userId, const InnerBundleUserInfo &expected,

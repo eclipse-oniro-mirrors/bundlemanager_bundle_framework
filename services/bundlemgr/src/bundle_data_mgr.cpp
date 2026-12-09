@@ -16,6 +16,7 @@
 #include "bundle_data_mgr.h"
 
 #include <algorithm>
+#include <array>
 #include <sys/stat.h>
 #include <tuple>
 #include <unordered_map>
@@ -36,6 +37,7 @@
 #include "app_log_tag_wrapper.h"
 #include "app_provision_info_manager.h"
 #include "bms_extension_client.h"
+#include "bms_key_event_mgr.h"
 #include "bms_update_selinux_mgr.h"
 #include "bundle_common_event_mgr.h"
 #include "bundle_data_storage_rdb.h"
@@ -13241,6 +13243,105 @@ void BundleDataMgr::SaveOverlayInfo(const std::string &bundleName, InnerBundleIn
     infoItem->second = innerBundleInfo;
 }
 
+BundleDataMgr::BootReconcilePriority BundleDataMgr::GetBootReconcilePriority(const std::string &name,
+    bool isPreinstalled)
+{
+    if (BmsKeyEventMgr::IsMainBundle(name)) {
+        return BootReconcilePriority::MAIN;
+    }
+    return isPreinstalled ? BootReconcilePriority::PREINSTALLED : BootReconcilePriority::OTHER;
+}
+
+bool BundleDataMgr::SaveBootReconcileBundle(InnerBundleInfo &info)
+{
+    const std::string name = info.GetBundleName();
+    if (name.empty() || !dataStorage_ || info.IsDualModeCloneApp()) {
+        return false;
+    }
+
+    if (bundleStateStorage_) {
+        for (int32_t userId : info.GetUsers()) {
+            BundleUserInfo state;
+            if (!bundleStateStorage_->GetBundleStateStorage(name, userId, state)) {
+                continue;
+            }
+            info.SetApplicationEnabled(state.enabled, state.setEnabledCaller, userId);
+            for (const auto &ability : state.disabledAbilities) {
+                info.SetAbilityEnabled("", ability, false, userId);
+            }
+        }
+    }
+    // The caller serializes with the installer by holding the package mutex.
+    std::unique_lock lock(bundleInfoMutex_);
+    std::lock_guard stateLock(stateMutex_);
+    if (installStates_.count(name) != 0 || bundleInfos_.count(name) != 0) {
+        return false;
+    }
+
+    info.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
+    if (!dataStorage_->SaveStorageBundleInfo(info)) {
+        return false;
+    }
+    bundleInfos_.emplace(name, info);
+    installStates_.emplace(name, InstallState::INSTALL_SUCCESS);
+    AddAppHspBundleName(info.GetApplicationBundleType(), name);
+    for (const auto &entry : info.GetInnerBundleUserInfos()) {
+        const auto &user = entry.second;
+        if (user.uid > 0) {
+            InsertBundleIdMapEntry(user.uid, name);
+        }
+    }
+    return true;
+}
+
+bool BundleDataMgr::UpdateBootReconcileBundle(InnerBundleInfo &profile,
+    const std::vector<InnerBundleUserInfo> &recoveredUsers)
+{
+    const auto name = profile.GetBundleName();
+    std::unique_lock lock(bundleInfoMutex_);
+    const auto it = bundleInfos_.find(name);
+    if (it == bundleInfos_.end() || !dataStorage_) {
+        return false;
+    }
+
+    const auto &installed = it->second;
+    const auto key = installed.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name;
+    std::lock_guard stateLock(stateMutex_);
+    const auto state = installStates_.find(key);
+    if (state == installStates_.end() || (state->second != InstallState::INSTALL_SUCCESS &&
+        state->second != InstallState::UPDATING_SUCCESS)) {
+        return false;
+    }
+
+    InnerBundleInfo updated = installed;
+    updated.RefreshReconcileProfile(profile);
+    for (const auto &user : recoveredUsers) {
+        if (!updated.HasInnerBundleUserInfo(user.bundleUserInfo.userId)) {
+            updated.AddInnerBundleUserInfo(user);
+        }
+    }
+    if (!dataStorage_->SaveStorageBundleInfo(updated)) {
+        return false;
+    }
+
+    if (installed.GetApplicationBundleType() != updated.GetApplicationBundleType()) {
+        std::lock_guard hspLock(hspBundleNameMutex_);
+        if (updated.GetApplicationBundleType() == BundleType::APP_SERVICE_FWK) {
+            appServiceHspBundleName_.insert(name);
+        } else {
+            appServiceHspBundleName_.erase(name);
+        }
+    }
+    it->second = updated;
+    for (const auto &user : recoveredUsers) {
+        if (user.uid >= Constants::BASE_APP_UID && user.uid != user.bundleUserInfo.userId) {
+            InsertBundleIdMapEntry(user.uid, key);
+        }
+    }
+    profile = updated;
+    return true;
+}
+
 std::shared_ptr<std::set<std::string>> BundleDataMgr::BeginBootReconcile(std::vector<std::string> &names)
 {
     auto eligible = std::make_shared<std::set<std::string>>();
@@ -13248,7 +13349,7 @@ std::shared_ptr<std::set<std::string>> BundleDataMgr::BeginBootReconcile(std::ve
     if (!bootReconcileNames_.expired()) {
         return nullptr;
     }
-    std::vector<std::string> ordinary;
+    std::array<std::vector<std::string>, static_cast<size_t>(BootReconcilePriority::COUNT)> orderedNames;
     for (const auto &[name, info] : bundleInfos_) {
         auto type = info.GetApplicationBundleType();
         if (type == BundleType::SHARED || type == BundleType::SKILL ||
@@ -13256,9 +13357,12 @@ std::shared_ptr<std::set<std::string>> BundleDataMgr::BeginBootReconcile(std::ve
             continue;
         }
         eligible->insert(name);
-        (info.IsSystemApp() ? names : ordinary).push_back(name);
+        const auto priority = GetBootReconcilePriority(name, info.IsPreInstallApp());
+        orderedNames[static_cast<size_t>(priority)].push_back(name);
     }
-    names.insert(names.end(), ordinary.begin(), ordinary.end());
+    for (const auto &group : orderedNames) {
+        names.insert(names.end(), group.begin(), group.end());
+    }
     bootReconcileNames_ = eligible;
     return eligible;
 }

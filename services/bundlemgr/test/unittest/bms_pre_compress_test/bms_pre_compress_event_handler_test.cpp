@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <dirent.h>
 #include <fstream>
 #include <iterator>
@@ -44,6 +45,7 @@
 #include "bundle_service_constants.h"
 #include "bundle_util.h"
 #include "inner_bundle_info.h"
+#include "nlohmann/json.hpp"
 #include "pre_compress_handler.h"
 #include "pre_install_bundle_info.h"
 #include "preinstall_data_storage_interface.h"
@@ -61,6 +63,7 @@ const std::string TEST_PRELOAD_ROOT = TEST_ROOT_DIR + "/root";
 const std::string PROFILE_DIR = TEST_ROOT_DIR + "/profile";
 const std::string RESET_PROFILE_DIR = TEST_ROOT_DIR + "/reset_profile";
 const std::string INSTALL_LIST_FILE = "/install_list.json";
+const std::string UNINSTALL_LIST_FILE = "/uninstall_list.json";
 const std::string RIGHT_HAP_PATH = "/data/test/resource/bms/pre_compress/right.hap";
 const std::string RIGHT_BUNDLE_NAME = "com.example.l3jsdemo";
 const std::string IMAGE_BUNDLE_DIR = "/preload/app/com.example.precompress.handler";
@@ -428,6 +431,45 @@ HWTEST_F(BmsPreCompressEventHandlerTest, EventHandler_IsPreInstallCompressed_010
     ResetPreloadDirs();
     EXPECT_FALSE(BMSEventHandler::IsPreInstallCompressed(IMAGE_BUNDLE_DIR));
     EXPECT_FALSE(BMSEventHandler::IsPreInstallCompressed(ON_DEMAND_DIR));
+}
+
+/**
+ * @tc.name: BootReconcileCopiesOnlyEligiblePreinstallSources
+ * @tc.desc: The profile fallback keeps the compression flag and skips removable, excluded and on-demand sources.
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsPreCompressEventHandlerTest, BootReconcileCopiesOnlyEligiblePreinstallSources,
+    Function | SmallTest | Level1)
+{
+    const nlohmann::json install = {
+        {"install_list", {
+            {{"app_dir", IMAGE_BUNDLE_DIR}, {"removable", false}, {"compressed", true}},
+            {{"app_dir", IMAGE_PLAIN_DIR}, {"removable", true}},
+            {{"app_dir", IMAGE_EMPTY_DIR}, {"removable", false}},
+        }},
+        {"on_demand_install_list", {{{"app_dir", ON_DEMAND_DIR}, {"removable", false}}}},
+    };
+    const nlohmann::json uninstall = {{"uninstall_list", {IMAGE_EMPTY_DIR}}};
+    const nlohmann::json recover = {{"recover_list", {IMAGE_EMPTY_DIR}}};
+    ASSERT_TRUE(WriteText(RESET_PROFILE_DIR + UNINSTALL_LIST_FILE, recover.dump()));
+    ASSERT_TRUE(WriteText(PROFILE_DIR + INSTALL_LIST_FILE, install.dump()));
+    ASSERT_TRUE(WriteText(PROFILE_DIR + UNINSTALL_LIST_FILE, uninstall.dump()));
+    BMSEventHandler::ParsePreBundleProFile(PROFILE_DIR);
+
+    const auto sources = BMSEventHandler::GetBootReconcilePreinstalledSources();
+    const auto hasPath = [&sources](const std::string &path) {
+        return std::any_of(sources.begin(), sources.end(), [&path](const auto &source) {
+            return source.bundleDir == path;
+        });
+    };
+    const auto required = std::find_if(sources.begin(), sources.end(), [](const auto &source) {
+        return source.bundleDir == IMAGE_BUNDLE_DIR;
+    });
+    ASSERT_NE(required, sources.end());
+    EXPECT_TRUE(required->compressed);
+    EXPECT_FALSE(hasPath(IMAGE_PLAIN_DIR));
+    EXPECT_FALSE(hasPath(IMAGE_EMPTY_DIR));
+    EXPECT_FALSE(hasPath(ON_DEMAND_DIR));
 }
 
 /**

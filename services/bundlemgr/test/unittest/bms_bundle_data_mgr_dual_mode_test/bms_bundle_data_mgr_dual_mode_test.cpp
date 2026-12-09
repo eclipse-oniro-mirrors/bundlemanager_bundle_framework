@@ -162,7 +162,7 @@ void BmsBundleDataMgrDualModeTest::AddInnerBundleInfo(const std::string &bundleN
 
 /**
  * @tc.name: BootReconcileVisibleInstallOnly
- * @tc.desc: Filter out unsupported bundles at collection, prioritize system apps and skip an invalidated package.
+ * @tc.desc: Collect only supported visible bundles and prioritize main bundles, then preinstalled bundles.
  */
 HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileVisibleInstallOnly, Function | SmallTest | Level1)
 {
@@ -179,6 +179,7 @@ HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileVisibleInstallOnly, Function
     systemApp.bundleName = systemName;
     systemApp.isSystemApp = true;
     systemInfo.SetBaseApplicationInfo(systemApp);
+    systemInfo.SetIsPreInstallApp(true);
     InnerBundleUserInfo systemUser;
     systemUser.bundleName = systemName;
     systemUser.bundleUserInfo.userId = TEST_USER_ID + 1;
@@ -205,15 +206,17 @@ HWTEST_F(BmsBundleDataMgrDualModeTest, BootReconcileVisibleInstallOnly, Function
     const auto skillName = TEST_BUNDLE_NAME + ".skill";
     const auto cloneName = TEST_BUNDLE_NAME + ".clone";
     const auto noUserName = TEST_BUNDLE_NAME + ".noUser";
+    const std::string mainName = "com.ohos.sceneboard";
     addBundle(sharedName, BundleType::SHARED, 0, true);
     addBundle(skillName, BundleType::SKILL, 0, true);
     addBundle(cloneName, BundleType::APP, 1, true);
     addBundle(noUserName, BundleType::APP, 0, false);
+    addBundle(mainName, BundleType::APP, 0, true);
 
     std::vector<std::string> names;
     auto round = db.BeginBootReconcile(names);
     ASSERT_NE(round, nullptr);
-    ASSERT_EQ(names, (std::vector<std::string> {systemName, TEST_BUNDLE_NAME}));
+    ASSERT_EQ(names, (std::vector<std::string> {mainName, systemName, TEST_BUNDLE_NAME}));
     EXPECT_FALSE(db.IsBootReconcileEligible(TEST_TEMP_BUNDLE_NAME));
     EXPECT_FALSE(db.IsBootReconcileEligible(sharedName));
     EXPECT_FALSE(db.IsBootReconcileEligible(skillName));

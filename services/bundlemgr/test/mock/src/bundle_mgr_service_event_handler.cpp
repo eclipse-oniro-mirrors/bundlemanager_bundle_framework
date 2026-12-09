@@ -19,6 +19,7 @@
 #include "app_provision_info_manager.h"
 #include "bundle_mgr_service.h"
 #include "installd_client.h"
+#include "pre_compress_handler.h"
 #include "user_unlocked_event_subscriber.h"
 namespace OHOS {
 namespace AppExecFwk {
@@ -233,6 +234,16 @@ std::vector<std::string> BMSEventHandler::CheckHapPaths(const std::vector<std::s
 void BMSEventHandler::GetPreInstallRootDirList(std::vector<std::string>& rootDirList) {}
 
 void BMSEventHandler::ClearPreInstallCache() {}
+
+std::vector<PreScanInfo> BMSEventHandler::GetBootReconcilePreinstalledSources()
+{
+    return {};
+}
+
+bool BMSEventHandler::IsPreInstallCompressed(const std::string &path)
+{
+    return PreCompressHandler::IsCompressedArchive(path);
+}
 
 bool BMSEventHandler::LoadPreInstallProFile()
 {

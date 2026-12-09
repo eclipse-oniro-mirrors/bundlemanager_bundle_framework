@@ -62,6 +62,8 @@ struct InstallCheckParam {
 
 class BundleInstallChecker {
 public:
+    bool CheckAndParseInstalledHaps(const std::vector<std::string> &realPaths, bool isPreInstallApp,
+        std::unordered_map<std::string, InnerBundleInfo> &infos);
     static bool CheckSpaceIsolation(const int32_t userId, const InnerBundleInfo &info);
     /**
      * @brief Check syscap.

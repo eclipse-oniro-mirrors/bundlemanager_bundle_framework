@@ -24,6 +24,7 @@ namespace OHOS {
 namespace AppExecFwk {
 class BmsKeyEventMgr {
 public:
+    static bool IsMainBundle(const std::string &bundleName);
     static void ProcessMainBundleStatusFinally();
 
     // Send bootevent.bms.register.ready in cleanup mode (BMS is ready and can receive the SA clean callback).
