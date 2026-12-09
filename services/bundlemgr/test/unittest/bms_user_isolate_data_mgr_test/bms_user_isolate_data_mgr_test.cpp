@@ -47,7 +47,7 @@ const std::string DUAL_MODE_KEY_PREFIX = "+clone-10000+";
 // Fixture uids follow uid = userId * BASE_USER_RANGE + bundleId with bundleId in
 // [BASE_APP_UID, MAX_APP_UID): user 101 shared records use bundleId 10000, the
 // isolated owner-100 record uses the independently allocated bundleId 10001
-// (design 2.8.6-2: isolated records never reuse a same-name shared bundleId).
+// (isolated records never reuse a same-name shared bundleId).
 constexpr int32_t SHARED_USER_ID = 101;
 constexpr int32_t ISOLATED_USER_ID = 100;
 constexpr int32_t SHARED_BUNDLE_ID = 10000;
@@ -195,7 +195,7 @@ void BmsUserIsolateDataMgrTest::ClearMockStorage() const
  * @tc.desc: 1. Seed only shared rows (no user-record keys, the parameter-off state)
  *           2. Load from persistent storage
  *           3. Records land in bundleInfos_ under their bare keys, installStates_
- *              registers the same keys, the isolated layer stays empty (AC-09 memory)
+ *              registers the same keys, the isolated layer stays empty
  */
 HWTEST_F(BmsUserIsolateDataMgrTest, LoadDataFromPersistentStorage_0100, Function | SmallTest | Level1)
 {
@@ -226,7 +226,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, LoadDataFromPersistentStorage_0100, Function
  *           2. Load from persistent storage
  *           3. Shared and dual-mode-form keys stay in bundleInfos_ unchanged; the
  *              user-record key routes to userBundleInfos_[owner][name]; installStates_
- *              registers every routed record under its raw DB key (R9)
+ *              registers every routed record under its raw DB key
  */
 HWTEST_F(BmsUserIsolateDataMgrTest, LoadDataFromPersistentStorage_0200, Function | SmallTest | Level1)
 {
@@ -310,7 +310,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, LoadDataFromPersistentStorage_0300, Function
  *              (owner 100, independent bundleId 10001)
  *           2. Load from persistent storage
  *           3. bundleIdMap_ restores the shared record under its bare name and the
- *              isolated record under its user-record key (design 2.8.6-4); both
+ *              isolated record under its user-record key; both
  *              record users register in the multi-user set
  */
 HWTEST_F(BmsUserIsolateDataMgrTest, LoadDataFromPersistentStorage_0400, Function | SmallTest | Level1)
@@ -375,13 +375,13 @@ HWTEST_F(BmsUserIsolateDataMgrTest, SplitLoadedData_0500, Function | SmallTest |
 
 /**
  * @tc.number: SplitLoadedData_0600
- * @tc.name: record identity diverging from the key resolves in favor of the key (R4)
+ * @tc.name: record identity diverging from the key resolves in favor of the key
  * @tc.desc: 1. Hand-build a loaded map whose key says owner 100 while the record's
  *              recordUserId says 200 (a state the save path cannot produce; only a
  *              corrupted DB row can)
  *           2. Split the map directly
  *           3. The record lands in the owner-100 layer slot derived from the key —
- *              the key is the record identity (R4); user 200 stays empty
+ *              the key is the record identity; user 200 stays empty
  *           4. The loaded record's recordUserId is normalized to the key's user,
  *              so no stale owner rides into the in-memory layer
  */
@@ -442,12 +442,12 @@ HWTEST_F(BmsUserIsolateDataMgrTest, SplitLoadedData_0700, Function | SmallTest |
  * @tc.name: a bare-name row with a residual recordUserId is normalized to shared
  * @tc.desc: 1. Hand-build a loaded map with a bare-name key whose record carries a
  *              residual recordUserId (a state the save path cannot produce; only a
- *              corrupted DB row can — the u-KEY branch already normalizes via R4,
- *              this locks the bare-name branch's mirror)
+ *              corrupted DB row can — the u-KEY branch already normalizes via the
+ *              key-wins rule, this locks the bare-name branch's mirror)
  *           2. Split the map directly
  *           3. The record lands in the shared layer with the identity normalized to
  *              INVALID — without it the residual owner would re-derive a u<userId>+
- *              storage key at the next direct save and fork a second row (R1 break)
+ *              storage key at the next direct save and fork a second row
  */
 HWTEST_F(BmsUserIsolateDataMgrTest, SplitLoadedData_0800, Function | SmallTest | Level1)
 {
@@ -472,7 +472,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, SplitLoadedData_0800, Function | SmallTest |
 
 /**
  * @tc.number: SplitLoadedData_SkipZeroOwnerRow_0900
- * @tc.name: a u0+ row is skipped on load (FR-24 two-level posture)
+ * @tc.name: a u0+ row is skipped on load (two-level posture)
  * @tc.desc: 1. Hand-build a loaded map with two "u0+<name>" rows (the shape a
  *              HEAD-era install could persist; the current save path can no
  *              longer produce it) plus one legitimate u100+ row as the control
@@ -616,7 +616,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, RestoreUidAndGid_ZeroOwnerRowBareNameFallbac
  * @tc.desc: 1. Seed a shared record and two same-name isolated records (owners
  *              100 and 102)
  *           2. The snapshot keeps shared keys verbatim and adds each isolated
- *              record under u<userId>+<bundleName> (record granularity, FR-20;
+ *              record under u<userId>+<bundleName> (record granularity;
  *              consumers without record context — aging/AOT/OTA/permission
  *              scans — must skip user-record keys themselves)
  */
@@ -988,15 +988,19 @@ HWTEST_F(BmsUserIsolateDataMgrTest, RemoveOverlayInfoAndConnection_RecordScoped_
 }
 
 /**
- * @tc.number: MockStorageEmptyKey_Rejected_0100
- * @tc.name: the mock storage mirrors the empty-key rejection of the real storage
- * @tc.desc: 1. A shared-shaped record with an empty bundleName derives the empty key;
- *              an isolated-shaped one does too (the key builder refuses a
- *              non-bundleName name segment)
- *           2. Save/SaveWithCode/Delete reject both shapes
- *           3. No "" entry ever lands in the in-memory mock map
+ * @tc.number: MockStorageEmptyKey_Permissive_0100
+ * @tc.name: the mock storage keeps the master permissive save of nameless records
+ * @tc.desc: 1. Both nameless shapes derive the "" key — the shared shape via the
+ *              plain bundleName branch, the isolated shape because the key builder
+ *              refuses an empty name segment — so every save lands on the same ""
+ *              row and the last write wins
+ *           2. Save/SaveWithCode succeed unconditionally: the mock deliberately keeps
+ *              the master behavior that legacy fixtures (bms_data_mgr_test) rely on;
+ *              the real storage's empty-key rejection is covered by
+ *              SaveStorageBundleInfo_EmptyKeyRejected_1100 in bms_user_isolate_storage_test
+ *           3. Delete erases the "" row once; the second nameless delete misses
  */
-HWTEST_F(BmsUserIsolateDataMgrTest, MockStorageEmptyKey_Rejected_0100, Function | SmallTest | Level1)
+HWTEST_F(BmsUserIsolateDataMgrTest, MockStorageEmptyKey_Permissive_0100, Function | SmallTest | Level1)
 {
     auto dataMgr = GetBundleDataMgr();
     ASSERT_NE(dataMgr, nullptr);
@@ -1005,20 +1009,25 @@ HWTEST_F(BmsUserIsolateDataMgrTest, MockStorageEmptyKey_Rejected_0100, Function 
     InnerBundleInfo sharedEmpty = MakeRecordInfo("", SHARED_USER_ID, 0);
     InnerBundleInfo isolatedEmpty = MakeRecordInfo("", ISOLATED_USER_ID, 0);
     isolatedEmpty.SetRecordUserId(ISOLATED_USER_ID);
-    // Both shapes must fail on the empty key, not on an empty serialized value.
+    // Both shapes serialize to a non-empty value; only their storage key is empty.
     ASSERT_FALSE(sharedEmpty.ToString().empty());
     ASSERT_FALSE(isolatedEmpty.ToString().empty());
+    // The key builder refuses an empty name segment, so BOTH shapes derive the "" key.
+    EXPECT_TRUE(UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID, "").empty());
 
-    EXPECT_FALSE(dataMgr->dataStorage_->SaveStorageBundleInfo(sharedEmpty));
-    EXPECT_FALSE(dataMgr->dataStorage_->SaveStorageBundleInfo(isolatedEmpty));
-    EXPECT_EQ(dataMgr->dataStorage_->SaveStorageBundleInfoWithCode(sharedEmpty),
-        ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR);
-    EXPECT_EQ(dataMgr->dataStorage_->SaveStorageBundleInfoWithCode(isolatedEmpty),
-        ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR);
-    EXPECT_FALSE(dataMgr->dataStorage_->DeleteStorageBundleInfo(sharedEmpty));
-    EXPECT_FALSE(dataMgr->dataStorage_->DeleteStorageBundleInfo(isolatedEmpty));
+    EXPECT_TRUE(dataMgr->dataStorage_->SaveStorageBundleInfo(sharedEmpty));
+    EXPECT_TRUE(dataMgr->dataStorage_->SaveStorageBundleInfo(isolatedEmpty));
+    EXPECT_EQ(dataMgr->dataStorage_->SaveStorageBundleInfoWithCode(sharedEmpty), ERR_OK);
+    EXPECT_EQ(dataMgr->dataStorage_->SaveStorageBundleInfoWithCode(isolatedEmpty), ERR_OK);
 
+    // All four writes collapse onto the single "" row; the last writer wins.
     std::map<std::string, InnerBundleInfo> all;
+    EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
+    ASSERT_EQ(all.count(""), 1u);
+    EXPECT_EQ(all.at("").GetRecordUserId(), ISOLATED_USER_ID);
+
+    EXPECT_TRUE(dataMgr->dataStorage_->DeleteStorageBundleInfo(sharedEmpty));
+    EXPECT_FALSE(dataMgr->dataStorage_->DeleteStorageBundleInfo(isolatedEmpty));
     EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
     EXPECT_EQ(all.count(""), 0u);
 }
@@ -1095,12 +1104,17 @@ HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_IsolatedDispatch_0100, Fu
     // Shared and temp layers never see the name.
     EXPECT_EQ(dataMgr->bundleInfos_.find(ISOLATED_NAME), dataMgr->bundleInfos_.end());
     EXPECT_TRUE(dataMgr->tempBundleInfos_.empty());
-    // Reverse lookup (install hook): the mock's GetUserIdByUid is 0, so the entry keys on
-    // the uid itself; the value is the user-record key, the same value the boot restore
-    // rebuilds on the load path (the value semantics are what this change adds).
-    auto idItem = dataMgr->bundleIdMap_.find(isolatedUid);
+    // Reverse lookup (install hook): the map keys by the bundleId derived from the uid.
+    // This suite links the real BundleUtil, whose GetUserIdByUid divides by
+    // BASE_USER_RANGE (only the user-0 fixtures, where uid == bundleId, coincide);
+    // the value is the user-record key, the same value the boot restore rebuilds on
+    // the load path.
+    auto idItem = dataMgr->bundleIdMap_.find(ISOLATED_BUNDLE_ID);
     ASSERT_NE(idItem, dataMgr->bundleIdMap_.end());
     EXPECT_EQ(idItem->second, stateKey);
+    // The raw uid encodes the owner and is never a map key (the key space is
+    // bundleId-only, shared with the boot restore and the recycle path).
+    EXPECT_EQ(dataMgr->bundleIdMap_.find(isolatedUid), dataMgr->bundleIdMap_.end());
     // The commit is in-memory only: the state entry is not consumed and no storage row
     // is written (SaveInnerBundleInfo is a later independent step).
     EXPECT_EQ(dataMgr->installStates_.size(), 1u);
@@ -1208,7 +1222,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_SameLayerDedup_0400, Func
  * @tc.name: a dual-mode temp add ignores the same-name mutex
  * @tc.desc: 1. Seed the same name in the shared layer and in an owner-100 isolated record
  *           2. AddInnerBundleInfo with toTempBundle=true
- *           3. The temp add succeeds (R6: dual-mode variants never compete with
+ *           3. The temp add succeeds (dual-mode variants never compete with
  *              user-isolate records), lands in tempBundleInfos_ and refreshes no
  *              reverse-lookup entries
  */
@@ -1285,9 +1299,12 @@ HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_SharedDefaultPath_0700, F
     EXPECT_NE(dataMgr->bundleInfos_.find(SHARED_NAME), dataMgr->bundleInfos_.end());
     EXPECT_TRUE(dataMgr->userBundleInfos_.empty());
     EXPECT_TRUE(dataMgr->tempBundleInfos_.empty());
-    auto idItem = dataMgr->bundleIdMap_.find(sharedUid);
+    // The map keys by the derived bundleId (the real GetUserIdByUid divides by
+    // BASE_USER_RANGE), never by the raw uid.
+    auto idItem = dataMgr->bundleIdMap_.find(SHARED_BUNDLE_ID);
     ASSERT_NE(idItem, dataMgr->bundleIdMap_.end());
     EXPECT_EQ(idItem->second, SHARED_NAME);
+    EXPECT_EQ(dataMgr->bundleIdMap_.find(sharedUid), dataMgr->bundleIdMap_.end());
     std::map<std::string, InnerBundleInfo> all;
     EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
     EXPECT_EQ(all.size(), 1u);  // placeholder only
@@ -1295,10 +1312,10 @@ HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_SharedDefaultPath_0700, F
 
 /**
  * @tc.number: AddInnerBundleInfo_TempWithIsolateRejected_0800
- * @tc.name: a temp target carrying a valid recordUserId is rejected (R6)
+ * @tc.name: a temp target carrying a valid recordUserId is rejected
  * @tc.desc: 1. Request a dual-mode temp target together with a valid recordUserId
- *              (a combination the install gate never produces - user-isolate
- *              installs are not supported on dual-mode devices)
+ *              (a combination the install gate never produces - a cross-mode
+ *              clone-family record never carries an isolate identity)
  *           2. AddInnerBundleInfo with the temp target and the isolate identity
  *           3. The add is rejected: no layer materializes the record and no
  *              reverse-lookup entry is registered; the caller's record object is
@@ -1323,6 +1340,94 @@ HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_TempWithIsolateRejected_0
     EXPECT_TRUE(dataMgr->userBundleInfos_.empty());
     EXPECT_TRUE(dataMgr->bundleIdMap_.empty());
     EXPECT_EQ(info.GetRecordUserId(), ISOLATED_USER_ID);
+}
+
+/**
+ * @tc.number: AddInnerBundleInfo_CloneFlagIsolateRejected_0900
+ * @tc.name: a clone-flagged record never isolates; a regular record still does
+ * @tc.desc: 1. Request an isolated add of a record carrying the dual-mode clone
+ *              flag (the clone family never carries an isolate identity)
+ *           2. The add is rejected with zero mutation: no layer materializes,
+ *              no state row is created, no reverse lookup is registered
+ *           3. The same record without the clone flag (an ordinary
+ *              same-name-same-package app) still commits into the per-user
+ *              layer - isolation is record-scoped, not device-scoped, so a
+ *              dual-mode device isolates regular same-name-same-package apps
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_CloneFlagIsolateRejected_0900,
+    Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const int32_t isolatedUid = ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID;
+
+    InnerBundleInfo cloneInfo = MakeRecordInfo(ISOLATED_NAME, ISOLATED_USER_ID, isolatedUid);
+    cloneInfo.SetDualModeCloneApp(true);
+    EXPECT_FALSE(dataMgr->AddInnerBundleInfo(ISOLATED_NAME, cloneInfo, true, false,
+        ISOLATED_USER_ID));
+
+    // Reject means create nothing, modify nothing.
+    EXPECT_TRUE(dataMgr->userBundleInfos_.empty());
+    EXPECT_TRUE(dataMgr->bundleInfos_.empty());
+    EXPECT_TRUE(dataMgr->tempBundleInfos_.empty());
+    EXPECT_TRUE(dataMgr->bundleIdMap_.empty());
+    EXPECT_TRUE(dataMgr->installStates_.empty());
+
+    // A regular same-name-same-package record isolates: only the clone family is
+    // disjoint from isolation (the device mode is irrelevant).
+    const std::string stateKey = UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID,
+        ISOLATED_NAME);
+    SeedInstallState(dataMgr, stateKey, InstallState::INSTALL_START);
+    InnerBundleInfo regularInfo = MakeRecordInfo(ISOLATED_NAME, ISOLATED_USER_ID, isolatedUid);
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo(ISOLATED_NAME, regularInfo, true, false,
+        ISOLATED_USER_ID));
+
+    auto userItem = dataMgr->userBundleInfos_.find(ISOLATED_USER_ID);
+    ASSERT_NE(userItem, dataMgr->userBundleInfos_.end());
+    auto storedItem = userItem->second.find(ISOLATED_NAME);
+    ASSERT_NE(storedItem, userItem->second.end());
+    EXPECT_EQ(storedItem->second.GetRecordUserId(), ISOLATED_USER_ID);
+}
+
+/**
+ * @tc.number: AddInnerBundleInfo_OverlayIsolatedCarrierRejected_1000
+ * @tc.name: an isolated overlay carrier targeting a shared bundle is rejected
+ * @tc.desc: 1. Seed the carrier's INSTALL_START state row under its
+ *              user-record key and a shared record as the overlay target
+ *           2. AddInnerBundleInfo with an OVERLAY_EXTERNAL_BUNDLE carrier
+ *              (recordUserId=100) whose target lives in the shared layer
+ *           3. The add is rejected: no layer
+ *              materializes, the seeded state row is not consumed, the shared
+ *              target record stays intact and no reverse lookup is registered
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, AddInnerBundleInfo_OverlayIsolatedCarrierRejected_1000,
+    Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const int32_t isolatedUid = ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID;
+    const std::string stateKey = UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID,
+        ISOLATED_NAME);
+    SeedInstallState(dataMgr, stateKey, InstallState::INSTALL_START);
+    dataMgr->bundleInfos_[SHARED_NAME] = MakeRecordInfo(SHARED_NAME, SHARED_USER_ID, SHARED_USER_ID
+        * Constants::BASE_USER_RANGE + SHARED_BUNDLE_ID);
+
+    InnerBundleInfo carrier = MakeRecordInfo(ISOLATED_NAME, ISOLATED_USER_ID, isolatedUid);
+    carrier.SetOverlayType(OVERLAY_EXTERNAL_BUNDLE);
+    carrier.SetTargetBundleName(SHARED_NAME);
+    EXPECT_FALSE(dataMgr->AddInnerBundleInfo(ISOLATED_NAME, carrier, true, false,
+        ISOLATED_USER_ID));
+
+    // Reject means create nothing, modify nothing: no carrier entry in any
+    // layer, the state row keeps INSTALL_START and the shared target record
+    // is untouched (no overlay wiring was created against it).
+    EXPECT_TRUE(dataMgr->userBundleInfos_.empty());
+    auto stateItem = dataMgr->installStates_.find(stateKey);
+    ASSERT_NE(stateItem, dataMgr->installStates_.end());
+    EXPECT_EQ(stateItem->second, InstallState::INSTALL_START);
+    ASSERT_EQ(dataMgr->bundleInfos_.size(), 1u);
+    EXPECT_EQ(dataMgr->bundleInfos_.at(SHARED_NAME).GetBundleName(), SHARED_NAME);
+    EXPECT_TRUE(dataMgr->bundleIdMap_.empty());
 }
 
 /**
@@ -1438,7 +1543,7 @@ HWTEST_F(BmsUserIsolateDataMgrTest, RemoveModuleInfo_IsolatedDispatch_1000, Func
  * @tc.desc: 1. Seed a shared v1 record and drive the bare-name state to UPDATING_SUCCESS
  *           2. AddNewModuleInfo then UpdateInnerBundleInfo merge onto the shared record;
  *              then transition to UNINSTALL_START and RemoveModuleInfo
- *           3. Every step reads and writes bundleInfos_ only (AC-01: existing callers see
+ *           3. Every step reads and writes bundleInfos_ only (existing callers see
  *              unchanged behavior) and the per-user layer stays empty
  */
 HWTEST_F(BmsUserIsolateDataMgrTest, UpdateFamily_SharedDefaultPath_1100, Function | SmallTest | Level1)
@@ -1502,9 +1607,10 @@ HWTEST_F(BmsUserIsolateDataMgrTest, UpdateInnerBundleInfo_CommitOverloadIsolated
     auto storageItem = all.find(stateKey);
     ASSERT_NE(storageItem, all.end());
     EXPECT_EQ(storageItem->second.GetVersionCode(), 2u);
-    // The install hook keys the reverse lookup by the uid under the mock (GetUserIdByUid
-    // returns 0); the value is the user-record key (identity-aligned refresh).
-    auto bundleIdItem = dataMgr->bundleIdMap_.find(isolatedUid);
+    // The entry was registered by the load-time boot restore and keys by the derived
+    // bundleId (the real GetUserIdByUid divides by BASE_USER_RANGE); the value is the
+    // user-record key (identity-aligned, the same value the refresh would write).
+    auto bundleIdItem = dataMgr->bundleIdMap_.find(ISOLATED_BUNDLE_ID);
     ASSERT_NE(bundleIdItem, dataMgr->bundleIdMap_.end());
     EXPECT_EQ(bundleIdItem->second, stateKey);
 }
@@ -1541,8 +1647,8 @@ HWTEST_F(BmsUserIsolateDataMgrTest, UpdateInnerBundleInfo_CommitOverloadSharedDe
  * @tc.desc: 1. Seed a dual-mode temp record (version 1); stage a versioned copy
  *              carrying a residual isolate identity
  *           2. Call the commit overload with the temp target and recordUserId=100
- *              (a combination the install gate never produces - user-isolate
- *              updates are not supported on dual-mode devices either)
+ *              (a combination the install gate never produces - a cross-mode
+ *              clone-family record never carries an isolate identity)
  *           3. The update is rejected: the temp record stays untouched, no other
  *              layer materializes, nothing persists and the staged copy keeps its
  *              identity (reject means update nothing, modify nothing)
@@ -1570,6 +1676,53 @@ HWTEST_F(BmsUserIsolateDataMgrTest, UpdateInnerBundleInfo_CommitOverloadTempIsol
     std::map<std::string, InnerBundleInfo> all;
     EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
     EXPECT_EQ(all.find(DUAL_MODE_NAME), all.end());
+}
+
+/**
+ * @tc.number: UpdateInnerBundleInfo_CommitOverloadCloneFlagIsolateRejected_1100
+ * @tc.name: the commit overload rejects a clone-flagged record carrying a valid recordUserId
+ * @tc.desc: 1. Seed and load an isolated record (version 0); stage a versioned
+ *              copy carrying the dual-mode clone flag
+ *           2. Call the commit overload with recordUserId=100 (a
+ *              clone-family record never carries an isolate identity, on any
+ *              device - the same call without the flag succeeds and writes
+ *              version 2, see CommitOverloadIsolated_0800)
+ *           3. The update is rejected: the per-user record and its storage row
+ *              keep the seeded version, no other layer materializes and the
+ *              staged copy keeps its flag (reject means update nothing,
+ *              modify nothing)
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, UpdateInnerBundleInfo_CommitOverloadCloneFlagIsolateRejected_1100,
+    Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const int32_t isolatedUid = ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID;
+    const std::string stateKey = UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID,
+        ISOLATED_NAME);
+    SeedIsolatedRecord(ISOLATED_NAME, ISOLATED_USER_ID, isolatedUid);
+    ASSERT_TRUE(dataMgr->LoadDataFromPersistentStorage());
+
+    InnerBundleInfo updated = MakeVersionedRecord(ISOLATED_NAME, ISOLATED_USER_ID, isolatedUid, 2u);
+    updated.SetDualModeCloneApp(true);
+    EXPECT_FALSE(dataMgr->UpdateInnerBundleInfo(updated, true, false, ISOLATED_USER_ID));
+
+    // Reject means update nothing, modify nothing: the per-user record and its
+    // storage row keep the seeded version 0, the shared/temp layers never see
+    // the name, and the staged copy keeps its clone flag.
+    auto userItem = dataMgr->userBundleInfos_.find(ISOLATED_USER_ID);
+    ASSERT_NE(userItem, dataMgr->userBundleInfos_.end());
+    auto storedItem = userItem->second.find(ISOLATED_NAME);
+    ASSERT_NE(storedItem, userItem->second.end());
+    EXPECT_EQ(storedItem->second.GetVersionCode(), 0u);
+    EXPECT_EQ(dataMgr->bundleInfos_.find(ISOLATED_NAME), dataMgr->bundleInfos_.end());
+    EXPECT_EQ(dataMgr->tempBundleInfos_.find(ISOLATED_NAME), dataMgr->tempBundleInfos_.end());
+    EXPECT_TRUE(updated.IsDualModeCloneApp());
+    std::map<std::string, InnerBundleInfo> all;
+    EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
+    auto storedRow = all.find(stateKey);
+    ASSERT_NE(storedRow, all.end());
+    EXPECT_EQ(storedRow->second.GetVersionCode(), 0u);
 }
 
 namespace {
@@ -1725,6 +1878,132 @@ HWTEST_F(BmsUserIsolateDataMgrTest, ApplyUserRecordState_0500, Function | SmallT
     InnerBundleUserInfo userInfo;
     EXPECT_TRUE(record->second.GetInnerBundleUserInfo(ISOLATED_USER_ID, userInfo));
     EXPECT_TRUE(userInfo.bundleUserInfo.IsInitialState());
+}
+
+/**
+ * @tc.number: UpdateBundleInstallState_0100
+ * @tc.name: a user-record state key routes the delete chain to the user layer
+ * @tc.desc: 1. Seed a shared record and an owner-isolated record, load both
+ *           2. Drive the isolated state row INSTALL_SUCCESS -> UNINSTALL_START
+ *              -> UNINSTALL_SUCCESS (a delete state)
+ *           3. DeleteUserBundleInfo ran: the per-owner layer entry is
+ *              removed entirely (empty-layer cleanup), the storage row is
+ *              gone and the state row is erased; the shared record and its
+ *              storage row stay untouched
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, UpdateBundleInstallState_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    SeedSharedRecord(SHARED_NAME, SHARED_USER_ID, SHARED_USER_ID * Constants::BASE_USER_RANGE
+        + SHARED_BUNDLE_ID);
+    SeedIsolatedRecord(ISOLATED_NAME, ISOLATED_USER_ID, ISOLATED_USER_ID
+        * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID);
+    EXPECT_TRUE(dataMgr->LoadDataFromPersistentStorage());
+
+    const std::string isolatedKey = UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID,
+        ISOLATED_NAME);
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(isolatedKey, InstallState::UNINSTALL_START));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(isolatedKey, InstallState::UNINSTALL_SUCCESS,
+        false));
+
+    EXPECT_EQ(dataMgr->userBundleInfos_.find(ISOLATED_USER_ID), dataMgr->userBundleInfos_.end());
+    EXPECT_EQ(dataMgr->installStates_.find(isolatedKey), dataMgr->installStates_.end());
+    std::map<std::string, InnerBundleInfo> all;
+    EXPECT_TRUE(dataMgr->dataStorage_->LoadAllData(all));
+    EXPECT_EQ(all.find(isolatedKey), all.end());
+    EXPECT_NE(all.find(SHARED_NAME), all.end());
+    EXPECT_NE(dataMgr->bundleInfos_.find(SHARED_NAME), dataMgr->bundleInfos_.end());
+}
+
+/**
+ * @tc.number: DeleteUserBundleInfo_0100
+ * @tc.name: non-positive owners and INSTALL_FAIL are no-ops, a valid delete clears the layer entry
+ * @tc.desc: 1. Seed an isolated record directly in the per-user layer
+ *           2. DeleteUserBundleInfo with owner 0 / -1 and with INSTALL_FAIL
+ *              state: the record is untouched (the 0 user never isolates)
+ *           3. A valid delete removes the record and the whole empty owner entry
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, DeleteUserBundleInfo_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->userBundleInfos_[ISOLATED_USER_ID][ISOLATED_NAME] = MakeRecordInfo(ISOLATED_NAME,
+        ISOLATED_USER_ID, ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID);
+
+    dataMgr->DeleteUserBundleInfo(0, ISOLATED_NAME, InstallState::UNINSTALL_SUCCESS, false);
+    dataMgr->DeleteUserBundleInfo(-1, ISOLATED_NAME, InstallState::UNINSTALL_SUCCESS, false);
+    dataMgr->DeleteUserBundleInfo(ISOLATED_USER_ID, ISOLATED_NAME, InstallState::INSTALL_FAIL,
+        false);
+    auto userItem = dataMgr->userBundleInfos_.find(ISOLATED_USER_ID);
+    ASSERT_NE(userItem, dataMgr->userBundleInfos_.end());
+    EXPECT_NE(userItem->second.find(ISOLATED_NAME), userItem->second.end());
+
+    dataMgr->DeleteUserBundleInfo(ISOLATED_USER_ID, ISOLATED_NAME, InstallState::UNINSTALL_SUCCESS,
+        false);
+    EXPECT_EQ(dataMgr->userBundleInfos_.find(ISOLATED_USER_ID), dataMgr->userBundleInfos_.end());
+}
+
+/**
+ * @tc.number: ResetBundleStateData_0100
+ * @tc.name: the state reset covers the isolate layer, not only the shared layer
+ * @tc.desc: 1. Seed a shared record and an isolated record; apply a disabled
+ *              user state to the isolated record (enabled=false, non-initial)
+ *           2. ResetBundleStateData resets every user of both layers
+ *           3. The isolated record reports the initial state again (the
+ *              isolate layer previously kept its stale state)
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, ResetBundleStateData_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_[SHARED_NAME] = MakeRecordInfo(SHARED_NAME, SHARED_USER_ID, SHARED_USER_ID
+        * Constants::BASE_USER_RANGE + SHARED_BUNDLE_ID);
+    dataMgr->userBundleInfos_[ISOLATED_USER_ID][ISOLATED_NAME] = MakeRecordInfo(ISOLATED_NAME,
+        ISOLATED_USER_ID, ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID);
+
+    const std::string stateKey = UserRecordKeyHelper::MakeUserRecordKey(ISOLATED_USER_ID,
+        ISOLATED_NAME);
+    EXPECT_TRUE(dataMgr->ApplyUserRecordStateNoLock(stateKey,
+        MakeDisabledUserState(ISOLATED_USER_ID)));
+    InnerBundleUserInfo userInfo;
+    ASSERT_TRUE(dataMgr->userBundleInfos_[ISOLATED_USER_ID][ISOLATED_NAME].GetInnerBundleUserInfo(
+        ISOLATED_USER_ID, userInfo));
+    EXPECT_FALSE(userInfo.bundleUserInfo.IsInitialState());
+
+    dataMgr->ResetBundleStateData();
+
+    EXPECT_TRUE(dataMgr->userBundleInfos_[ISOLATED_USER_ID][ISOLATED_NAME].GetInnerBundleUserInfo(
+        ISOLATED_USER_ID, userInfo));
+    EXPECT_TRUE(userInfo.bundleUserInfo.IsInitialState());
+}
+
+/**
+ * @tc.number: SplitLoadedDataNoLock_0100
+ * @tc.name: an empty storage key row is skipped on load
+ * @tc.desc: 1. Build a loaded-data map holding a "" key row (a corrupted row the
+ *              save path never produces) and a well-formed shared row
+ *           2. SplitLoadedDataNoLock routes the shared row normally
+ *           3. The "" row is not a record identity: routed into no layer
+ *              and registered in no install state
+ */
+HWTEST_F(BmsUserIsolateDataMgrTest, SplitLoadedDataNoLock_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    std::map<std::string, InnerBundleInfo> loadedData;
+    loadedData.emplace(Constants::EMPTY_STRING, MakeRecordInfo(ISOLATED_NAME, ISOLATED_USER_ID,
+        ISOLATED_USER_ID * Constants::BASE_USER_RANGE + ISOLATED_BUNDLE_ID));
+    loadedData.emplace(SHARED_NAME, MakeRecordInfo(SHARED_NAME, SHARED_USER_ID, SHARED_USER_ID
+        * Constants::BASE_USER_RANGE + SHARED_BUNDLE_ID));
+
+    dataMgr->SplitLoadedDataNoLock(loadedData);
+
+    EXPECT_EQ(dataMgr->bundleInfos_.find(Constants::EMPTY_STRING), dataMgr->bundleInfos_.end());
+    EXPECT_TRUE(dataMgr->userBundleInfos_.empty());
+    EXPECT_EQ(dataMgr->installStates_.find(Constants::EMPTY_STRING), dataMgr->installStates_.end());
+    EXPECT_NE(dataMgr->bundleInfos_.find(SHARED_NAME), dataMgr->bundleInfos_.end());
+    EXPECT_NE(dataMgr->installStates_.find(SHARED_NAME), dataMgr->installStates_.end());
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

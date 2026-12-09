@@ -1253,7 +1253,7 @@ std::string BundleUtil::GetUserBundleCodePath(int32_t userId, const std::string 
     // (CheckBundleNameIsValid), and user-isolate records never use prefixed effective names
     // (dual-mode variants stay in the shared layer). userId must be positive:
     // DEFAULT_USERID(0) is outside the isolate domain and always keeps the shared
-    // layout (FR-24 0-user exemption) - no "public/0/<name>" path is ever buildable.
+    // layout - no "public/0/<name>" path is ever buildable.
     // The empty return marks an invalid join so callers never operate on a
     // half-built path.
     if (userId <= 0 || bundleName.empty() || bundleName == "." || bundleName == ".." ||

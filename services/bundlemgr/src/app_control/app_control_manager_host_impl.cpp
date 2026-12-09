@@ -28,6 +28,7 @@
 #include "bundle_util.h"
 #include "dual_mode_helper.h"
 #include "ipc_skeleton.h"
+#include "user_record_key_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -529,6 +530,12 @@ void AppControlManagerHostImpl::UpdateAppControlledInfo(int32_t userId,
     }
     auto bundleInfos = dataMgr_->GetAllInnerBundleInfos();
     for (const auto &info : bundleInfos) {
+        // USER_ISOLATE: the full snapshot merges user-record entries
+        // under their u<userId>+ key; dispose-rule removable flags are shared-
+        // layer scoped - the per-user variant arrives with the install matrix.
+        if (UserRecordKeyHelper::IsUserRecordKey(info.first)) {
+            continue;
+        }
         bool isRemovable = false;
         if ((std::find(appIds.begin(), appIds.end(), info.second.GetAppIdentifier()) == appIds.end())
             && (std::find(appIds.begin(), appIds.end(), info.second.GetAppId()) == appIds.end())) {

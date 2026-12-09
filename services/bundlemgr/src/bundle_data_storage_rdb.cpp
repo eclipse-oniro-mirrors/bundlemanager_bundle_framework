@@ -40,7 +40,7 @@ struct ThreadResult {
     std::vector<std::string> errorKeys;
     // Bundles needing exception handling, each kept with its DB original key so
     // the exception path re-lands them under the key they were persisted with
-    // (user-record/dual-mode rows keep their prefixed identity, design 2.8.4)
+    // (user-record/dual-mode rows keep their prefixed identity)
     std::vector<std::pair<std::string, InnerBundleInfo>> needExceptionHandle;
     // Directly store bundles that need database update (key != bundleName)
     std::vector<std::pair<std::string, InnerBundleInfo>> needUpdateInfos;  // originalKey -> InnerBundleInfo
@@ -78,7 +78,7 @@ void TransResult(const std::string &key, const std::string &jsonStr, ThreadResul
     // === DUAL_MODE: Skip self-heal for dual-mode clone keys ===
     // Dual-mode clone keys (e.g., +clone-10000+com.example.app) are intentionally different
     // from bundleName (com.example.app) and should not trigger self-healing rewrite
-    // === USER_ISOLATE: same for user-record keys (u<userId>+name, design 2.8.4) ===
+    // === USER_ISOLATE: same for user-record keys (u<userId>+name) ===
     if (key != bundleName && !DualModeHelper::IsDualModeCloneKey(key) &&
         !UserRecordKeyHelper::IsUserRecordKey(key)) {
         result.needUpdateInfos.emplace_back(key, innerBundleInfo);
@@ -88,21 +88,75 @@ void TransResult(const std::string &key, const std::string &jsonStr, ThreadResul
     // === DUAL_MODE / USER_ISOLATE END ===
 }
 
+// Forward declaration (definition below, same anonymous namespace): the
+// exception-handling gate reuses the exact key derivation the save/delete
+// paths key rows by.
+std::string GetStorageKey(const InnerBundleInfo &innerBundleInfo);
+
 void ProcessRsult(ThreadResult &result, std::shared_ptr<BundleExceptionHandler> &handler,
     std::map<std::string, InnerBundleInfo> &infos,
     std::map<std::string, InnerBundleInfo> &updateInfos)
 {
     for (auto &exceptionPair : result.needExceptionHandle) {
         InnerBundleInfo &innerBundleInfo = exceptionPair.second;
+        const std::string &key = exceptionPair.first;
+        // Row-key consistency gate: the exception handler deletes the
+        // storage row under a key re-derived from the record content, so a row
+        // whose content diverges from its DB key (a corrupted row - the save
+        // path keys and contents the record from the same source and cannot
+        // produce it) must not enter the handler: the derived delete key would
+        // point at a different, legitimate row. Mirror the load-side posture
+        // (SplitLoadedDataNoLock): skip the row, keep it for forensics. Unlike
+        // the load side there is no normalize-and-keep here - a normalized
+        // divergent row would still be deleted by the handler, so deletion
+        // safety wins.
+        // An empty key is not a record identity (the save/delete
+        // paths reject it - only a hand-planted corrupted row can carry it);
+        // skip it like the load side does, before any comparison.
+        if (key.empty()) {
+            APP_LOGW("empty row key skipped in exception handling");
+            continue;
+        }
+        if (UserRecordKeyHelper::IsUserRecordKey(key)) {
+            int32_t keyUserId = Constants::INVALID_USERID;
+            std::string keyBundleName;
+            if (!UserRecordKeyHelper::ParseUserRecordKey(key, keyUserId, keyBundleName) ||
+                keyUserId <= 0 || keyBundleName != innerBundleInfo.GetBundleName()) {
+                APP_LOGW("user-record row skipped in exception handling, key:%{public}s",
+                    key.c_str());
+                continue;
+            }
+            // Key-wins mirror: the key is the record identity; a divergent
+            // recordUserId is normalized to the key's owner so the handler and
+            // every later derivation (the storage delete key included) follow
+            // the DB row.
+            if (innerBundleInfo.GetRecordUserId() != keyUserId) {
+                APP_LOGW("recordUserId %{public}d diverges from its key, the key wins, "
+                    "key:%{public}s", innerBundleInfo.GetRecordUserId(), key.c_str());
+                innerBundleInfo.SetRecordUserId(keyUserId);
+            }
+        }
+        // Unified final key-equivalence check for both families. The
+        // segment checks above (parse, owner, name) do not guarantee the row
+        // key IS the canonical key: a leading-zero key ("u0100+x" parses as
+        // owner 100) and a clone-flagged record under a u key (the clone flag
+        // takes priority in GetStorageKey) both pass the segments yet
+        // re-derive a DIFFERENT delete key - the handler would then delete a
+        // legitimate row while the planted row survives. The row key must
+        // equal exactly the key the handler's delete derives.
+        if (key != GetStorageKey(innerBundleInfo)) {
+            APP_LOGW("row key diverges from the record content, skipped in exception "
+                "handling, key:%{public}s", key.c_str());
+            continue;
+        }
         bool isBundleValid = true;
         handler->HandleInvalidBundle(innerBundleInfo, isBundleValid);
         if (!isBundleValid) {
             continue;
         }
         // Add valid bundle after exception handling, under its DB original key —
-        // a user-record/dual-mode row keeps its prefixed identity (design 2.8.4)
+        // a user-record/dual-mode row keeps its prefixed identity
         // instead of polluting the shared bare-bundleName slot
-        const std::string &key = exceptionPair.first;
         infos.emplace(key, innerBundleInfo);
     }
     for (auto &pair : result.validInfos) {
@@ -119,14 +173,20 @@ void ProcessRsult(ThreadResult &result, std::shared_ptr<BundleExceptionHandler> 
     }
 }
 
-// Derive the RDB storage key from the record content (design 2.8.4): dual-mode ->
+// Derive the RDB storage key from the record content: dual-mode ->
 // user-record (u<userId>+name) -> plain bundleName. Callers never pass a key, so the
 // key always follows the record type it was persisted with.
 std::string GetStorageKey(const InnerBundleInfo &innerBundleInfo)
 {
     if (innerBundleInfo.IsDualModeCloneApp()) {
         // Dual-mode: secondary-mode clone apps are stored under a prefixed key (+clone-10000+name).
-        return DualModeHelper::GetDualModeBundleName(innerBundleInfo.GetBundleName());
+        // Idempotency guard: the prefix build is a pure concat, so a residue
+        // name already carrying the prefix (a switched-mode leftover the save path
+        // cannot produce) must pass through unchanged - prefixing it again would
+        // land the row under a double-prefixed key nothing ever reads back.
+        return DualModeHelper::IsDualModeCloneKey(innerBundleInfo.GetBundleName())
+            ? innerBundleInfo.GetBundleName()
+            : DualModeHelper::GetDualModeBundleName(innerBundleInfo.GetBundleName());
     }
     if (innerBundleInfo.GetRecordUserId() != Constants::INVALID_USERID) {
         // User-isolate: owner-user records are stored under a prefixed key (u<userId>+name).
@@ -234,7 +294,7 @@ void BundleDataStorageRdb::UpdateDataBase(std::map<std::string, InnerBundleInfo>
     for (const auto& item : infos) {
         // === DUAL_MODE: Skip deleting dual-mode clone keys ===
         // Dual-mode clone keys should not be deleted during self-healing rewrite
-        // === USER_ISOLATE: same for user-record keys (u<userId>+name, design 2.8.4) ===
+        // === USER_ISOLATE: same for user-record keys (u<userId>+name) ===
         if (DualModeHelper::IsDualModeCloneKey(item.first) ||
             UserRecordKeyHelper::IsUserRecordKey(item.first)) {
             APP_LOGD("Self-heal: skipping delete of prefixed key=%{public}s", item.first.c_str());

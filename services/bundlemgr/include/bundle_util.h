@@ -279,7 +279,7 @@ public:
      *        All user-isolate path joins (install, rollback, exception recovery, uninstall)
      *        go through this helper; shared-layer paths keep the existing joins.
      * @param userId Indicates the record owner user id (> 0; DEFAULT_USERID(0) keeps the
-     *               shared layout per the FR-24 0-user exemption and never builds here).
+     *               shared layout and never builds here).
      * @param bundleName Indicates the bundle name.
      * @return Returns the code path; returns an empty string for invalid segments so
      *         callers never operate on a half-built path.

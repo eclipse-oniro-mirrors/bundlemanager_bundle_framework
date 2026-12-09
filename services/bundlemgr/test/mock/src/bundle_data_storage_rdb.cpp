@@ -70,33 +70,21 @@ bool BundleDataStorageRdb::ReplaceInstalledIdentity(const std::string &key, cons
 
 bool BundleDataStorageRdb::SaveStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
-    std::string storageKey = GetMockStorageKey(innerBundleInfo);
-    // Mirrors the empty-key rejection of the real storage: an empty key is not a
-    // record identity and would collapse every nameless record into one "" row.
-    if (storageKey.empty()) {
-        return false;
-    }
-    INNER_BUNDLE_INFOS[storageKey] = innerBundleInfo;
+    // Master behavior kept: the mock accepts nameless records (the real storage
+    // rejects the empty key); legacy fixtures rely on the permissive save.
+    INNER_BUNDLE_INFOS[GetMockStorageKey(innerBundleInfo)] = innerBundleInfo;
     return true;
 }
 
 ErrCode BundleDataStorageRdb::SaveStorageBundleInfoWithCode(const InnerBundleInfo &innerBundleInfo)
 {
-    std::string storageKey = GetMockStorageKey(innerBundleInfo);
-    if (storageKey.empty()) {
-        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
-    }
-    INNER_BUNDLE_INFOS[storageKey] = innerBundleInfo;
+    INNER_BUNDLE_INFOS[GetMockStorageKey(innerBundleInfo)] = innerBundleInfo;
     return ERR_OK;
 }
 
 bool BundleDataStorageRdb::DeleteStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
-    std::string storageKey = GetMockStorageKey(innerBundleInfo);
-    if (storageKey.empty()) {
-        return false;
-    }
-    auto ret = INNER_BUNDLE_INFOS.erase(storageKey);
+    auto ret = INNER_BUNDLE_INFOS.erase(GetMockStorageKey(innerBundleInfo));
     if (ret == 0) {
         return false;
     }

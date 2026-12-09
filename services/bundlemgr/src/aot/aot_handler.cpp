@@ -107,10 +107,6 @@ void ForEachSharedHspHost(std::shared_ptr<BundleDataMgr> dataMgr, const std::str
 {
     const auto bundleInfos = dataMgr->GetAllInnerBundleInfos();
     for (const auto &[hostBundleName, hostInfo] : bundleInfos) {
-        if (hostBundleName == hspBundleName ||
-            hostInfo.GetApplicationBundleType() == BundleType::SHARED) {
-            continue;
-        }
         std::vector<BaseSharedBundleInfo> sharedBundleInfos;
         ErrCode ret = dataMgr->GetBaseSharedBundleInfos(hostBundleName, sharedBundleInfos,
             GetDependentBundleInfoFlag::GET_APP_CROSS_HSP_BUNDLE_INFO);

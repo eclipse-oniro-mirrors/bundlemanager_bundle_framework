@@ -36,7 +36,7 @@ public:
     // Build the user-record key for (userId, bundleName).
     // Returns an empty string when userId is non-positive (negatives incl.
     // Constants::INVALID_USERID, plus DEFAULT_USERID(0) - the 0 user never
-    // isolates, FR-24) or bundleName fails the bundle-name rules; callers must
+    // isolates) or bundleName fails the bundle-name rules; callers must
     // treat empty as "cannot build".
     static std::string MakeUserRecordKey(int32_t userId, const std::string &bundleName);
 

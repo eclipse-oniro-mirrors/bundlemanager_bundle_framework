@@ -7340,7 +7340,7 @@ constexpr char RECONCILE_CACHE_PUBLIC_DIR[] = "public";
 // Striped record-lifecycle locks: the same bundleName always maps to the
 // same stripe (deterministic in-process hash), so the fixed-tmp-name
 // write-then-rename and the two-stage remove of one record stay strictly
-// serialized (R3 review CC-001: a peer writer's O_TRUNC used to truncate an
+// serialized (a peer writer's O_TRUNC used to truncate an
 // in-flight tmp; a remove could resurrect a just-unlinked record). Different
 // bundles hash to different stripes and proceed concurrently — the batch
 // windows (first-boot preinstall, post-OTA app updates) run installs on a
@@ -7427,7 +7427,7 @@ ErrCode InstalldOperator::WriteReconcileCache(const ReconcileCacheParam &param, 
     // the EnsureCacheDir -> write tmp -> fsync -> rename sequence must be
     // atomic against RemoveReconcileCacheFiles on the same bundleName — a
     // remove landing inside the sequence could otherwise resurrect a
-    // just-removed record (CC-001). Other bundles hash to other stripes and
+    // just-removed record. Other bundles hash to other stripes and
     // never wait on this one.
     // v13: the encode runs before the lock and before the first on-disk
     // effect — it is a pure transform, and an invalid derived record (e.g. a
@@ -7498,10 +7498,10 @@ ErrCode InstalldOperator::RemoveReconcileCacheFiles(const std::string &bundleNam
     }
     // The record's stripe lock, same one a writer of this bundleName holds:
     // a writer renaming between the two removes below would resurrect the
-    // just-removed record (CC-001).
+    // just-removed record.
     std::lock_guard<std::mutex> lock(
         g_reconcileCacheLocks[GetReconcileCacheLockIndex(bundleName)]);
-    // Idempotent remove: a missing record is a success (AC-3.1 no-record case).
+    // Idempotent remove: a missing record is a success (no-record case).
     // DeleteDir tolerates ENOENT the same way the previous direct unlinks did.
     const std::string cachePath = GetReconcileCacheFilePath(bundleName, rootDir);
     if (!DeleteDir(cachePath)) {
