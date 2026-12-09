@@ -156,7 +156,11 @@ bool BundleStatsCacheRdb::DeleteBundle(const std::string &bundleName)
     }
     NativeRdb::AbsRdbPredicates predicates(STATS_RDB_TABLE_NAME);
     predicates.EqualTo(BUNDLE_NAME_COL, bundleName);
-    return rdbDataManager_->DeleteData(predicates);
+    if (!rdbDataManager_->DeleteData(predicates)) {
+        APP_LOGW_NOFUNC("BundleStatsCacheRdb DeleteBundle failed -n:%{public}s", bundleName.c_str());
+        return false;
+    }
+    return true;
 }
 
 bool BundleStatsCacheRdb::DeleteUser(int32_t userId)
@@ -166,7 +170,44 @@ bool BundleStatsCacheRdb::DeleteUser(int32_t userId)
     }
     NativeRdb::AbsRdbPredicates predicates(STATS_RDB_TABLE_NAME);
     predicates.EqualTo(USER_ID_COL, userId);
-    return rdbDataManager_->DeleteData(predicates);
+    if (!rdbDataManager_->DeleteData(predicates)) {
+        APP_LOGW_NOFUNC("BundleStatsCacheRdb DeleteUser failed -u:%{public}d", userId);
+        return false;
+    }
+    return true;
+}
+
+bool BundleStatsCacheRdb::DeleteBundleForUser(const std::string &bundleName, int32_t userId)
+{
+    if (bundleName.empty() || userId < 0) {
+        return false;
+    }
+    NativeRdb::AbsRdbPredicates predicates(STATS_RDB_TABLE_NAME);
+    predicates.EqualTo(BUNDLE_NAME_COL, bundleName);
+    predicates.EqualTo(USER_ID_COL, userId);
+    if (!rdbDataManager_->DeleteData(predicates)) {
+        APP_LOGW_NOFUNC("BundleStatsCacheRdb DeleteBundleForUser failed -n:%{public}s -u:%{public}d",
+            bundleName.c_str(), userId);
+        return false;
+    }
+    return true;
+}
+
+bool BundleStatsCacheRdb::DeleteBundleForUser(const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    if (bundleName.empty() || userId < 0 || appIndex < 0) {
+        return false;
+    }
+    NativeRdb::AbsRdbPredicates predicates(STATS_RDB_TABLE_NAME);
+    predicates.EqualTo(BUNDLE_NAME_COL, bundleName);
+    predicates.EqualTo(USER_ID_COL, userId);
+    predicates.EqualTo(APP_INDEX_COL, appIndex);
+    if (!rdbDataManager_->DeleteData(predicates)) {
+        APP_LOGW_NOFUNC("BundleStatsCacheRdb DeleteBundleForUser failed -n:%{public}s -u:%{public}d -i:%{public}d",
+            bundleName.c_str(), userId, appIndex);
+        return false;
+    }
+    return true;
 }
 } // namespace AppExecFwk
 } // namespace OHOS

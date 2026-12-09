@@ -1830,6 +1830,9 @@ bool BundleDataMgr::RemoveInnerBundleUserInfo(
     } else {
         bundleStateStorage_->DeleteBundleState(bundleName, userId);
     }
+    // The bundle may stay installed for other users, so only this user's
+    // (bundleName, userId) stats-cache rows are dropped here.
+    BundleStatsCacheMgr::OnBundleUserRemoved(bundleName, userId);
     return true;
 }
 
@@ -6684,7 +6687,13 @@ bool BundleDataMgr::GetBundleStats(const std::string &bundleName,
 {
     int32_t uid = Constants::INVALID_UID;
     ResolveStatsCacheUid(bundleName, userId, appIndex, uid);
-    if (ReadStatsCacheOnHit(bundleName, userId, appIndex, statFlag, bundleStats)) {
+    // The read side shares the write-side productivity caliber (uid == userId,
+    // force-scan test mode included): a row is only served for an entry whose
+    // uid the write gate would have admitted, so a failed uid resolution (not
+    // installed and not kept by a keepdata uninstall), a non-productivity uid
+    // or a uid regressed by a version update can never hit the stale cache.
+    if (BundleStatsCacheMgr::ShouldWriteCache(uid, userId) &&
+        ReadStatsCacheOnHit(bundleName, userId, appIndex, statFlag, bundleStats)) {
         return true;
     }
     std::vector<int64_t> scanned;
@@ -6875,31 +6884,10 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
         APP_LOGE("userId %{public}d not exist.", userId);
         return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
     }
-    // Skip Installd only when cache hits emptied the list; placeholder-only
-    // or originally-empty input still goes through for error compatibility.
-    bool anyCacheHit = false;
-    if (BundleStatsCacheMgr::IsCacheEnabled()) {
-        for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
-            BundleStatsCacheData cacheData;
-            if (BundleStatsCacheMgr::GetCachedData(*bundleName, userId, 0, cacheData)
-                && cacheData.bundleStats.size() >= 5
-                && std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
-                    BundleStatsCacheMgr::IsValidDim)) {
-                BundleStorageStats stats;
-                stats.bundleName = *bundleName;
-                stats.bundleStats = cacheData.bundleStats;
-                // The batch path never computes cache size.
-                stats.bundleStats[4] = 0;
-                bundleStatsList.push_back(stats);
-                BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
-                bundleName = bundleNameList.erase(bundleName);
-                anyCacheHit = true;
-                continue;
-            }
-            ++bundleName;
-        }
-    }
     {
+        // Validate the install state BEFORE touching the stats cache: a
+        // stale row of an already-uninstalled bundle must never be served
+        // as a cache hit.
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
         for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
             const auto infoItem = bundleInfos_.find(*bundleName);
@@ -6928,6 +6916,36 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
                     name.c_str(), userInfo.uid);
             uidMap[*bundleName].insert(userInfo.uid);
             mainUidMap[*bundleName] = userInfo.uid;
+            ++bundleName;
+        }
+    }
+    // Skip Installd only when cache hits emptied the list; placeholder-only
+    // or originally-empty input still goes through for error compatibility.
+    bool anyCacheHit = false;
+    if (BundleStatsCacheMgr::IsCacheEnabled()) {
+        for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
+            // The read side shares the write-side productivity caliber
+            // (uid == userId): a row is only served for an entry whose main
+            // uid the write gate would have admitted.
+            auto mainUidIt = mainUidMap.find(*bundleName);
+            BundleStatsCacheData cacheData;
+            if (mainUidIt != mainUidMap.end()
+                && BundleStatsCacheMgr::ShouldWriteCache(mainUidIt->second, userId)
+                && BundleStatsCacheMgr::GetCachedData(*bundleName, userId, 0, cacheData)
+                && cacheData.bundleStats.size() >= 5
+                && std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
+                    BundleStatsCacheMgr::IsValidDim)) {
+                BundleStorageStats stats;
+                stats.bundleName = *bundleName;
+                stats.bundleStats = cacheData.bundleStats;
+                // The batch path never computes cache size.
+                stats.bundleStats[4] = 0;
+                bundleStatsList.push_back(stats);
+                BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
+                bundleName = bundleNameList.erase(bundleName);
+                anyCacheHit = true;
+                continue;
+            }
             ++bundleName;
         }
     }
@@ -7191,7 +7209,10 @@ void BundleDataMgr::FilterCachedEntriesFromBatch(std::vector<int32_t> &uidVec,
     std::vector<std::string> scanNames;
     for (size_t i = 0; i < bundleNamesVec.size(); ++i) {
         const std::string &name = bundleNamesVec[i];
-        if (!name.empty()) {
+        // The read side shares the write-side productivity caliber
+        // (uid == userId): a row is only served for an entry whose uid the
+        // write gate would have admitted.
+        if (!name.empty() && BundleStatsCacheMgr::ShouldWriteCache(uidVec[i], requestUserId)) {
             BundleStatsCacheData cacheData;
             if (BundleStatsCacheMgr::GetCachedData(name, requestUserId, 0, cacheData)
                 && cacheData.bundleStats.size() > 1
@@ -16139,6 +16160,9 @@ ErrCode BundleDataMgr::RemoveCloneBundle(const std::string &bundleName, const in
         APP_LOGE("DeleteShortcutVisibleInfo failed, bundleName: %{public}s, userId: %{public}d, appIndex: %{public}d",
             bundleName.c_str(), userId, appIndex);
     }
+    // The base app and other clones stay installed: drop only this
+    // (bundleName, userId, appIndex) stats-cache row.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 
@@ -16207,6 +16231,9 @@ ErrCode BundleDataMgr::RemoveCliSandboxBundle(const std::string &bundleName, con
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     innerBundleInfo.SetBundleStatus(nowBundleStatus);
+    // The base app stays installed: drop only this (bundleName, userId,
+    // appIndex) stats-cache row of the removed CLI sandbox app.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 

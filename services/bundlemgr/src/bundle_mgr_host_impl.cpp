@@ -5209,7 +5209,11 @@ ErrCode BundleMgrHostImpl::GetBundleInodeCount(const std::string &bundleName, in
             bundleName.c_str(), appIndex, userId);
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
-    if (ReadInodeCacheOnHit(bundleName, userId, appIndex, inodeCount)) {
+    // The inode cache read shares the write-side productivity caliber
+    // (uid == userId): a row is only served for an entry whose uid the write
+    // gate would have admitted.
+    if (BundleStatsCacheMgr::ShouldWriteCache(uid, userId) &&
+        ReadInodeCacheOnHit(bundleName, userId, appIndex, inodeCount)) {
         return ERR_OK;
     }
     ErrCode ret = BundleCacheMgr::GetBundleInodeCount(uid, inodeCount, bundleName, userId, appIndex);
