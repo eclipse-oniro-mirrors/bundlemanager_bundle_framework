@@ -44,6 +44,8 @@ public:
         int32_t appIndex, const BundleStatsCacheData &data);
     bool DeleteBundle(const std::string &bundleName);
     bool DeleteUser(int32_t userId);
+    bool DeleteBundleForUser(const std::string &bundleName, int32_t userId);
+    bool DeleteBundleForUser(const std::string &bundleName, int32_t userId, int32_t appIndex);
 
 private:
     std::shared_ptr<RdbDataManager> rdbDataManager_;

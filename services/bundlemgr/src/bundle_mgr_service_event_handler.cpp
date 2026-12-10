@@ -65,6 +65,7 @@
 #include "inner_bundle_clone_common.h"
 #include "inner_patch_info.h"
 #include "installd_client.h"
+#include "reconcile_cache_helper.h"
 #include "install_exception_mgr.h"
 #include "memory/memory_compactor.h"
 #include "module_json_updater.h"
@@ -612,6 +613,10 @@ void BMSEventHandler::BundleBootStartEvent()
     UpdateOtaFlag(OTAFlag::MIGRATE_UNINSTALL_BUNDLE_RESOURCE);
     UpdateOtaFlag(OTAFlag::MIGRATE_SKILL_DIR);
     UpdateOtaFlag(OTAFlag::UPDATE_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST);
+    // First boot (NO_INSTALLED_DATA) has built the full cache set through the
+    // real install pipeline: mark the one-shot OTA rebuild as done so the
+    // next OTA upgrade skips the redundant stock rebuild.
+    UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
     (void)SaveUpdatePermissionsFlag();
     PerfProfile::GetInstance().Dump();
 }
@@ -639,6 +644,11 @@ void BMSEventHandler::BundleRebootStartEvent()
         ModuleJsonUpdater::UpdateModuleJsonAsync();
         ProcessDeleteResourceSlaveDb();
         ProcessMigrateUninstallBundleResource();
+        // Rebuild the bundle-level reconcile cache for every installed bundle
+        // after the OTA state settles: idempotent, failures never block the
+        // boot (v16: runs inline — the rebuild and the flag write complete
+        // before this branch returns, so no update hook can race them).
+        ProcessReconcileCacheForOTA();
     } else {
         if (BundleSpmManager::IsEnabled() && !IsAccessTokenMigrationFinished()) {
             LOG_I(BMS_TAG_DEFAULT, "Non-OTA reboot: ensure atm migration finished before SPM operations");
@@ -2648,7 +2658,7 @@ bool BMSEventHandler::NeedProcessOtaNewPreloadInstall(const std::string &bundleN
         std::vector<std::string> filePaths;
         ErrCode checkRet = IsPreInstallCompressed(scanPath) ?
             PreCompressHandler::GetCompressedArchivesFromBundlePath(scanPath, filePaths) :
-            BundleUtil::CheckFilePath({scanPath}, filePaths);
+            BundleUtil::CheckFilePath({scanPath}, filePaths, false, PackageCheckMode::PREINSTALL);
         if (checkRet != ERR_OK || filePaths.empty()) {
             LOG_NOFUNC_W(BMS_TAG_DEFAULT, "obtain real path failed : %{public}s", bundleName.c_str());
             return false;
@@ -3259,7 +3269,7 @@ std::vector<std::string> BMSEventHandler::ObtainRealPath(const std::vector<std::
         std::vector<std::string> realHapPaths;
         for (const auto &path : filePaths) {
             std::vector<std::string> hapFilePathVec = {path};
-            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths);
+            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths, false, PackageCheckMode::PREINSTALL);
         }
         filePaths = realHapPaths.empty() ? filePaths : realHapPaths;
     }
@@ -4959,7 +4969,8 @@ bool BMSEventHandler::CheckAndParseHapFiles(
 {
     std::vector<std::string> hapFilePathVec { hapFilePath };
     std::vector<std::string> realPaths;
-    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths);
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths, false, mode);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "File path %{public}s invalid", hapFilePath.c_str());
         return false;
@@ -7126,6 +7137,105 @@ void BMSEventHandler::ProcessMigrateUninstallBundleResource()
     } else {
         LOG_E(BMS_TAG_DEFAULT, "migrate failed");
     }
+}
+
+void BMSEventHandler::ProcessReconcileCacheForOTA()
+{
+    // One-shot per device: once the first post-OTA rebuild completes the flag
+    // is set and later upgrades skip the walk entirely — from then on the
+    // install/update/uninstall hooks keep every record fresh.
+    bool isHandled = false;
+    (void)CheckOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE, isHandled);
+    if (isHandled) {
+        APP_LOGI_NOFUNC("reconcile cache rebuild already done, skip");
+        return;
+    }
+
+    // v16: run inline on the calling boot-event thread (no detached worker).
+    // The v15 batch transfer (one IPC + installd's FFRT fan-out) keeps the
+    // wall time bounded, and finishing before the OTA boot branch returns
+    // closes the async window in which a post-OTA update hook could write a
+    // fresh record that this walk's stale snapshot would later overwrite —
+    // the installd-side striped locks guarantee per-file atomicity, not
+    // cross-writer ordering. The walk only touches static entry points, so
+    // no lifetime is carried across the call.
+    InnerProcessReconcileCacheForOTA();
+    // Set the flag once the walk completes (per-pair failures included):
+    // stragglers are repaired by that bundle's own install/update hooks.
+    (void)UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
+}
+
+void BMSEventHandler::InnerProcessReconcileCacheForOTA()
+{
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records start");
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
+        return;
+    }
+    // Full enumeration over the settled post-OTA state: one record per
+    // bundle (v11: a single shared copy under the public directory — the
+    // record content is bundle-level and identical for every user, so no
+    // user-dimension derivation, cross-user types included). Idempotent: a
+    // same-name atomic replace, so a retried pass (flag not yet set) is
+    // harmless; per-bundle failures never block the walk.
+    int32_t total = 0;
+    int32_t failed = 0;
+    // v15 batch: records are collected across both maps and handed to
+    // installd in one transfer (per-bundle failures were one IPC each
+    // before — the batch call collapses the transfer count to one and the
+    // fan-out runs installd-side).
+    std::vector<ReconcileCacheParam> params;
+    // Loop body shared by both maps: same-name occupants of bundleInfos_ and
+    // tempBundleInfos_ are independent variants (primary app vs its
+    // +clone-10000+ clone), each record rebuilding its own cache file through
+    // its own clone flag — no key-based dedup.
+    auto collectRecords = [&total, &failed, &params](const std::map<std::string, InnerBundleInfo> &infos) {
+        for (const auto &infoPair : infos) {
+            const InnerBundleInfo &info = infoPair.second;
+            ReconcileCacheParam param;
+            if (!ReconcileCacheHelper::BuildParam(info, param)) {
+                ++failed;
+                APP_LOGW_NOFUNC("build reconcile cache param failed, bundleName: %{public}s",
+                    info.GetBundleName().c_str());
+                continue;
+            }
+            ++total;
+            params.push_back(param);
+        }
+    };
+    collectRecords(dataMgr->GetAllInnerBundleInfos());
+    // Dual-mode: the other mode's different-package apps live hidden in
+    // tempBundleInfos_ (classified at boot) and, when upgrading from a
+    // version without the cache mechanism, carry no historical write point —
+    // the walk covers them too. Gated the same way as the classification
+    // itself: tempBundleInfos_ is never populated on non-dual-mode devices.
+    if (DualModeHelper::IsDualModeDevice()) {
+        collectRecords(dataMgr->GetAllTempInnerBundleInfos());
+    }
+    if (params.empty()) {
+        // Nothing settled to rebuild (or every BuildParam failed): skip the
+        // batch transfer entirely — an empty list is a legal no-op either way.
+        APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+            total, failed);
+        return;
+    }
+    int32_t batchFailed = 0;
+    ErrCode ret = InstalldClient::GetInstance()->BatchCreateReconcileCache(params, batchFailed);
+    if (ret != ERR_OK) {
+        // Transfer-level failure: the whole batch went unprocessed — count
+        // every record as failed (the OTA flag is still set below, so each
+        // bundle's own install/update hooks repair its straggler record).
+        failed += static_cast<int32_t>(params.size());
+        APP_LOGW_NOFUNC("batch create reconcile cache failed, errCode=%{public}d, records: "
+            "%{public}zu", ret, params.size());
+    } else {
+        // Per-record failures never blocked the batch (best-effort): only
+        // the failed share is counted back.
+        failed += batchFailed;
+    }
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+        total, failed);
 }
 
 DualModePackageInfo BMSEventHandler::ParseDualModePackageInfo(

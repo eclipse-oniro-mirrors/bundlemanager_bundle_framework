@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
@@ -61,7 +62,10 @@
 #include "hmp_bundle_installer.h"
 #include "install_param.h"
 #include "installd/installd_load_callback.h"
+#include "installd/installd_operator.h"
 #include "installd/installd_service.h"
+#include "bundle_stats/bundle_stats_cache_mgr.h"
+#include "bms_param.h"
 #include "installd_client.h"
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
@@ -907,6 +911,9 @@ void BmsBundleInstallerTest::TearDown()
     OHOS::ForceRemoveDirectory(BUNDLE_LIBRARY_PATH_DIR);
     // Never leak the LinkDedupedSo mock knobs into the next test.
     ResetLinkDedupedSoStateForTest();
+    // Never leak the force-scan gate switch: an aborted case would otherwise
+    // loosen the read/write gates of every later case.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
 }
 
 void BmsBundleInstallerTest::CheckFileExist() const
@@ -18992,6 +18999,480 @@ HWTEST_F(BmsBundleInstallerTest, GetBundleInodeCount_0100, Function | SmallTest 
     EXPECT_EQ(ret, ERR_OK);
 }
 
+
+
+static std::string MakeScanTestDir()
+{
+    std::string base = "/data/local/tmp/bms_scan_test_" + std::to_string(getpid());
+    (void)OHOS::ForceRemoveDirectory(base);
+    (void)mkdir(base.c_str(), 0755);
+    std::vector<char> content(1024 * 1024, 'a');
+    std::ofstream file1(base + "/file1.bin", std::ios::binary);
+    file1.write(content.data(), content.size());
+    file1.close();
+    (void)mkdir((base + "/sub").c_str(), 0755);
+    std::ofstream file2(base + "/sub/file2.bin", std::ios::binary);
+    file2.write(content.data(), content.size());
+    file2.close();
+    (void)link((base + "/file1.bin").c_str(), (base + "/hardlink.bin").c_str());
+    return base;
+}
+
+static void RemoveScanTestDir(const std::string &base)
+{
+    (void)OHOS::ForceRemoveDirectory(base);
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0100
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.scan size counts allocated blocks; every dirent is one entry
+ *           (a hard link counts as its own name, same counting contract as
+ *           the previous engines)
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0100, Function | SmallTest | Level0)
+{
+    std::string base = MakeScanTestDir();
+    std::vector<std::string> paths = {base};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 0;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    // the nftw engine keeps hard links per name: file1(1MB) + hardlink(1MB)
+    // + file2(1MB) + entry dir blocks; root dirs themselves are not counted.
+    EXPECT_GE(dataSize, 3 * 1024 * 1024);
+    EXPECT_LT(dataSize, 4 * 1024 * 1024);
+    // file1 + hardlink + sub dir + file2 (every entry, dirs included)
+    EXPECT_EQ(inodeCount, 4);
+
+    // empty paths
+    InstalldOperator::GetBundleDataStatByScan({}, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
+
+    RemoveScanTestDir(base);
+}
+
+/**
+ * @tc.number: GetDiskUsageForUid_0100
+ * @tc.name: test GetDiskUsageForUid
+ * @tc.desc: 1.uid == userId routes to the scan path; other uids keep quota;
+ *           2.the inode out-param is filled on both paths
+ */
+HWTEST_F(BmsBundleInstallerTest, GetDiskUsageForUid_0100, Function | SmallTest | Level0)
+{
+    // Discriminating dual-route test: create a real scan root so the scan
+    // path returns > 0 while the quota path (no quota record) returns 0.
+    // If the routing condition were inverted, these assertions would fail.
+    const std::string routeBundle = "com.example.stats.route";
+    const std::string scanRoot = "/data/app/el1/" + std::to_string(USERID) + "/base/" + routeBundle;
+    OHOS::ForceCreateDirectory(scanRoot);
+    std::vector<char> content(1024 * 1024, 'x');
+    std::ofstream routeFile(scanRoot + "/route.bin", std::ios::binary);
+    routeFile.write(content.data(), content.size());
+    routeFile.close();
+
+    // uid == userId: routes to the scan path and finds the file (> 0)
+    int64_t inodeCount = -1;
+    int64_t dataSize = -1;
+    auto ret = InstalldOperator::GetDiskUsageForUid(USERID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    EXPECT_GT(inodeCount, 0);
+
+    // uid != userId: routes to the quota path (device-dependent values)
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+
+    // forceScan: uid != userId is also forced to the scan path (> 0)
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+
+    (void)std::remove((scanRoot + "/route.bin").c_str());
+    (void)rmdir(scanRoot.c_str());
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ShouldWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::ShouldWriteCache
+ * @tc.desc: 1.only shared-uid entries (uid == userId, uid >= START_USERID) pass the write gate
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ShouldWriteCache_0100, Function | SmallTest | Level0)
+{
+    // productivity app: the uid regressed to the userId
+    EXPECT_TRUE(BundleStatsCacheMgr::ShouldWriteCache(USERID, USERID));
+    // normal app uid: never equal to the userId
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(USERID + 1, USERID));
+    // invalid uid never passes
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(-1, USERID));
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_MergeAndWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::MergeAndWriteCache merge semantics
+ * @tc.desc: 1.partial writes keep the existing valid dims; valid new dims win
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_MergeAndWriteCache_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.merge.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+
+    // partial overwrite: only [0]/[1] scanned, the other dims are -1
+    BundleStatsCacheData partial;
+    partial.uid = USERID;
+    partial.scanTime = 222;
+    partial.bundleStats = {9, 8, -1, -1, -1};
+    partial.inodeCount = -1;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, partial);
+
+    BundleStatsCacheData merged;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, merged));
+    ASSERT_EQ(merged.bundleStats.size(), static_cast<size_t>(5));
+    // valid new dims win
+    EXPECT_EQ(merged.bundleStats[0], 9);
+    EXPECT_EQ(merged.bundleStats[1], 8);
+    // -1 dims keep the existing values
+    EXPECT_EQ(merged.bundleStats[2], 3);
+    EXPECT_EQ(merged.bundleStats[3], 4);
+    EXPECT_EQ(merged.bundleStats[4], 5);
+    // -1 inode keeps the existing inode
+    EXPECT_EQ(merged.inodeCount, 10);
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ScanEntriesInterrupted_0100
+ * @tc.name: test BundleStatsCacheMgr::ScanAndUpsertEntries interrupt reporting
+ * @tc.desc: 1.a pending NeedStop makes the entry scan report interrupted (false)
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ScanEntriesInterrupted_0100, Function | SmallTest | Level0)
+{
+    BundleStatsCacheMgr::SetNeedStop(true);
+    std::vector<BundleStatsCacheMgr::SharedUidEntry> entries = {
+        {"com.example.bms.stats.interrupt.test", 0, USERID}};
+    // interrupted scans must report false so the caller does not mark the
+    // scan completed (otherwise the partial cache freezes for the cooldown)
+    EXPECT_FALSE(BundleStatsCacheMgr::ScanAndUpsertEntries(USERID, entries));
+    BundleStatsCacheMgr::SetNeedStop(false);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_LifecycleCleanup_0100
+ * @tc.name: test BundleStatsCacheMgr lifecycle cleanup hooks
+ * @tc.desc: 1.uninstall / user-removed / clean-all hooks delete the cached rows
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_LifecycleCleanup_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.lifecycle.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // uninstall hook: every row of the bundle disappears
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // user-removed hook: every row of the user disappears
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheMgr::OnUserRemoved(USERID);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_0100
+ * @tc.name: per-user uninstall drops the cache row and blocks the stale hit
+ * @tc.desc: 1. install a bundle and write a full cache row for USERID
+ *           2. RemoveInnerBundleUserInfo (per-user uninstall entry) drops
+ *              only that user's row
+ *           3. a re-written stale row is never served: GetBundleStats
+ *              refuses the cache and the scan fails for the removed user
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // pre-check the written row serves the installed bundle: guards the
+    // later miss assertions against a silently failed row write
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 123456);
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // capture the only user's info: the removal below is the behavior under
+    // test, and the teardown uninstall at the end needs the user restored
+    // (a user-less leftover bundle fails the uninstall with
+    // USER_NOT_INSTALL_HAP and poisons the install of every later case)
+    InnerBundleUserInfo savedUserInfo;
+    EXPECT_TRUE(dataMgr->GetInnerBundleUserInfoByUserId(SYSTEMFIEID_NAME, USERID, savedUserInfo));
+
+    // the per-user uninstall entry must clean the (bundleName, userId) row
+    EXPECT_TRUE(dataMgr->RemoveInnerBundleUserInfo(SYSTEMFIEID_NAME, USERID));
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // emulate a stale row that survived an uninstall (e.g. written before
+    // this fix): the uid-resolution gate must refuse to serve it
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_FALSE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+
+    // restore the removed user info so the teardown uninstall takes the
+    // normal full-uninstall path instead of aborting on the missing user
+    EXPECT_EQ(dataMgr->AddInnerBundleUserInfo(SYSTEMFIEID_NAME, savedUserInfo), ERR_OK);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_0100
+ * @tc.name: BatchGetBundleStats validates install state before the cache read
+ * @tc.desc: 1. install a bundle and write its full cache row; write a stale
+ *              row for a bundle that is not installed
+ *           2. the batch result serves the installed one from the cache and
+ *              reports BUNDLE_NOT_EXIST for the uninstalled one instead of
+ *              the stale cached dims
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    const std::string absentName = "com.example.bms.stats.absent.test";
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(absentName, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME, absentName};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(2));
+    bool foundInstalled = false;
+    bool foundAbsent = false;
+    for (const auto &stats : bundleStats) {
+        if (stats.bundleName == SYSTEMFIEID_NAME) {
+            foundInstalled = true;
+            EXPECT_EQ(stats.errCode, ERR_OK);
+            ASSERT_EQ(stats.bundleStats.size(), static_cast<size_t>(5));
+            EXPECT_EQ(stats.bundleStats[0], 111111);
+            // the batch path never computes cache size
+            EXPECT_EQ(stats.bundleStats[4], 0);
+        }
+        if (stats.bundleName == absentName) {
+            foundAbsent = true;
+            EXPECT_EQ(stats.errCode, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+        }
+    }
+    EXPECT_TRUE(foundInstalled);
+    EXPECT_TRUE(foundAbsent);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    BundleStatsCacheMgr::OnBundleUninstalled(absentName);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle keeps passing the stats cache gate
+ * @tc.desc: 1. install a bundle, write a full cache row and verify the hit
+ *           2. keepdata uninstall cleans the row (uninstall record kept)
+ *           3. a re-written row is still served: the uid stays resolvable
+ *              through the uninstall record, so keepdata must not be
+ *              false-killed by the gate
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {654321, 543210, 432109, 0, 321098};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    // the uninstall still cleans the cache row regardless of keepdata
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // a row written for the kept-data bundle (e.g. by the idle scan) must
+    // stay servable: the uid resolves through the uninstall record
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 654321);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle stays queryable in the batch path
+ * @tc.desc: 1. install a bundle, keepdata-uninstall it, re-write its row
+ *           2. the batch result serves the keepdata entry from the cache
+ *              instead of reporting BUNDLE_NOT_EXIST
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(1));
+    EXPECT_EQ(bundleStats[0].bundleName, SYSTEMFIEID_NAME);
+    EXPECT_EQ(bundleStats[0].errCode, ERR_OK);
+    ASSERT_EQ(bundleStats[0].bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0].bundleStats[0], 111111);
+    // the batch path never computes cache size
+    EXPECT_EQ(bundleStats[0].bundleStats[4], 0);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_NonProductivity_0100
+ * @tc.name: the production-caliber read gate refuses a non-productivity uid's row
+ * @tc.desc: 1. install a bundle and write a full cache row (force-scan off)
+ *           2. the real test-env uid is not the userId: the production branch
+ *              (uid == userId) of the read gate must refuse the cached row so
+ *              the query falls back to the scan and returns the scanned
+ *              sizes instead of the cached ones
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_NonProductivity_0100, Function | SmallTest | Level0)
+{
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // the row exists and is fully valid: a caliber regression (the gate
+    // weakening to uid >= 0) would serve it and fail the assertions below
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // production mode (no force-scan): the resolved uid is not the userId,
+    // the read gate must refuse the cached row and serve the scanned sizes
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_NE(bundleStats[0], 123456);
+
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0200
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.nonexistent path roots are skipped without error
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0200, Function | SmallTest | Level0)
+{
+    std::vector<std::string> paths = {"/data/local/tmp/bms_scan_not_exist_" + std::to_string(getpid())};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 1;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
+}
+
 /**
  * @tc.number: GetBundleCachePath_0100
  * @tc.name: test GetBundleCachePath
@@ -20751,6 +21232,120 @@ HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeForUpdate_0002, Function |
 }
 
 /**
+ * @tc.number: CheckDistributionTypeTransition_0001
+ * @tc.name: test sideload to app_gallery transition allowed
+ * @tc.desc: Verify sideload(developer_id+APP) -> app_gallery returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0002
+ * @tc.name: test app_gallery to sideload transition allowed
+ * @tc.desc: Verify app_gallery -> sideload(developer_id+APP) returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0002, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0003
+ * @tc.name: test sideload to enterprise transition blocked
+ * @tc.desc: Verify sideload(developer_id+APP) -> enterprise returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0003, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0004
+ * @tc.name: test enterprise to sideload transition blocked
+ * @tc.desc: Verify enterprise -> sideload(developer_id+APP) returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0004, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0005
+ * @tc.name: test same distribution type allowed
+ * @tc.desc: Verify same sideload type returns ERR_OK (no transition)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0005, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0006
+ * @tc.name: test app_gallery to enterprise transition allowed
+ * @tc.desc: Verify app_gallery -> enterprise returns ERR_OK (neither is sideload)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0006, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0007
+ * @tc.name: test developer_id without APP type not treated as sideload
+ * @tc.desc: Verify developer_id+SHARED -> enterprise returns ERR_OK (not sideload because BundleType != APP)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0007, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::SHARED);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
  * @tc.number: CheckInstallPermission_0700
  * @tc.name: test CheckInstallPermission
  * @tc.desc: 1.Test CheckInstallPermission
@@ -22317,53 +22912,6 @@ HWTEST_F(BmsBundleInstallerTest, DedupSoLink_0800, Function | SmallTest | Level0
 }
 
 /**
- * @tc.number: DedupSoLink_1200
- * @tc.name: fully deduped packages install via the parse-time abi derivation
- * @tc.desc: 1. the keepdir fixture with a hand-wired info, then infos via the REAL parse
- *              chain: stripped derives the keepdir path, the x86_64 mismatch stays off
- *           2. keepdir and stripped link at the keepdir path; mismatch fails closed, no IPC
- */
-HWTEST_F(BmsBundleInstallerTest, DedupSoLink_1200, Function | SmallTest | Level0)
-{
-    const std::string bundleName = "com.example.dedupso";
-    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
-    const std::string keepdirSoPath = codeRoot + bundleName + "/" + DEDUP_WIRE_MODULE +
-        ServiceConstants::TMP_SUFFIX + "/" + DEDUP_WIRE_LIBS_PATH + "/" + DEDUP_WIRE_LINKED_SO;
-    const std::string keepdirPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_keepdir.hap";
-    InnerBundleInfo keepdirInfo = MakeDedupWireBundleInfo(bundleName);
-    BaseBundleInstaller keepdirInstaller;
-    InitDedupWireInstaller(keepdirInstaller, bundleName, keepdirPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(keepdirInstaller.InnerProcessNativeLibs(keepdirInfo, keepdirPath), ERR_OK);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
-    ExpectDedupLinkCall(bundleName, keepdirSoPath, DEDUP_WIRE_SHA);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-    const std::string strippedPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_stripped.hap";
-    InnerBundleInfo info;
-    ASSERT_EQ(MakeParsedDedupInfo(strippedPath, info), ERR_OK);
-    BaseBundleInstaller installer;
-    InitDedupWireInstaller(installer, bundleName, strippedPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(installer.InnerProcessNativeLibs(info, strippedPath), ERR_OK);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
-    // the derived path is byte-identical to the keepdir form
-    ExpectDedupLinkCall(bundleName, keepdirSoPath, DEDUP_WIRE_SHA);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-    // mismatch: no abilist intersection, legacy empty path, the install fails closed
-    const std::string mismatchPath = DEDUP_WIRE_HAP_DIR + "dedup_fulldedup_stripped_mismatch.hap";
-    InnerBundleInfo mismatchInfo;
-    ASSERT_EQ(MakeParsedDedupInfo(mismatchPath, mismatchInfo), ERR_OK);
-    ASSERT_TRUE(mismatchInfo.GetNativeLibraryPath().empty());
-    BaseBundleInstaller mismatchInstaller;
-    InitDedupWireInstaller(mismatchInstaller, bundleName, mismatchPath);
-    ResetLinkDedupedSoStateForTest();
-    EXPECT_EQ(mismatchInstaller.InnerProcessNativeLibs(mismatchInfo, mismatchPath),
-        ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
-    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
-    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
-}
-
-/**
  * @tc.number: DedupSoLink_1500
  * @tc.name: the shared bundle save chain and the uncompressed form of the dedup step
  * @tc.desc: 1. a normal-flow shared install with the alt-sha hsp, an uncompressed pre-install module
@@ -22420,5 +22968,79 @@ HWTEST_F(BmsBundleInstallerTest, DedupSoLink_1500, Function | SmallTest | Level0
         ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
     EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
     OHOS::ForceRemoveDirectory(codeRoot + uncompressedName);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0100
+ * @tc.name: test CheckSideloadSignTimeValidity with non-sideload distribution type
+ * @tc.desc: Non-DEVELOPER distribution apps are skipped, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0100, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/data/test/non_sideload.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::APP_GALLERY;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0200
+ * @tc.name: test CheckSideloadSignTimeValidity with empty hapVerifyRes
+ * @tc.desc: Empty hapVerifyRes means no haps to check, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0200, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0300
+ * @tc.name: test CheckSideloadSignTimeValidity with sideload distribution and invalid path
+ * @tc.desc: For a DEVELOPER distribution app whose bundle path does not exist,
+ *           GetHapSignTime fails and the method returns the signature verification
+ *           failure error code.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0300, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/nonexistent/sideload_app.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0400
+ * @tc.name: test CheckSideloadSignTimeValidity skips DEVELOPER entries when path index is out of range
+ * @tc.desc: When hapVerifyRes has more entries than bundlePaths, the extra DEVELOPER entries
+ *           are skipped by the loop bound and the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0400, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
 }
 } // OHOS

@@ -156,6 +156,7 @@ constexpr const char* IS_DELAY_AGING = "isDelayAging";
 constexpr const char* IS_DUAL_MODE_CLONE_APP = "isDualModeCloneApp";
 constexpr const char* CHECK_BY_SPM = "checkBySpm_";
 constexpr const char* IS_COMPRESSED_PRELOAD = "isCompressedPreload";
+constexpr const char* RECORD_USER_ID = "recordUserId";
 const std::map<std::string, IsolationMode> ISOLATION_MODE_MAP = {
     {"isolationOnly", IsolationMode::ISOLATION_ONLY},
     {"nonisolationOnly", IsolationMode::NONISOLATION_ONLY},
@@ -536,6 +537,7 @@ InnerBundleInfo &InnerBundleInfo::operator=(const InnerBundleInfo &info)
     this->isSandboxApp_ = info.isSandboxApp_;
     this->isDualModeCloneApp_ = info.isDualModeCloneApp_;
     this->isCompressedPreload_ = info.isCompressedPreload_;
+    this->recordUserId_ = info.recordUserId_;
     this->currentPackage_ = info.currentPackage_;
     this->onlyCreateBundleUser_ = info.onlyCreateBundleUser_;
     this->innerModuleInfos_ = info.innerModuleInfos_;
@@ -769,6 +771,7 @@ void InnerBundleInfo::ToJson(nlohmann::json &jsonObject) const
     jsonObject[IS_DUAL_MODE_CLONE_APP] = isDualModeCloneApp_;
     jsonObject[CHECK_BY_SPM] = checkBySpm_;
     jsonObject[IS_COMPRESSED_PRELOAD] = isCompressedPreload_;
+    jsonObject[RECORD_USER_ID] = recordUserId_;
 }
 
 void from_json(const nlohmann::json &jsonObject, InnerModuleInfo &info)
@@ -1910,6 +1913,15 @@ int32_t InnerBundleInfo::FromJson(const nlohmann::json &jsonObject)
             isCompressedPreload_,
             false,
             parseResult);
+        // Non-required field: legacy records without the key keep INVALID_USERID (shared).
+        GetValueIfFindKey<int32_t>(jsonObject,
+            jsonObjectEnd,
+            RECORD_USER_ID,
+            recordUserId_,
+            JsonType::NUMBER,
+            false,
+            parseResult,
+            ArrayType::NOT_ARRAY);
     if (parseResult != ERR_OK) {
         APP_LOGE_NOFUNC("read InnerBundleInfo from database error code : %{public}d", parseResult);
     }

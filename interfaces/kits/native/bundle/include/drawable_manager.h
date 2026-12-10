@@ -49,6 +49,7 @@ private:
     void* handle_ = nullptr;
     CreateDrawableDescriptorFunc createFunc_ = nullptr;
     DisposeDrawableDescriptorFunc disposeFunc_ = nullptr;
+    size_t activeDescriptorCount_ = 0;
     std::mutex mutex_;
     std::shared_ptr<DelayedTaskRunner> unloadRunner_;
 

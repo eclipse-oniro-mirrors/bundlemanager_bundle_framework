@@ -395,8 +395,14 @@ bool DualModeHelper::IsDualModeCloneKey(const std::string &key)
 {
     // Dual mode keys have format: +clone-10000+{bundleName}
     // Regular clone apps (1-5) have format: +clone-{1-5}+{bundleName}
-    std::string dualModePrefix = std::string(ServiceConstants::CLONE_PREFIX) +
-        std::to_string(ServiceConstants::DUAL_MODE_CLONE_APP_INDEX) + "+";
+    // Built once per process (C++11 magic static: thread-safe lazy init): all
+    // three pieces are constexpr ServiceConstants values, so the prefix never
+    // changes and re-concatenating (and re-allocating) it on every call was
+    // pure waste. The separator uses the shared ServiceConstants value (single
+    // value source), matching the user-record-key mirror of this check.
+    static const std::string dualModePrefix = std::string(ServiceConstants::CLONE_PREFIX) +
+        std::to_string(ServiceConstants::DUAL_MODE_CLONE_APP_INDEX) +
+        ServiceConstants::USER_RECORD_KEY_SEPARATOR;
     return key.find(dualModePrefix) == 0;
 }
 

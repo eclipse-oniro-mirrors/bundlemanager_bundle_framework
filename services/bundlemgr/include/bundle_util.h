@@ -33,7 +33,9 @@ namespace OHOS {
 namespace AppExecFwk {
 enum class PackageCheckMode : uint8_t {
     INSTALL,
-    ARCHIVE_QUERY
+    ARCHIVE_QUERY,
+    PREINSTALL,
+    LEGACY_INSTALL
 };
 
 enum class DirType : uint8_t {
@@ -65,7 +67,8 @@ public:
      * @param realPaths Indicates the real paths of HAP files.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths);
+    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+        bool rejectOversized = false, PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file is the specific type file.
      * @param fileName Indicates the file path.
@@ -106,6 +109,11 @@ public:
      * @return Returns true if the file size checked successfully; returns false otherwise.
      */
     static bool CheckSystemSize(const std::string &bundlePath, const std::string &diskPath);
+    static bool CheckLargeInstallSpace(int64_t packageSize);
+    static ErrCode GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize);
+    static ErrCode AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize);
+    static bool IsLargeInstallPackage(int64_t packageSize);
+    static ErrCode CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths);
 
     static bool CheckSystemFreeSize(const std::string &path, int64_t size);
 
@@ -123,7 +131,8 @@ public:
      * @return Returns ERR_OK if the hap path obtained successfully; returns errcode otherwise.
      */
     static ErrCode GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-        std::vector<std::string>& hapFileList);
+        std::vector<std::string>& hapFileList, bool rejectOversized = false,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief to obtain the current time.
      * @return Returns current time.
@@ -264,6 +273,18 @@ public:
     static std::string CopyFileToSecurityDir(const std::string &filePath, const DirType &dirType,
         std::vector<std::string> &toDeletePaths, bool rename = false);
     static std::string GetAppInstallPrefix(const std::string &bundleName, bool rename);
+    /**
+     * @brief Build the code path of a user-isolate installed bundle:
+     *        /data/app/el1/bundle/public/<userId>/<bundleName>.
+     *        All user-isolate path joins (install, rollback, exception recovery, uninstall)
+     *        go through this helper; shared-layer paths keep the existing joins.
+     * @param userId Indicates the record owner user id (> 0; DEFAULT_USERID(0) keeps the
+     *               shared layout per the FR-24 0-user exemption and never builds here).
+     * @param bundleName Indicates the bundle name.
+     * @return Returns the code path; returns an empty string for invalid segments so
+     *         callers never operate on a half-built path.
+     */
+    static std::string GetUserBundleCodePath(int32_t userId, const std::string &bundleName);
     static void RestoreAppInstallHaps();
     static void RestoreHaps(const std::string &sourcePath, const std::string &bundleName, const std::string &userId);
     static void DeleteTempDirs(const std::vector<std::string> &tempDirs);
@@ -300,7 +321,8 @@ public:
      */
     static bool DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
         std::vector<std::string> &filePaths,
-        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL);
+        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL,
+        ErrCode *sizeError = nullptr);
     static std::vector<std::string> GetPathsToSetContext(const std::string &bundleName,
         int32_t userId, int32_t appIndex);
     static bool IsExecutableBinaryFile(const std::string &filePath);

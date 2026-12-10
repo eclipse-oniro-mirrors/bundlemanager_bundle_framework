@@ -320,6 +320,15 @@ private:
 
     bool HandleGetEnterpriseCertInfo(MessageParcel &data, MessageParcel &reply);
 
+    bool HandleCreateReconcileCache(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleRemoveReconcileCache(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleParseReconcileCache(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleQueryAllReconcileCache(MessageParcel &data, MessageParcel &reply);
+    bool HandleBatchCreateReconcileCache(MessageParcel &data, MessageParcel &reply);
+
     bool HandleSetEncryptionDir(MessageParcel &data, MessageParcel &reply);
 
     bool HandleDeleteEncryptionKeyId(MessageParcel &data, MessageParcel &reply);

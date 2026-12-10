@@ -2657,6 +2657,14 @@ public:
     {
         return isCompressedPreload_;
     }
+    void SetRecordUserId(int32_t recordUserId)
+    {
+        recordUserId_ = recordUserId;
+    }
+    int32_t GetRecordUserId() const
+    {
+        return recordUserId_;
+    }
     bool isAbilityNameExist(const std::string &moduleName, const std::string &abilityName) const;
     bool GetPluginBundleInfoByName(
         const int32_t userId, const std::string pluginBundleName, PluginBundleInfo &pluginBundleInfo) const;
@@ -2712,6 +2720,10 @@ private:
 
     // Dual-mode: true if installed as secondary-mode different-package app (DB key + dir prefixed).
     bool isDualModeCloneApp_ = false;
+
+    // User-isolate: owner user of this record; INVALID_USERID means a shared-layer record
+    // (states of all installing users aggregated in innerBundleUserInfos_).
+    int32_t recordUserId_ = Constants::INVALID_USERID;
 
     bool isCompressedPreload_ = false;
     BundleStatus bundleStatus_ = BundleStatus::ENABLED;

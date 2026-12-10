@@ -87,6 +87,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     parser.IsNeedToParseResourceInfo(newResourceInfo, resourceInfo);
     std::map<std::string, std::string> labelMap;
     parser.ParseUninstallBundleResource(resourceInfo, labelMap);
+    parser.ParserCloneResourceInfo(appIndex, resourceInfo);
     return true;
 }
 }

@@ -72,7 +72,7 @@ int ExtendResourceManagerHost::OnRemoteRequest(uint32_t code, MessageParcel& dat
         case static_cast<uint32_t>(ExtendResourceManagerInterfaceCode::SET_ALTERNATE_ICON):
             return HandleSetAlternateIcon(data, reply);
         default:
-            APP_LOGW("ExtendResourceManagerHost receive unknown code %{public}d", code);
+            APP_LOGW("ExtendResourceManagerHost receive unknown code %{public}u", code);
             return IPCObjectStub::OnRemoteRequest(code, data, reply, option);
     }
 }

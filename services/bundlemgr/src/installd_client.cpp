@@ -1208,5 +1208,44 @@ ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::
 {
     return CallService(&IInstalld::LinkDedupedSo, bundleName, libraryPath, sha256, resultCode);
 }
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    return CallService(&IInstalld::CreateReconcileCache, param);
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::RemoveReconcileCache, bundleName);
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::ParseReconcileCache, bundleName, std::ref(param));
+}
+
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: no request payload — the walk covers the whole public
+    // directory.
+    return CallService(&IInstalld::QueryAllReconcileCache, std::ref(params));
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: the whole record list travels in one transfer — the
+    // per-record fan-out lives installd-side.
+    return CallService(&IInstalld::BatchCreateReconcileCache, params, std::ref(failedCount));
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

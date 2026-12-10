@@ -37,6 +37,8 @@ public:
     // Lifecycle cleanup
     static void OnBundleUninstalled(const std::string &bundleName);
     static void OnUserRemoved(int32_t userId);
+    static void OnBundleUserRemoved(const std::string &bundleName, int32_t userId);
+    static void OnBundleAppIndexRemoved(const std::string &bundleName, int32_t userId, int32_t appIndex);
     static void SetNeedStop(bool needStop);
     static bool NeedStop();
     static bool ShouldWriteCache(int32_t uid, int32_t userId);

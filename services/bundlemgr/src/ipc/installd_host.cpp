@@ -24,6 +24,7 @@
 #include "bundle_memory_guard.h"
 #include "skills_installer/skills_package_info.h"
 #include "ipc/copy_hap_to_install_path_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "ipc/verify_bin_param.h"
 #include "mem_mgr_client.h"
@@ -368,6 +369,21 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::GET_ENTERPRISE_CERT_INFO):
             result = this->HandleGetEnterpriseCertInfo(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::CREATE_RECONCILE_CACHE):
+            result = this->HandleCreateReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::REMOVE_RECONCILE_CACHE):
+            result = this->HandleRemoveReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::PARSE_RECONCILE_CACHE):
+            result = this->HandleParseReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::QUERY_ALL_RECONCILE_CACHE):
+            result = this->HandleQueryAllReconcileCache(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::BATCH_CREATE_RECONCILE_CACHE):
+            result = this->HandleBatchCreateReconcileCache(data, reply);
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::CREATE_BUNDLE_DATA_DIR_WITH_VECTOR):
             result = this->HandleCreateBundleDataDirWithVector(data, reply);
@@ -1777,6 +1793,104 @@ bool InstalldHost::HandleGetEnterpriseCertInfo(MessageParcel &data, MessageParce
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     if (result == ERR_OK && !reply.WriteParcelable(&certInfo)) {
         LOG_E(BMS_TAG_INSTALLD, "write cert info failed");
+        return false;
+    }
+    return true;
+}
+
+bool InstalldHost::HandleCreateReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::unique_ptr<ReconcileCacheParam> param(data.ReadParcelable<ReconcileCacheParam>());
+    if (param == nullptr) {
+        LOG_E(BMS_TAG_INSTALLD, "readParcelable reconcile cache param failed");
+        WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, ERR_APPEXECFWK_PARCEL_ERROR);
+        return false;
+    }
+    ErrCode result = CreateReconcileCache(*param);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRemoveReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RemoveReconcileCache(bundleName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleParseReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    ReconcileCacheParam param;
+    ErrCode result = ParseReconcileCache(bundleName, param);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    if (result != ERR_OK) {
+        return true;
+    }
+    if (!reply.WriteParcelable(&param)) {
+        LOG_E(BMS_TAG_INSTALLD, "write reconcile cache param failed");
+        return false;
+    }
+    return true;
+}
+
+bool InstalldHost::HandleQueryAllReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    // v13 batch query: no request payload; the reply carries the count and
+    // the record list only when the result is ERR_OK (per-file failures were
+    // skipped inside the walk — they never fail the transfer).
+    std::vector<ReconcileCacheParam> params;
+    ErrCode result = QueryAllReconcileCache(params);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    if (result != ERR_OK) {
+        return true;
+    }
+    if (!reply.WriteInt32(static_cast<int32_t>(params.size()))) {
+        LOG_E(BMS_TAG_INSTALLD, "write reconcile cache count failed");
+        return false;
+    }
+    for (const auto &param : params) {
+        if (!reply.WriteParcelable(&param)) {
+            LOG_E(BMS_TAG_INSTALLD, "write reconcile cache param failed");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool InstalldHost::HandleBatchCreateReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    // v15 batch create: the whole list is read and validated before any
+    // record is processed — a transfer failure rejects the batch with no
+    // partial writes (the per-record fan-out runs installd-side after).
+    int32_t count = 0;
+    if (!data.ReadInt32(count)) {
+        LOG_E(BMS_TAG_INSTALLD, "read reconcile cache count failed");
+        WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, ERR_APPEXECFWK_PARCEL_ERROR);
+        return false;
+    }
+    if (count < 0 || count > MAX_RECONCILE_CACHE_PARCEL_COUNT) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid reconcile cache count %{public}d", count);
+        WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, ERR_APPEXECFWK_PARCEL_ERROR);
+        return false;
+    }
+    std::vector<ReconcileCacheParam> params;
+    params.reserve(static_cast<size_t>(count));
+    for (int32_t i = 0; i < count; ++i) {
+        std::unique_ptr<ReconcileCacheParam> param(data.ReadParcelable<ReconcileCacheParam>());
+        if (param == nullptr) {
+            LOG_E(BMS_TAG_INSTALLD, "readParcelable reconcile cache param failed");
+            WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, ERR_APPEXECFWK_PARCEL_ERROR);
+            return false;
+        }
+        params.push_back(std::move(*param));
+    }
+    int32_t failedCount = 0;
+    ErrCode result = BatchCreateReconcileCache(params, failedCount);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    if (result == ERR_OK && !reply.WriteInt32(failedCount)) {
+        LOG_E(BMS_TAG_INSTALLD, "write reconcile cache failedCount failed");
         return false;
     }
     return true;

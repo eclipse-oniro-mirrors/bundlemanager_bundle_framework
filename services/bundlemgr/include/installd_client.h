@@ -562,6 +562,63 @@ public:
     ErrCode LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
         const std::string &sha256, uint32_t &resultCode);
 
+    /**
+     * @brief Create the shared reconcile cache file for one bundle in the
+     *        installd process (install/update path, atomic replace).
+     * @param param Indicates the bundle-level cache record.
+     * @return Returns ERR_OK on success; returns error code otherwise.
+     */
+    ErrCode CreateReconcileCache(const ReconcileCacheParam &param);
+
+    /**
+     * @brief Remove the reconcile cache file of one bundle from the public
+     *        directory in the installd process (uninstall path, idempotent).
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @return Returns ERR_OK on success; returns error code otherwise.
+     */
+    ErrCode RemoveReconcileCache(const std::string &bundleName);
+
+    /**
+     * @brief Parse the reconcile cache record of one bundle from the public
+     *        directory in the installd process.
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param isExist Output: false when no cache file exists for the bundle.
+     * @param param Output: the parsed bundle-level record (valid when isExist=true).
+     * @return Returns ERR_OK on success (including the no-record case); returns
+     *         error code for param error or IO failure.
+     */
+    ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param);
+
+    /**
+     * @brief Parse every reconcile cache record under the public directory
+     *        in the installd process (v13 batch query) — installd-only
+     *        surface, no BMS relay: the caller runs in the foundation
+     *        process.
+     * @param params Output: all successfully parsed records, deterministic
+     *        ascending bundleName order (per-file failures are skipped in
+     *        the installd walk; a missing/empty directory yields an empty
+     *        list).
+     * @return Returns ERR_OK when the walk completed; returns error code
+     *         for param error or IO failure.
+     */
+    ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params);
+
+    /**
+     * @brief Create the reconcile cache files for the whole settled-device
+     *        record list in one installd transfer (v15 batch create — the
+     *        OTA rebuild path). installd-only surface, no BMS relay: the
+     *        caller runs in the foundation process.
+     * @param params Indicates the bundle-level records to persist (list
+     *        size bounded by the parcel count bound).
+     * @param failedCount Output: how many records failed (per-record
+     *        failures never block the batch — best-effort).
+     * @return Returns ERR_OK when the batch transfer completed; returns
+     *         error code otherwise.
+     */
+    ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount);
+
 private:
     sptr<IInstalld> GetInstalldProxy();
     bool LoadInstalldService();

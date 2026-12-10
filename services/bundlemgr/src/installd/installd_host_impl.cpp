@@ -2191,7 +2191,8 @@ ErrCode InstalldHostImpl::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
 ErrCode InstalldHostImpl::CleanBundleDataDir(const std::string &dataDir,
     const std::string &bundleName, int32_t userId)
 {
-    LOG_D(BMS_TAG_INSTALLD, "InstalldHostImpl::CleanBundleDataDir start");
+    LOG_NOFUNC_I(BMS_TAG_INSTALLD, "CleanBundleDataDir %{public}s begin, %{public}d",
+        bundleName.c_str(), userId);
     if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
         LOG_E(BMS_TAG_INSTALLD, "CleanBundleDataDir %{public}s failed for permission denied", dataDir.c_str());
         return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
@@ -2222,8 +2223,8 @@ ErrCode InstalldHostImpl::CleanBundleDataDir(const std::string &dataDir,
 ErrCode InstalldHostImpl::CleanBundleDataDirByName(const std::string &bundleName, const int userid, const int appIndex,
     const bool isAtomicService)
 {
-    LOG_D(BMS_TAG_INSTALLD,
-        "CleanBundleDataDirByName -n:%{public}s,-u:%{public}d,appIndex:%{public}d,isAtomicService:%{public}d",
+    LOG_I(BMS_TAG_INSTALLD,
+        "CleanBundleDataDirByName %{public}s %{public}d %{public}d %{public}d",
         bundleName.c_str(), userid, appIndex, isAtomicService);
     if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
         LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
@@ -5943,6 +5944,76 @@ ErrCode InstalldHostImpl::LinkDedupedSo(const std::string &bundleName, const std
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
     return InstalldOperator::LinkDedupedSo(libraryPath, sha256, resultCode);
+}
+
+ErrCode InstalldHostImpl::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    // Effective bundle name is accepted: clone/dual-mode prefixed names pass
+    // IsValidBundleName, raw names keep the whitelist charset (no "/" or "..").
+    if (!InstalldOperator::IsValidBundleName(param.bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            param.bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::WriteReconcileCache(param);
+}
+
+ErrCode InstalldHostImpl::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::RemoveReconcileCacheFiles(bundleName);
+}
+
+ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::ParseReconcileCacheFile(bundleName, param);
+}
+
+ErrCode InstalldHostImpl::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: installd-only surface (no BMS relay), so the caller
+    // gate is installd's own foundation-process check — same trusted-caller
+    // contract as the single record parse.
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    return InstalldOperator::QueryAllReconcileCacheFiles(params);
+}
+
+ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: installd-only surface (no BMS relay), so the caller
+    // gate is installd's own foundation-process check — same trusted-caller
+    // contract as the single record write and the batch query.
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    return InstalldOperator::BatchWriteReconcileCache(params, failedCount);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

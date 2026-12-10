@@ -45,7 +45,6 @@ constexpr int32_t CLONE_APP_INDEX_MAX_DEFAULT = 5;
 constexpr int64_t ONE_GB = 1024 * 1024 * 1024;
 constexpr int64_t MAX_HAP_SIZE = ONE_GB * 4;  // 4GB
 constexpr int64_t MAX_PACKAGE_SIZE = ONE_GB * 200;
-constexpr const char* PC_DEVICE_TYPE = "2in1";
 constexpr int32_t PATH_MAX_SIZE = 4096;
 const char FILE_SEPARATOR_CHAR = '/';
 constexpr uint8_t MAX_HAP_NUMBER = 128;
@@ -56,7 +55,7 @@ namespace OHOS {
 namespace AppExecFwk {
 int64_t BundleFileUtil::GetMaxInstallPackageSize()
 {
-    return OHOS::system::GetDeviceType() == PC_DEVICE_TYPE ? MAX_PACKAGE_SIZE : MAX_HAP_SIZE;
+    return MAX_PACKAGE_SIZE;
 }
 
 bool BundleFileUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)

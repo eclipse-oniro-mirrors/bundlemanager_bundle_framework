@@ -1830,6 +1830,9 @@ bool BundleDataMgr::RemoveInnerBundleUserInfo(
     } else {
         bundleStateStorage_->DeleteBundleState(bundleName, userId);
     }
+    // The bundle may stay installed for other users, so only this user's
+    // (bundleName, userId) stats-cache rows are dropped here.
+    BundleStatsCacheMgr::OnBundleUserRemoved(bundleName, userId);
     return true;
 }
 
@@ -6277,13 +6280,22 @@ ErrCode BundleDataMgr::GetInnerBundleInfoByUid(const int32_t uid, InnerBundleInf
 
 // Dual-mode: whether the preinstall record describes a package variant visible in the given
 // mode. A different-package app has two fan-out records (primary + clone) and each record
-// belongs to exactly one mode; MAIN_ONLY/SUB_ONLY apps belong to their own mode only.
+// belongs to exactly one mode; a same-package record with a filterable policy (1/2/3/5/7)
+// follows the persisted policy set: in-set -> visible, out-of-set -> hidden. Mirrors
+// IsUninstallRecordVisible (the visibility contract of the uninstall-record query) and
+// ClassifyDualModeAppsByPolicyNoLock (the visibility classification of installed apps), so the
+// recovery list never offers an entry the query interfaces would hide, and never hides an app
+// the current mode can see (e.g. a MAIN_ONLY app uninstalled in secondary mode while the
+// secondary-mode policy set contains MAIN_ONLY must stay recoverable in secondary mode).
 // - clone record (different-package secondary variant): secondary mode only
 // - different-package primary record: primary mode only
-// - MAIN_ONLY: primary mode only; SUB_ONLY: secondary mode only
-// - other records (same-package / unspecified): visible in both modes
+// - UNSPECIFIED: visible regardless of the policy set
+// - valid policy set: in-set -> visible, out-of-set -> hidden (single-mode policies and other
+//   filterable same-package policies alike, in both modes)
+// - no valid policy set: MAIN_ONLY -> primary mode only; SUB_ONLY -> secondary mode only;
+//   other same-package records -> visible in both modes
 static bool IsPreInstallRecordVisibleInMode(const PreInstallBundleInfo &preInstallBundleInfo,
-    bool isSecondaryMode)
+    bool isSecondaryMode, const std::set<DeviceModeDistributionPolicy> &policySet)
 {
     if (preInstallBundleInfo.IsDualModeCloneApp()) {
         return isSecondaryMode;
@@ -6291,6 +6303,13 @@ static bool IsPreInstallRecordVisibleInMode(const PreInstallBundleInfo &preInsta
     DeviceModeDistributionPolicy policy = preInstallBundleInfo.GetDeviceModeDistributionPolicy();
     if (DualModeHelper::IsDiffPackageCategory(policy)) {
         return !isSecondaryMode;
+    }
+    if (policy == DeviceModeDistributionPolicy::UNSPECIFIED) {
+        return true;
+    }
+    // A valid policy set determines visibility and takes precedence over the mode defaults.
+    if (!policySet.empty()) {
+        return policySet.count(policy) != 0;
     }
     if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
         return !isSecondaryMode;
@@ -6323,6 +6342,27 @@ const std::vector<PreInstallBundleInfo> BundleDataMgr::GetRecoverablePreInstallB
     // so a mode flip mid-loop cannot make per-record decisions inconsistent.
     bool isDualModeDevice = DualModeHelper::IsDualModeDevice();
     bool isSecondaryMode = isDualModeDevice && DualModeHelper::IsSecondaryMode();
+    std::set<DeviceModeDistributionPolicy> policySet;
+    if (isDualModeDevice) {
+        // Snapshot the persisted policy set once — the same visibility source the
+        // query-interface classification (ClassifyDualModeAppsByPolicyNoLock) consults — so the
+        // recovery list matches what the current mode can actually see. A missing or invalid
+        // set leaves policySet empty and IsPreInstallRecordVisibleInMode falls back to the
+        // mode-based defaults. Read outside bundleInfoMutex_ (the switch-path precedent for
+        // bms_param access; see InitDualModeDefaultPoliciesNoLock).
+        auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+        std::string policiesStr;
+        if (bmsParam != nullptr && bmsParam->GetBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, policiesStr)) {
+            if (!DualModeHelper::ParsePersistedPolicies(policiesStr, policySet)) {
+                // Truncated preview only (same rule as ClassifyDualModeAppsByPolicyNoLock): the
+                // persisted value may be corrupted or arbitrarily long.
+                APP_LOGE_NOFUNC("Dual mode: persisted policies invalid, recoverable query falls"
+                    " back to the mode-based defaults: %{public}s", policiesStr.substr(0, 20).c_str());
+                policySet.clear();
+            }
+        }
+    }
     for (auto preInstallBundleInfo: preInstallBundleInfos) {
         if (!preInstallBundleInfo.IsRemovable()) {
             if ((preInstallBundleInfo.GetBundleType() != BundleType::APP) &&
@@ -6332,9 +6372,11 @@ const std::vector<PreInstallBundleInfo> BundleDataMgr::GetRecoverablePreInstallB
         }
         // Dual-mode: skip records not visible in the current mode — the other mode's variant
         // record of a different-package app (also removes the duplicate entry the two fan-out
-        // records used to produce), MAIN_ONLY in secondary mode and SUB_ONLY in primary mode.
+        // records used to produce), and same-package records whose filterable policy the
+        // current mode's policy set hides (MAIN_ONLY/SUB_ONLY fallback to the mode defaults
+        // when no valid set exists).
         if (isDualModeDevice &&
-            !IsPreInstallRecordVisibleInMode(preInstallBundleInfo, isSecondaryMode)) {
+            !IsPreInstallRecordVisibleInMode(preInstallBundleInfo, isSecondaryMode, policySet)) {
             APP_LOGD("dual mode: -n %{public}s is not visible in current mode, skip recoverable query",
                 preInstallBundleInfo.GetBundleName().c_str());
             continue;
@@ -6645,7 +6687,13 @@ bool BundleDataMgr::GetBundleStats(const std::string &bundleName,
 {
     int32_t uid = Constants::INVALID_UID;
     ResolveStatsCacheUid(bundleName, userId, appIndex, uid);
-    if (ReadStatsCacheOnHit(bundleName, userId, appIndex, statFlag, bundleStats)) {
+    // The read side shares the write-side productivity caliber (uid == userId,
+    // force-scan test mode included): a row is only served for an entry whose
+    // uid the write gate would have admitted, so a failed uid resolution (not
+    // installed and not kept by a keepdata uninstall), a non-productivity uid
+    // or a uid regressed by a version update can never hit the stale cache.
+    if (BundleStatsCacheMgr::ShouldWriteCache(uid, userId) &&
+        ReadStatsCacheOnHit(bundleName, userId, appIndex, statFlag, bundleStats)) {
         return true;
     }
     std::vector<int64_t> scanned;
@@ -6836,29 +6884,10 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
         APP_LOGE("userId %{public}d not exist.", userId);
         return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
     }
-    // Check cached stats for shared-uid apps; cached entries are served
-    // directly, the rest fall through to the Installd scan path.
-    if (BundleStatsCacheMgr::IsCacheEnabled()) {
-        for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
-            BundleStatsCacheData cacheData;
-            if (BundleStatsCacheMgr::GetCachedData(*bundleName, userId, 0, cacheData)
-                && cacheData.bundleStats.size() >= 5
-                && std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
-                    BundleStatsCacheMgr::IsValidDim)) {
-                BundleStorageStats stats;
-                stats.bundleName = *bundleName;
-                stats.bundleStats = cacheData.bundleStats;
-                // The batch path never computes cache size.
-                stats.bundleStats[4] = 0;
-                bundleStatsList.push_back(stats);
-                BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
-                bundleName = bundleNameList.erase(bundleName);
-                continue;
-            }
-            ++bundleName;
-        }
-    }
     {
+        // Validate the install state BEFORE touching the stats cache: a
+        // stale row of an already-uninstalled bundle must never be served
+        // as a cache hit.
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
         for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
             const auto infoItem = bundleInfos_.find(*bundleName);
@@ -6890,10 +6919,39 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
             ++bundleName;
         }
     }
-    // Skip the Installd call when the list was emptied by filtering;
-    // an originally-empty input still goes through (empty-batch rejection).
+    // Skip Installd only when cache hits emptied the list; placeholder-only
+    // or originally-empty input still goes through for error compatibility.
+    bool anyCacheHit = false;
+    if (BundleStatsCacheMgr::IsCacheEnabled()) {
+        for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
+            // The read side shares the write-side productivity caliber
+            // (uid == userId): a row is only served for an entry whose main
+            // uid the write gate would have admitted.
+            auto mainUidIt = mainUidMap.find(*bundleName);
+            BundleStatsCacheData cacheData;
+            if (mainUidIt != mainUidMap.end()
+                && BundleStatsCacheMgr::ShouldWriteCache(mainUidIt->second, userId)
+                && BundleStatsCacheMgr::GetCachedData(*bundleName, userId, 0, cacheData)
+                && cacheData.bundleStats.size() >= 5
+                && std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
+                    BundleStatsCacheMgr::IsValidDim)) {
+                BundleStorageStats stats;
+                stats.bundleName = *bundleName;
+                stats.bundleStats = cacheData.bundleStats;
+                // The batch path never computes cache size.
+                stats.bundleStats[4] = 0;
+                bundleStatsList.push_back(stats);
+                BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
+                bundleName = bundleNameList.erase(bundleName);
+                anyCacheHit = true;
+                continue;
+            }
+            ++bundleName;
+        }
+    }
+    // Skip Installd only when cache hits emptied the list.
     ErrCode ret = ERR_OK;
-    if (!bundleNameList.empty() || bundleNames.empty()) {
+    if (!bundleNameList.empty() || bundleNames.empty() || !anyCacheHit) {
         ret = BatchGetBundleStats(bundleNameList, userId, uidMap, bundleStats);
         if (ret != ERR_OK) {
             APP_LOGE("getStats failed ret: %{public}d", ret);
@@ -7151,7 +7209,10 @@ void BundleDataMgr::FilterCachedEntriesFromBatch(std::vector<int32_t> &uidVec,
     std::vector<std::string> scanNames;
     for (size_t i = 0; i < bundleNamesVec.size(); ++i) {
         const std::string &name = bundleNamesVec[i];
-        if (!name.empty()) {
+        // The read side shares the write-side productivity caliber
+        // (uid == userId): a row is only served for an entry whose uid the
+        // write gate would have admitted.
+        if (!name.empty() && BundleStatsCacheMgr::ShouldWriteCache(uidVec[i], requestUserId)) {
             BundleStatsCacheData cacheData;
             if (BundleStatsCacheMgr::GetCachedData(name, requestUserId, 0, cacheData)
                 && cacheData.bundleStats.size() > 1
@@ -16099,6 +16160,9 @@ ErrCode BundleDataMgr::RemoveCloneBundle(const std::string &bundleName, const in
         APP_LOGE("DeleteShortcutVisibleInfo failed, bundleName: %{public}s, userId: %{public}d, appIndex: %{public}d",
             bundleName.c_str(), userId, appIndex);
     }
+    // The base app and other clones stay installed: drop only this
+    // (bundleName, userId, appIndex) stats-cache row.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 
@@ -16167,6 +16231,9 @@ ErrCode BundleDataMgr::RemoveCliSandboxBundle(const std::string &bundleName, con
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     innerBundleInfo.SetBundleStatus(nowBundleStatus);
+    // The base app stays installed: drop only this (bundleName, userId,
+    // appIndex) stats-cache row of the removed CLI sandbox app.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 
@@ -17441,7 +17508,6 @@ ErrCode BundleDataMgr::GetExtensionSandboxDataDir(const std::string &bundleName,
         APP_LOGW("bundleName is empty");
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
-
     std::string dataDir;
     const auto ret = GetDirByBundleNameAndAppIndex(bundleName, appIndex, dataDir);
     if (ret != ERR_OK) {
@@ -17456,8 +17522,15 @@ ErrCode BundleDataMgr::GetExtensionSandboxDataDir(const std::string &bundleName,
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
     const auto &info = infoItem->second;
-    if (isDualModeCloneIndex && !info.IsDualModeCloneApp()) {
-        return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+    if (isDualModeCloneIndex) {
+        if (!info.IsDualModeCloneApp()) {
+            APP_LOGE("invalid dual-mode clone appIndex=%{public}d code=%{public}d", appIndex,
+                ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX);
+            return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+        }
+        APP_LOGE("extension sandbox dir unavailable for dual-mode clone appIndex=%{public}d code=%{public}d",
+            appIndex, ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST);
+        return ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST;
     }
     return info.GetExtensionSandboxDataDir(extensionName, dataDir, dir);
 }

@@ -1277,6 +1277,17 @@ public:
         return bundleInfos_;
     }
 
+    // dual-mode: counterpart of GetAllInnerBundleInfos over tempBundleInfos_
+    // (the other-mode hidden variants, keyed by the original bundle name).
+    // Empty on non-dual-mode devices (tempBundleInfos_ is never populated
+    // there). Used by the OTA reconcile-cache rebuild walk to cover the other
+    // mode's stock apps.
+    const std::map<std::string, InnerBundleInfo> GetAllTempInnerBundleInfos() const
+    {
+        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        return tempBundleInfos_;
+    }
+
     void DefragMemory();
 
     bool QueryOverlayInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &info);

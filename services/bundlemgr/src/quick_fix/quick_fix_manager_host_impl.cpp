@@ -214,7 +214,8 @@ bool QuickFixManagerHostImpl::IsFileNameValid(const std::string &fileName) const
     if (fileName.find("..") != std::string::npos
         || fileName.find("/") != std::string::npos
         || fileName.find("\\") != std::string::npos
-        || fileName.find("%") != std::string::npos) {
+        || fileName.find("%") != std::string::npos
+        || fileName.find('\0') != std::string::npos) {
         return false;
     }
     return true;

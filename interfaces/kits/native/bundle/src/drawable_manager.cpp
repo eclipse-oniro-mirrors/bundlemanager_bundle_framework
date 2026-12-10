@@ -70,7 +70,7 @@ bool DrawableManager::LoadLibraryNoLock()
 void DrawableManager::UnloadLibrary()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (handle_ == nullptr) {
+    if (handle_ == nullptr || activeDescriptorCount_ != 0) {
         return;
     }
     dlclose(handle_);
@@ -94,6 +94,9 @@ ArkUI_DrawableDescriptor* DrawableManager::CreateDrawableDescriptor(
         return nullptr;
     }
     ArkUI_DrawableDescriptor* descriptor = createFunc_(foreground, foregroundLen, background, backgroundLen);
+    if (descriptor != nullptr) {
+        ++activeDescriptorCount_;
+    }
     ScheduleUnload();
     return descriptor;
 }
@@ -104,10 +107,15 @@ void DrawableManager::DisposeDrawableDescriptor(ArkUI_DrawableDescriptor* descri
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
+    if (activeDescriptorCount_ == 0) {
+        APP_LOGW_NOFUNC("No active drawable descriptor to dispose");
+        return;
+    }
     if (!LoadLibraryNoLock()) {
         return;
     }
     disposeFunc_(descriptor);
+    --activeDescriptorCount_;
     ScheduleUnload();
 }
 

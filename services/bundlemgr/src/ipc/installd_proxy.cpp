@@ -33,6 +33,9 @@ constexpr int16_t MAX_VEC_SIZE = 1000;
 constexpr int16_t MAX_STRING_SIZE = 1024;
 constexpr size_t MAX_PARCEL_CAPACITY_OF_ASHMEM = 1024 * 1024 * 1024; // allow max 1GB data size
 constexpr size_t MAX_IPC_REWDATA_SIZE = 120 * 1024 * 1024; // max ipc raw data size 120MB
+// v13: the batch reconcile-cache record count bound now lives in
+// installd_interface.h (v15 hoist — the host's read-side wire defense shares
+// the same bound); see MAX_RECONCILE_CACHE_PARCEL_COUNT there.
 
 bool GetData(void *&buffer, size_t size, const void *data)
 {
@@ -158,6 +161,7 @@ ErrCode InnerGetVectorFromParcelIntelligent(MessageParcel &reply, std::vector<T>
     MessageParcel tempParcel;
     if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
         LOG_E(BMS_TAG_INSTALLD, "ParseFrom failed");
+        free(buffer);
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ParseVectorFromParcel(tempParcel, parcelableInfos);
@@ -2320,6 +2324,147 @@ ErrCode InstalldProxy::LinkDedupedSo(const std::string &bundleName, const std::s
         // the caller layer keeps the single ERROR of this failure chain
         LOG_W(BMS_TAG_INSTALLD, "read resultCode from reply failed, error is %{public}d",
             ERR_APPEXECFWK_PARCEL_ERROR);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldProxy::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    if (!data.WriteParcelable(&param)) {
+        LOG_E(BMS_TAG_INSTALLD, "WriteParcelable reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::CREATE_RECONCILE_CACHE, data, reply, option);
+}
+
+ErrCode InstalldProxy::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        LOG_E(BMS_TAG_INSTALLD, "bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::REMOVE_RECONCILE_CACHE, data, reply, option);
+}
+
+ErrCode InstalldProxy::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        LOG_E(BMS_TAG_INSTALLD, "bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::PARSE_RECONCILE_CACHE, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed, errCode: %{public}d", ret);
+        return ret;
+    }
+    // TransactInstalldCmd has already consumed the errcode written by the host;
+    // the rest of the reply is the parcelable payload, present only when the
+    // errcode is ERR_OK (v12: NOT_EXIST/PARSE_FAILED/RW_FAILED carry no
+    // payload — the state set is fully encoded in the errcode).
+    std::unique_ptr<ReconcileCacheParam> infoPtr(reply.ReadParcelable<ReconcileCacheParam>());
+    if (infoPtr == nullptr) {
+        LOG_E(BMS_TAG_INSTALLD, "read reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    param = std::move(*infoPtr);
+    return ERR_OK;
+}
+
+ErrCode InstalldProxy::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: no request payload — the walk covers the whole public
+    // directory. The reply carries count + records only when the errcode
+    // (consumed by TransactInstalldCmd) is ERR_OK, mirroring the single
+    // record shape (v12 state-in-errcode).
+    params.clear();
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::QUERY_ALL_RECONCILE_CACHE, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed, errCode: %{public}d", ret);
+        return ret;
+    }
+    int32_t count = 0;
+    if (!reply.ReadInt32(count)) {
+        LOG_E(BMS_TAG_INSTALLD, "read reconcile cache count failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (count < 0 || count > MAX_RECONCILE_CACHE_PARCEL_COUNT) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid reconcile cache count %{public}d", count);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    params.reserve(static_cast<size_t>(count));
+    for (int32_t i = 0; i < count; ++i) {
+        std::unique_ptr<ReconcileCacheParam> infoPtr(reply.ReadParcelable<ReconcileCacheParam>());
+        if (infoPtr == nullptr) {
+            LOG_E(BMS_TAG_INSTALLD, "read reconcile cache param failed");
+            params.clear();
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        params.push_back(std::move(*infoPtr));
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldProxy::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: the whole record list travels to installd in one
+    // transfer — one IPC instead of one per bundle on the OTA rebuild path.
+    // The request carries count + records (count pre-validated here: an
+    // out-of-bound list is invalid caller input, refused before the wire);
+    // the reply carries the failed-entry count only when the errcode
+    // (consumed by TransactInstalldCmd) is ERR_OK, mirroring the batch query.
+    failedCount = 0;
+    int32_t count = static_cast<int32_t>(params.size());
+    if (count < 0 || count > MAX_RECONCILE_CACHE_PARCEL_COUNT) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid reconcile cache count %{public}d", count);
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    if (!data.WriteInt32(count)) {
+        LOG_E(BMS_TAG_INSTALLD, "write reconcile cache count failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    for (const auto &param : params) {
+        if (!data.WriteParcelable(&param)) {
+            LOG_E(BMS_TAG_INSTALLD, "write reconcile cache param failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+    }
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::BATCH_CREATE_RECONCILE_CACHE, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed, errCode: %{public}d", ret);
+        return ret;
+    }
+    if (!reply.ReadInt32(failedCount)) {
+        LOG_E(BMS_TAG_INSTALLD, "read reconcile cache failedCount failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;

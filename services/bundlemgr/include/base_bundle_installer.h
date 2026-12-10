@@ -476,6 +476,17 @@ private:
         const InstallParam &installParam,
         std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes);
     /**
+     * @brief For sideload (developer_id) apps, verify the HAP signing time falls
+     *        within the provision validity period [notBefore, notAfter].
+     * @param bundlePaths Indicates the file paths of all HAP packages.
+     * @param hapVerifyRes Indicates the signature verify results of all haps.
+     * @return Returns ERR_OK if every sideload hap sign time is in validity period;
+     *         returns ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE otherwise.
+     */
+    ErrCode CheckSideloadSignTimeValidity(
+        const std::vector<std::string> &bundlePaths,
+        std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes);
+    /**
      * @brief To parse hap files and to obtain innerBundleInfo of each hap.
      * @param bundlePaths Indicates the file paths of all HAP packages.
      * @param installParam Indicates the install parameters.
@@ -489,7 +500,7 @@ private:
         const InstallParam &installParam,
         const Constants::AppType appType,
         std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes,
-        std::unordered_map<std::string, InnerBundleInfo> &infos);
+        std::unordered_map<std::string, InnerBundleInfo> &infos, bool isLargeInstall = false);
 
     ErrCode CheckShellInstall(std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes);
 
@@ -701,6 +712,15 @@ private:
     void SaveHapPathToRecords(
         bool isPreInstallApp, const std::unordered_map<std::string, InnerBundleInfo> &infos);
     void OnSingletonChange(bool killProcess);
+    /**
+     * @brief Reconcile cache rebuild from the persisted record. Best-effort:
+     *        any failure is logged inside and never changes the main flow
+     *        result. Fan-out (v10, R-16): the record's full user set is
+     *        refreshed — the uninstall-failure rebuild and the module-uninstall
+     *        rebuild share this path; the whole-record / per-user removals are
+     *        carried by the pre-DB delete points instead.
+     */
+    void HandleReconcileCache();
     void RestoreHaps(const std::vector<std::string> &bundlePaths, const InstallParam &installParam);
     bool AllowSingletonChange(const std::string &bundleName);
     void MarkPreInstallState(const std::string &bundleName, bool isUninstalled);
@@ -786,7 +806,10 @@ private:
     void ProcessAOT(const InstallParam &installParam) const;
     void RemoveOldHapIfOTA(const InstallParam &installParam,
         const std::unordered_map<std::string, InnerBundleInfo> &newInfos, const InnerBundleInfo &oldInfo);
-    ErrCode CopyHapsToSecurityDir(const InstallParam &installParam, std::vector<std::string> &bundlePaths);
+    ErrCode PrepareInstallPackages(const std::vector<std::string> &inBundlePaths, const InstallParam &installParam,
+        SharedBundleInstaller &sharedBundleInstaller, std::vector<std::string> &bundlePaths, bool &isLargeInstall);
+    ErrCode CopyHapsToSecurityDir(const InstallParam &installParam, std::vector<std::string> &bundlePaths,
+        bool isLargeInstall = false);
     ErrCode ParseHapPaths(const InstallParam &installParam, const std::vector<std::string> &inBundlePaths,
         std::vector<std::string> &parsedPaths);
     ErrCode PrepareCompressedPreloadPaths(const InstallParam &installParam,
@@ -835,6 +858,7 @@ private:
     ErrCode CheckBundleInBmsExtension(const std::string &bundleName, int32_t userId);
     ErrCode CheckMDMUpdateBundleForSelf(const InstallParam &installParam, InnerBundleInfo &oldInfo,
         const std::unordered_map<std::string, InnerBundleInfo> &newInfos, bool isAppExist);
+    ErrCode CheckDistributionTypeTransition(const InnerBundleInfo &oldInfo, const InnerBundleInfo &newInfo);
     void ExtractResourceFiles(const InnerBundleInfo &info, bool useNewCodeDir, bool useModuleTmp) const;
     void ExtractNPAPIPluginFiles(const std::string &modulePath);
     void RemoveNPAPIPluginDir();

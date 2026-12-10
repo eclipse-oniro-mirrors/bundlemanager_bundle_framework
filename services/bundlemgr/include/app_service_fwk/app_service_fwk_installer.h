@@ -49,6 +49,7 @@ private:
     ErrCode UnInstall(const std::string &bundleName, const std::string &moduleName, InnerBundleInfo &oldInfo);
     void RemoveModuleDataDir(
         const std::string &bundleName, const std::string &moduleName, const InnerBundleInfo &oldInfo);
+    void RemoveCacheForBundle(const InnerBundleInfo &info);
     ErrCode ProcessInstall(
         const std::vector<std::string> &hspPaths, InstallParam &installParam);
     ErrCode CheckAndParseFiles(

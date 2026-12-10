@@ -25,6 +25,7 @@
 #include "app_mgr_client.h"
 #include "exception_util.h"
 #include "app_mgr_interface.h"
+#include "appexecfwk_errors.h"
 #include "aot/aot_handler.h"
 #include "bms_extension_client.h"
 #include "bms_extension_data_mgr.h"
@@ -2117,6 +2118,10 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
             }
             if (cleanCacheSum >= cacheSize) {
                 cleanedSize = cleanCacheSum;
+                APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d "
+                    "%{public}d %{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType),
+                    IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0),
+                    currentUserId);
                 return ERR_OK;
             }
         }
@@ -2128,6 +2133,9 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
         return ERR_BUNDLE_MANAGER_ALL_BUNDLES_ARE_RUNNING;
     }
 
+    APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d %{public}d "
+        "%{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType), IPCSkeleton::GetCallingUid(),
+        IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0), currentUserId);
     return ERR_OK;
 }
 
@@ -2545,6 +2553,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCa
     }
 
     CleanBundleCacheTask(bundleName, cleanCacheCallback, dataMgr, userId, appIndex);
+    APP_LOGI("CleanBundleCacheFilesForSelf %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     return ERR_OK;
 }
 
@@ -2650,6 +2659,8 @@ ErrCode BundleMgrHostImpl::CleanBundlePartialCacheAutomatic(
         APP_LOGW("cleanBundlePartialCacheAutomatic error, beforeCleanedSize = %{public}" PRIu64 ","
             "afterCleanedSize = %{public}" PRIu64, beforeCleanedSize, afterCleanedSize);
     }
+    APP_LOGI_NOFUNC("CleanBundlePartialCacheAutomatic finished %{public}s %{public}d %{public}d %{public}" PRIu64
+        " %{public}" PRIu64, bundleName.c_str(), userId, appIndex, beforeCleanedSize, afterCleanedSize);
     return ret;
 }
 
@@ -2796,8 +2807,7 @@ bool BundleMgrHostImpl::VerifyCleanBundleDataFilesPermission(bool &isCheckDebugA
 bool BundleMgrHostImpl::CleanBundleDataFiles(const std::string &bundleName, const int userId,
     const int appIndex, const int callerUid)
 {
-    APP_LOGD("start CleanBundleDataFiles, bundleName : %{public}s, userId:%{public}d, appIndex:%{public}d",
-        bundleName.c_str(), userId, appIndex);
+    APP_LOGI_NOFUNC("CleanBundleDataFiles %{public}s %{public}d %{public}d", bundleName.c_str(), userId, appIndex);
     int32_t callingUid = callerUid;
     if (callerUid == -1) {
         callingUid =  IPCSkeleton::GetCallingUid();
@@ -4457,13 +4467,14 @@ ErrCode BundleMgrHostImpl::QueryExtensionAbilityInfoOptimal(const Want &want, co
     (void)dataMgr->QueryExtensionAbilityInfos(want, flag, userId, extensionInfos);
     dataMgr->QueryAllCloneExtensionInfos(want, flag, userId, extensionInfos);
     if (extensionInfos.empty()) {
-        LOG_NOFUNC_W(BMS_TAG_QUERY, "QEAIOptimal no valid extension info can be inquired");
+        auto element = want.GetElement();
+        LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal failed %{public}s/%{public}s/%{public}s %{public}d %{public}d",
+            element.GetBundleName().c_str(), element.GetModuleName().c_str(), element.GetAbilityName().c_str(),
+            flag, userId);
         return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
     }
     dataMgr->SortExtensionAbilityInfos(extensionInfos);
     extensionInfo = extensionInfos.front();
-    LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal %{public}s/%{public}s/%{public}s",
-        extensionInfo.bundleName.c_str(), extensionInfo.moduleName.c_str(), extensionInfo.name.c_str());
     return ERR_OK;
 }
 
@@ -5307,7 +5318,11 @@ ErrCode BundleMgrHostImpl::GetBundleInodeCount(const std::string &bundleName, in
             bundleName.c_str(), appIndex, userId);
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
-    if (ReadInodeCacheOnHit(bundleName, userId, appIndex, inodeCount)) {
+    // The inode cache read shares the write-side productivity caliber
+    // (uid == userId): a row is only served for an entry whose uid the write
+    // gate would have admitted.
+    if (BundleStatsCacheMgr::ShouldWriteCache(uid, userId) &&
+        ReadInodeCacheOnHit(bundleName, userId, appIndex, inodeCount)) {
         return ERR_OK;
     }
     ErrCode ret = BundleCacheMgr::GetBundleInodeCount(uid, inodeCount, bundleName, userId, appIndex);
@@ -5973,6 +5988,65 @@ ErrCode BundleMgrHostImpl::GetAlternateModuleState(const std::string &bundleName
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     return dataMgr->GetAlternateModuleState(bundleName, moduleName, versionCode, enabled);
+}
+
+ErrCode BundleMgrHostImpl::QueryReconcileCache(const std::string &bundleName, MessageParcel &reply)
+{
+    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED)) {
+        APP_LOGE_NOFUNC("QueryReconcileCache permission denied %{public}d %{public}d",
+            IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        if (!reply.WriteInt32(ERR_BUNDLE_MANAGER_PERMISSION_DENIED)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    // The query is foundation-only: only the foundation process identity
+    // is trusted beyond the permission gate, mirroring the
+    // GetSignatureInfoByBundleName foundation check.
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    if (callingUid != Constants::FOUNDATION_UID) {
+        APP_LOGE_NOFUNC("QueryReconcileCache calling uid %{public}d is not foundation", callingUid);
+        if (!reply.WriteInt32(ERR_BUNDLE_MANAGER_PERMISSION_DENIED)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    APP_LOGD("QueryReconcileCache bundleName: %{public}s", bundleName.c_str());
+    auto installdClient = DelayedSingleton<InstalldClient>::GetInstance();
+    if (installdClient == nullptr) {
+        APP_LOGE("installdClient is nullptr");
+        if (!reply.WriteInt32(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR)) {
+            APP_LOGE("write reconcile cache query reply failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+    ReconcileCacheParam param;
+    // The installd reply errno-merges business codes (parcel_macro.h: codes
+    // >= APPEXECFWK_INSTALLD_ERR_OFFSET carry the errno in the low bits of
+    // the code's reserved range) and the proxy returns the combined code
+    // as-is — floor it back to the pure business code here
+    // (ExtractInstalldBusinessErrCode) so the tool-facing reply carries the
+    // v12 state set exactly. Client-side codes (PARCEL_ERROR,
+    // INSTALLD_SERVICE_ERROR, INSTALLD_SERVICE_DIED) sit below the installd
+    // offset and pass through unchanged.
+    ErrCode result = ExtractInstalldBusinessErrCode(
+        installdClient->ParseReconcileCache(bundleName, param));
+    if (!reply.WriteInt32(result)) {
+        APP_LOGE("write reconcile cache query result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    // v12: the state set is fully encoded in the extracted result code —
+    // ERR_OK carries the record stream, NOT_EXIST is the normal no-record
+    // state (the tool maps it back to the historical {"isExist": false}
+    // output), PARSE_FAILED/RW_FAILED surface the code itself.
+    if (result == ERR_OK && !reply.WriteParcelable(&param)) {
+        APP_LOGE("write reconcile cache param failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return result;
 }
 
 ErrCode BundleMgrHostImpl::GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,
