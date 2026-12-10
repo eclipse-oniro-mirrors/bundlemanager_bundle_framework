@@ -142,12 +142,11 @@ void FillRouterItemCustomData(const nlohmann::json &object, RouterItem &routerIt
             BundleUtil::JSON_MAX_NESTING_DEPTH);
         return;
     }
-    std::string dumpStr;
-    if (!BundleUtil::DumpJsonWithinLimits(customData, dumpStr)) {
+    if (!BundleUtil::IsJsonDumpWithinLength(customData)) {
         APP_LOGE("customData in routerMap profile is too long");
         return;
     }
-    routerItem.customData = std::move(dumpStr);
+    routerItem.customData = customData.dump();
 }
 } // namespace
 

@@ -1585,19 +1585,12 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
     return true;
 }
 
-bool BundleUtil::DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
-    uint64_t maxLength)
+bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
 {
-    dumpStr.clear();
     if (!IsJsonWithinDepthAndSizeLimit(json, JSON_MAX_NESTING_DEPTH, maxLength)) {
         return false;
     }
-    std::string serialized = json.dump();
-    if (serialized.size() > maxLength) {
-        return false;
-    }
-    dumpStr = std::move(serialized);
-    return true;
+    return json.dump().size() <= maxLength;
 }
 
 void BundleUtil::SetBit(const uint8_t pos, uint8_t &num)

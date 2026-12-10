@@ -1290,39 +1290,33 @@ HWTEST_F(BundleUtilTest, IsJsonNestedWithinDepth_0100, TestSize.Level2)
 }
 
 /**
- * @tc.number: DumpJsonWithinLimits_0100
- * @tc.name: test the DumpJsonWithinLimits.
- * @tc.desc: test DumpJsonWithinLimits keeps values within the limit and drops
+ * @tc.number: IsJsonDumpWithinLength_0100
+ * @tc.name: test the IsJsonDumpWithinLength.
+ * @tc.desc: test IsJsonDumpWithinLength accepts values within the limit and rejects
  *           oversized, escape-inflated or over-deep values.
  */
-HWTEST_F(BundleUtilTest, DumpJsonWithinLimits_0100, TestSize.Level2)
+HWTEST_F(BundleUtilTest, IsJsonDumpWithinLength_0100, TestSize.Level2)
 {
-    // normal value: kept and serialized exactly
-    std::string dumpStr;
-    EXPECT_TRUE(BundleUtil::DumpJsonWithinLimits(nlohmann::json::parse(R"({"k":"v"})"), dumpStr));
-    EXPECT_EQ(dumpStr, R"({"k":"v"})");
+    // normal value: within the limit
+    EXPECT_TRUE(BundleUtil::IsJsonDumpWithinLength(nlohmann::json::parse(R"({"k":"v"})")));
 
-    // escape inflation: 682 control chars re-escape to 682 * 6 + 2 = 4094, kept;
-    // 700 control chars dump to 4202 and are dropped
+    // escape inflation: 682 control chars re-escape to 682 * 6 + 2 = 4094, accepted;
+    // 700 control chars dump to 4202 and are rejected
     std::string escaped;
     for (int i = 0; i < 682; ++i) {
         escaped += "\\u0001";
     }
-    std::string dumpInflated;
-    EXPECT_TRUE(BundleUtil::DumpJsonWithinLimits(
-        nlohmann::json::parse("\"" + escaped + "\"", nullptr, false, true), dumpInflated));
-    EXPECT_EQ(dumpInflated.size(), static_cast<size_t>(4094));
+    EXPECT_TRUE(BundleUtil::IsJsonDumpWithinLength(
+        nlohmann::json::parse("\"" + escaped + "\"", nullptr, false, true)));
 
     std::string escapedOver;
     for (int i = 0; i < 700; ++i) {
         escapedOver += "\\u0001";
     }
-    std::string dumpOver;
-    EXPECT_FALSE(BundleUtil::DumpJsonWithinLimits(
-        nlohmann::json::parse("\"" + escapedOver + "\"", nullptr, false, true), dumpOver));
-    EXPECT_TRUE(dumpOver.empty());
+    EXPECT_FALSE(BundleUtil::IsJsonDumpWithinLength(
+        nlohmann::json::parse("\"" + escapedOver + "\"", nullptr, false, true)));
 
-    // over-deep but small value: dropped by the fixed internal depth guard, never dumped
+    // over-deep but small value: rejected by the fixed internal depth guard, never dumped
     std::string deep;
     for (int i = 0; i < 1001; ++i) {
         deep += "[";
@@ -1330,17 +1324,13 @@ HWTEST_F(BundleUtilTest, DumpJsonWithinLimits_0100, TestSize.Level2)
     for (int i = 0; i < 1001; ++i) {
         deep += "]";
     }
-    std::string dumpDeep;
-    EXPECT_FALSE(BundleUtil::DumpJsonWithinLimits(
-        nlohmann::json::parse(deep, nullptr, false, true), dumpDeep));
-    EXPECT_TRUE(dumpDeep.empty());
+    EXPECT_FALSE(BundleUtil::IsJsonDumpWithinLength(
+        nlohmann::json::parse(deep, nullptr, false, true)));
 
     // custom limit: a 10-char string dumps to 12 chars
-    std::string dumpSmall;
-    EXPECT_FALSE(BundleUtil::DumpJsonWithinLimits(
-        nlohmann::json::parse("\"" + std::string(10, 'a') + "\"", nullptr, false, true), dumpSmall, 8));
-    EXPECT_TRUE(BundleUtil::DumpJsonWithinLimits(
-        nlohmann::json::parse("\"" + std::string(10, 'a') + "\"", nullptr, false, true), dumpSmall, 12));
-    EXPECT_EQ(dumpSmall.size(), static_cast<size_t>(12));
+    EXPECT_FALSE(BundleUtil::IsJsonDumpWithinLength(
+        nlohmann::json::parse("\"" + std::string(10, 'a') + "\"", nullptr, false, true), 8));
+    EXPECT_TRUE(BundleUtil::IsJsonDumpWithinLength(
+        nlohmann::json::parse("\"" + std::string(10, 'a') + "\"", nullptr, false, true), 12));
 }
 } // OHOS

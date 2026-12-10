@@ -289,20 +289,17 @@ public:
     static bool IsJsonNestedWithinDepth(const nlohmann::json &json,
         uint32_t maxDepth = JSON_MAX_NESTING_DEPTH);
     /**
-     * @brief Serialize the json when its serialized length is within maxLength.
+     * @brief Check whether the serialized length of the json is within maxLength.
      *        dump() recurses per nesting level and re-escapes control characters
      *        (each inflates to 6 bytes), so an iterative lower-bound pre-check
-     *        rejects oversized input before dump() runs and the exact length is
-     *        verified after dump(); a fixed internal nesting cap guards the
-     *        recursive dump() against stack overflow (depth policy belongs to
-     *        IsJsonNestedWithinDepth).
-     * @param json Indicates the json value to serialize.
-     * @param dumpStr Indicates the serialized string when within limits.
+     *        with a fixed internal nesting cap rejects oversized or over-deep
+     *        input before dump() runs; the exact length is verified after dump().
+     * @param json Indicates the json value to check.
      * @param maxLength Indicates the max serialized length allowed.
-     * @return Returns true if within limits and dumpStr holds the serialization;
-     *         returns false otherwise (dumpStr is empty).
+     * @return Returns true if the serialized length is within maxLength; returns
+     *         false otherwise.
      */
-    static bool DumpJsonWithinLimits(const nlohmann::json &json, std::string &dumpStr,
+    static bool IsJsonDumpWithinLength(const nlohmann::json &json,
         uint64_t maxLength = JSON_MAX_DUMP_LENGTH);
     static std::vector<std::string> FileTypeNormalize(const std::string &fileType);
     static std::string Sha256File(const std::string& filePath);
