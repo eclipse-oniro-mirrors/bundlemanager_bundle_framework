@@ -202,6 +202,7 @@ constexpr const char* URI_SEPARATOR = "://";
 
 // ipc
 constexpr int32_t CAPACITY_SIZE = 1 * 1024 * 1000; // 1M
+constexpr int32_t BUNDLE_BACKUP_CAPACITY = 128 * 1024 * 1024; // 128M
 constexpr int32_t MAX_PARCEL_CAPACITY = 128 * 1024 * 1024; // 128M
 
 // permission

@@ -78,11 +78,11 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
         APP_LOGE("Backup enterprise resign certs failed, err is %{public}d", certRet);
     }
     jsonObject[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = certs;
-    // Total-size pre-check against the CAPACITY_SIZE limit enforced by LoadFromFile on
+    // Total-size pre-check against the BUNDLE_BACKUP_CAPACITY limit enforced by LoadFromFile on
     // restore; fail fast to avoid a backup that can never be restored.
     ErrCode sizeRet = ERR_OK;
     std::string config = jsonObject.dump();
-    if (config.size() > static_cast<size_t>(Constants::CAPACITY_SIZE)) {
+    if (config.size() > static_cast<size_t>(Constants::BUNDLE_BACKUP_CAPACITY)) {
         APP_LOGE("backup config too large: %{public}zu", config.size());
         sizeRet = ERR_APPEXECFWK_BACKUP_FILE_IO_ERROR;
     }
