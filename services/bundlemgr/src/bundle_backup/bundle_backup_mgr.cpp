@@ -182,10 +182,6 @@ ErrCode BundleBackupMgr::LoadFromFile(int32_t fd, std::string& config)
         APP_LOGE("Fd is not a regular file, mode: 0%{public}o", static_cast<unsigned>(statBuf.st_mode));
         return ERR_APPEXECFWK_BACKUP_FILE_IO_ERROR;
     }
-    if (statBuf.st_size < 0 || statBuf.st_size > static_cast<off_t>(Constants::BUNDLE_BACKUP_CAPACITY)) {
-        APP_LOGE_NOFUNC("config size too large: %{public}lld", static_cast<long long>(statBuf.st_size));
-        return ERR_APPEXECFWK_BACKUP_FILE_IO_ERROR;
-    }
     config.resize(statBuf.st_size);
     if (read(fd, config.data(), statBuf.st_size) != statBuf.st_size) {
         APP_LOGE("Read file failed");
