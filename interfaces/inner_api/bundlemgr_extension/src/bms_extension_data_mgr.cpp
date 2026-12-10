@@ -173,6 +173,22 @@ ErrCode BmsExtensionDataMgr::QueryAbilityInfosWithFlag(const Want &want, int32_t
     return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
 }
 
+ErrCode BmsExtensionDataMgr::QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+    std::vector<ExtensionAbilityInfo> &extensionInfos)
+{
+    if ((Init() == ERR_OK) && handler_) {
+        auto bundleMgrExtPtr =
+            BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+        if (bundleMgrExtPtr == nullptr) {
+            LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
+            return ERR_APPEXECFWK_NULL_PTR;
+        }
+        return bundleMgrExtPtr->QueryExtensionAbilityInfos(want, flags, userId, extensionInfos);
+    }
+    LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
+    return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
+}
+
 ErrCode BmsExtensionDataMgr::GetBundleInfos(int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId,
     bool isNewVersion)
 {

@@ -28,6 +28,7 @@
 #include "bundle_resource/bundle_resource_info.h"
 #include "code_protect_bundle_info.h"
 #include "bundle_resource/launcher_ability_resource_info.h"
+#include "extension_ability_info.h"
 #include "interfaces/hap_verify.h"
 #include "shortcut_info.h"
 #include "want.h"
@@ -48,6 +49,8 @@ public:
     ErrCode QueryAbilityInfos(const Want &want, int32_t userId, std::vector<AbilityInfo> &abilityInfos);
     ErrCode QueryAbilityInfosWithFlag(const Want &want, int32_t flags, int32_t userId,
         std::vector<AbilityInfo> &abilityInfos, bool isNewVersion = false);
+    ErrCode QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+        std::vector<ExtensionAbilityInfo> &extensionInfos);
     ErrCode GetBundleInfos(int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId,
         bool isNewVersion = false);
     ErrCode GetBundleInfo(const std::string &bundleName, int32_t flags, int32_t userId,

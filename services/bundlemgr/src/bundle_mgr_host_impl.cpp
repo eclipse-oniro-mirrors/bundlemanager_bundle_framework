@@ -140,6 +140,31 @@ const std::vector<int32_t> QUERY_EXPECTED_ERR = {
     ERR_BUNDLE_MANAGER_INVALID_UID,
     ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED,
 };
+
+// QueryExtensionAbilityInfoOptimal receives ExtensionAbilityInfoFlag while the bms-extension stub
+// contract uses GetExtensionAbilityInfoFlag; the two enums carry the same semantics on different bits.
+uint32_t ConvertToGetExtensionAbilityInfoFlag(uint32_t flag)
+{
+    uint32_t convertedFlag =
+        static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_DEFAULT);
+    if ((flag & GET_EXTENSION_INFO_WITH_PERMISSION) != 0) {
+        convertedFlag |= static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_WITH_PERMISSION);
+    }
+    if ((flag & GET_EXTENSION_INFO_WITH_APPLICATION) != 0) {
+        convertedFlag |=
+            static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_WITH_APPLICATION);
+    }
+    if ((flag & GET_EXTENSION_INFO_WITH_METADATA) != 0) {
+        convertedFlag |= static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_WITH_METADATA);
+    }
+    if ((flag & GET_EXTENSION_INFO_WITH_SKILL_URI) != 0) {
+        convertedFlag |= static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_WITH_SKILL_URI);
+    }
+    if ((flag & GET_EXTENSION_INFO_WITH_SKILL) != 0) {
+        convertedFlag |= static_cast<uint32_t>(GetExtensionAbilityInfoFlag::GET_EXTENSION_ABILITY_INFO_WITH_SKILL);
+    }
+    return convertedFlag;
+}
 }
 
 std::shared_mutex g_queryEventMutex;
@@ -4358,6 +4383,16 @@ ErrCode BundleMgrHostImpl::QueryExtensionAbilityInfoOptimal(const Want &want, co
     (void)dataMgr->QueryExtensionAbilityInfos(want, flag, userId, extensionInfos);
     dataMgr->QueryAllCloneExtensionInfos(want, flag, userId, extensionInfos);
     if (extensionInfos.empty()) {
+        LOG_I(BMS_TAG_QUERY, "QEAIOptimal no local result, fallback to bms extension");
+        auto bmsExtensionClient = std::make_shared<BmsExtensionClient>();
+        std::vector<ExtensionAbilityInfo> extExtensionInfos;
+        uint32_t extFlags = ConvertToGetExtensionAbilityInfoFlag(static_cast<uint32_t>(flag));
+        if (bmsExtensionClient->QueryExtensionAbilityInfos(want, static_cast<int32_t>(extFlags), userId,
+            extExtensionInfos) == ERR_OK) {
+            extensionInfos = std::move(extExtensionInfos);
+        }
+    }
+    if (extensionInfos.empty()) {
         auto element = want.GetElement();
         LOG_NOFUNC_I(BMS_TAG_QUERY, "QEAIOptimal failed %{public}s/%{public}s/%{public}s %{public}d %{public}d",
             element.GetBundleName().c_str(), element.GetModuleName().c_str(), element.GetAbilityName().c_str(),
@@ -7746,11 +7781,22 @@ ErrCode BundleMgrHostImpl::QueryCloneExtensionAbilityInfoWithAppIndex(const Elem
     Want want;
     want.SetElement(element);
     ErrCode ret = dataMgr->ExplicitQueryExtensionInfoV9(want, flags, userId, extensionAbilityInfo, appIndex);
-    if (ret != ERR_OK) {
-        LOG_D(BMS_TAG_QUERY, "explicit queryExtensionInfo error");
-        return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
+    if (ret == ERR_OK) {
+        return ERR_OK;
     }
-    return ERR_OK;
+    LOG_I(BMS_TAG_QUERY, "explicit queryExtensionInfo miss, fallback to bms extension");
+    auto bmsExtensionClient = std::make_shared<BmsExtensionClient>();
+    std::vector<ExtensionAbilityInfo> extExtensionInfos;
+    if (bmsExtensionClient->QueryExtensionAbilityInfos(want, flags, userId, extExtensionInfos) == ERR_OK) {
+        for (const auto &extInfo : extExtensionInfos) {
+            if (extInfo.appIndex == appIndex) {
+                extensionAbilityInfo = extInfo;
+                return ERR_OK;
+            }
+        }
+    }
+    LOG_D(BMS_TAG_QUERY, "explicit queryExtensionInfo error");
+    return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
 }
 
 ErrCode BundleMgrHostImpl::GetSignatureInfoByBundleName(const std::string &bundleName, SignatureInfo &signatureInfo)
