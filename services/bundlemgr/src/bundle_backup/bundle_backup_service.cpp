@@ -40,7 +40,7 @@ BundleBackupService::~BundleBackupService() {}
 ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
 {
     // Segments run independently under one snapshot; the first failure in
-    // shortcut -> cert -> size order is returned as-is (the caller only checks OK/fail).
+    // shortcut -> cert order is returned as-is (the caller only checks OK/fail).
     // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
     jsonObject = nlohmann::json::object();
@@ -78,15 +78,7 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
         APP_LOGE("Backup enterprise resign certs failed, err is %{public}d", certRet);
     }
     jsonObject[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = certs;
-    // Total-size pre-check against the CAPACITY_SIZE limit enforced by LoadFromFile on
-    // restore; fail fast to avoid a backup that can never be restored.
-    ErrCode sizeRet = ERR_OK;
-    std::string config = jsonObject.dump();
-    if (config.size() > static_cast<size_t>(Constants::CAPACITY_SIZE)) {
-        APP_LOGE("backup config too large: %{public}zu", config.size());
-        sizeRet = ERR_APPEXECFWK_BACKUP_FILE_IO_ERROR;
-    }
-    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : sizeRet);
+    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
     APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
         shortcutRet, certRet, backupRet);
     return backupRet;
