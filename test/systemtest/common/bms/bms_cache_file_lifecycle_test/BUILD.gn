@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+import("//build/test.gni")
+import("../../../../../appexecfwk.gni")
+
+module_output_path = "bundle_framework/bundle_framework"
+
+# Reconcile cache file lifecycle systemtest (TASK-4): installs a real hap on
+# the device and verifies the on-device cache artifacts under
+# /data/service/el1/public/bms/bundle_cache/public/ (v11: the single shared
+# copy per bundle, no user dimension) through the embedded
+# read-only parser (reconcile_cache_parser), comparing every field with the
+# System API BundleInfo; also covers the permission bits, the EACCES probes
+# from a dropped-privilege uid and the kill-installs interruption case.
+ohos_systemtest("BmsCacheFileLifecycleTest") {
+  sanitize = {
+    cfi = true
+    cfi_cross_dso = true
+    debug = false
+  }
+  module_out_path = module_output_path
+
+  sources = [
+    "bms_cache_file_lifecycle_test.cpp",
+    "reconcile_cache_parser.cpp",
+  ]
+  cflags = []
+  if (target_cpu == "arm") {
+    cflags += [ "-DBINDER_IPC_32BIT" ]
+  }
+  deps = [
+    "${base_path}:appexecfwk_base",
+    "${bundle_framework_path}/test/sceneProject/systemtest/bundle_hsp/hsp_A/feature1:hspASystemtestFeature1",
+    "${bundle_framework_path}/test/sceneProject/systemtest/ohos_test:copy_ohos_test",
+    "${bundle_framework_path}/test/sceneProject/systemtest/stThirdBundle/bmsThirdBundle1:stbmsThirdBundle1",
+    "${common_path}:libappexecfwk_common",
+    "${core_path}:appexecfwk_core",
+  ]
+
+  defines = [ "APP_LOG_TAG = \"BundleMgrTool\"" ]
+
+  external_deps = [
+    "ability_base:want",
+    "c_utils:utils",
+    "googletest:gtest_main",
+    "hilog:libhilog",
+    "ipc:ipc_core",
+    "samgr:samgr_proxy",
+  ]
+}
+
+group("systemtest") {
+  testonly = true
+
+  deps = [ ":BmsCacheFileLifecycleTest" ]
+}

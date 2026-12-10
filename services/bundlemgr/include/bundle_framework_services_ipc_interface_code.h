@@ -152,6 +152,8 @@ enum class InstalldInterfaceCode : uint32_t {
     CREATE_RECONCILE_CACHE = 146,
     REMOVE_RECONCILE_CACHE = 147,
     PARSE_RECONCILE_CACHE = 148,
+    QUERY_ALL_RECONCILE_CACHE = 149,
+    BATCH_CREATE_RECONCILE_CACHE = 150,
 };
 
 } // namespace AppExecFwk

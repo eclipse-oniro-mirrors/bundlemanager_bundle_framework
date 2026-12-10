@@ -129,7 +129,8 @@ constexpr const char* EXTENSION_DIR = "+extension-";
 constexpr const char* FILE_SEPARATOR_LINE = "-";
 constexpr const char* FILE_SEPARATOR_PLUS = "+";
 constexpr const char* BUNDLE_MANAGER_SERVICE_PATH = "/data/service/el1/public/bms/bundle_manager_service";
-// Root dir of per-user reconcile cache; runtime path is "<root>/<userId>" (both levels 0700).
+// Root dir of the reconcile cache; runtime layout is "<root>/public/<bundleName>.cache"
+// (v11: one shared copy per bundle, no per-user dimension; both levels 0700).
 constexpr const char* BUNDLE_RECONCILE_CACHE_ROOT_DIR = "/data/service/el1/public/bms/bundle_cache";
 constexpr const char* RECONCILE_CACHE_FILE_SUFFIX = ".cache";
 constexpr const char* RECONCILE_CACHE_TMP_SUFFIX = ".tmp";

@@ -32,6 +32,7 @@
 #include "installd_client.h"
 #include "ipc_skeleton.h"
 #include "perf_profile.h"
+#include "reconcile_cache_helper.h"
 #include "share_file_helper.h"
 #include "scope_guard.h"
 
@@ -366,8 +367,24 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
             bundleName.c_str(), spmCommitRet);
         return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
     }
+    // Reconcile cache (v10, ADR-13/INV-8): refresh the single shared cache
+    // record BEFORE the user record lands in the DB below. Adding a user
+    // leaves the bundle-level record content unchanged, so this is a
+    // same-name atomic replace of the one shared copy (v11). Best-effort
+    // (INV-3): a write failure only logs, never changes the install result.
+    // v13 (R-1): stage the new user into the in-flight info first — the
+    // record's user set is derived from this map, so the write must see the
+    // post-add state (the record mirrors the final DB state, the same
+    // contract as MarkInstallFinish's in-flight info).
+    info.AddInnerBundleUserInfo(newUserInfo);
+    ReconcileCacheHelper::CreateCache(info);
     result = dataMgr_->AddInnerBundleUserInfo(bundleName, newUserInfo);
     if (result != ERR_OK) {
+        // Reconcile cache (v10, R-15): drop the pre-written cache BEFORE the
+        // armed user-record rollback removes the new user's record at scope
+        // exit (delete-then-rollback, no rebuild; the record is a single
+        // shared copy, v11). Best-effort (INV-3).
+        ReconcileCacheHelper::RemoveCache(info);
         // The session is already committed but the DB write failed: the explicit
         // undo below owns the deletion — dismiss the guard so it does not issue
         // a second DeleteIdentity for the same (already deleted) identity.

@@ -82,5 +82,38 @@ HWTEST_F(BmsCacheFilePermissionTest, ReconcileCachePermission_0300, Function | S
     EXPECT_EQ(hostImpl->ParseReconcileCache(TEST_BUNDLE_NAME, param),
         ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
 }
-}  // namespace OHOS
 
+/**
+ * @tc.number: ReconcileCachePermission_0400
+ * @tc.name: batch query refuses non-foundation callers
+ * @tc.desc: 1. QueryAllReconcileCache returns PERMISSION_DENIED before the
+ *              cache directory is walked (v13: the installd-only batch
+ *              surface shares the trusted-caller contract)
+ */
+HWTEST_F(BmsCacheFilePermissionTest, ReconcileCachePermission_0400, Function | SmallTest | Level1)
+{
+    sptr<InstalldHostImpl> hostImpl = sptr<InstalldHostImpl>(new InstalldHostImpl());
+    ASSERT_NE(hostImpl, nullptr);
+    std::vector<ReconcileCacheParam> params;
+    EXPECT_EQ(hostImpl->QueryAllReconcileCache(params),
+        ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: ReconcileCachePermission_0500
+ * @tc.name: batch create refuses non-foundation callers
+ * @tc.desc: 1. BatchCreateReconcileCache returns PERMISSION_DENIED before any
+ *              record is processed (v15: the batch create surface shares the
+ *              trusted-caller contract with the single-record and batch
+ *              query entries)
+ */
+HWTEST_F(BmsCacheFilePermissionTest, ReconcileCachePermission_0500, Function | SmallTest | Level1)
+{
+    sptr<InstalldHostImpl> hostImpl = sptr<InstalldHostImpl>(new InstalldHostImpl());
+    ASSERT_NE(hostImpl, nullptr);
+    std::vector<ReconcileCacheParam> params;
+    int32_t failedCount = 0;
+    EXPECT_EQ(hostImpl->BatchCreateReconcileCache(params, failedCount),
+        ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+}  // namespace OHOS

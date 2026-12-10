@@ -712,6 +712,15 @@ private:
     void SaveHapPathToRecords(
         bool isPreInstallApp, const std::unordered_map<std::string, InnerBundleInfo> &infos);
     void OnSingletonChange(bool killProcess);
+    /**
+     * @brief Reconcile cache rebuild from the persisted record. Best-effort:
+     *        any failure is logged inside and never changes the main flow
+     *        result. Fan-out (v10, R-16): the record's full user set is
+     *        refreshed — the uninstall-failure rebuild and the module-uninstall
+     *        rebuild share this path; the whole-record / per-user removals are
+     *        carried by the pre-DB delete points instead.
+     */
+    void HandleReconcileCache();
     void RestoreHaps(const std::vector<std::string> &bundlePaths, const InstallParam &installParam);
     bool AllowSingletonChange(const std::string &bundleName);
     void MarkPreInstallState(const std::string &bundleName, bool isUninstalled);

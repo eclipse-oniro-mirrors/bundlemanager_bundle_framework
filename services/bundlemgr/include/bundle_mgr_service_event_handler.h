@@ -53,6 +53,11 @@ enum OTAFlag : uint32_t {
     CHECK_ELDIR = 0x00000001,
     UPDATE_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST = 0x00000004,
     CHECK_LOG_DIR = 0x00000010,
+    // Free low bit: no OTAFlag member has ever used it across the full git
+    // history, and unlike the top bit its decimal value stays <= INT32_MAX
+    // so the existing signed parsing in CheckOtaFlag/UpdateOtaFlag carries
+    // it without change.
+    REBUILD_RECONCILE_CACHE = 0x00000020,
     CHECK_FILE_MANAGER_DIR = 0x00000100,
     CHECK_SHADER_CAHCE_DIR = 0x00000200,  // deprecated: no longer used
     CHECK_PREINSTALL_DATA = 0x00000400,
@@ -941,6 +946,8 @@ private:
     bool ProcessIdleInfo();
     void ProcessDeleteResourceSlaveDb();
     void ProcessMigrateUninstallBundleResource();
+    void ProcessReconcileCacheForOTA();
+    static void InnerProcessReconcileCacheForOTA();
     static bool GetBundleNameAndUserIdFromPath(const std::string &path, std::vector<int32_t> &userIds,
         std::string &bundleName);
     void LoadPreInstallWhiteList();

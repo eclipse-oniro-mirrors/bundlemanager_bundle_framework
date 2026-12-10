@@ -64,6 +64,7 @@
 #include "hitrace_meter.h"
 #include "bundle_service_constants.h"
 #include "installd_client.h"
+#include "reconcile_cache_helper.h"
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
 #include "ipc/install_hnp_param.h"
@@ -818,6 +819,14 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
                 appSkillNotifyUserId_);
         }
     }
+    if (result != ERR_OK) {
+        // Reconcile cache (v10, R-15): the uninstall failed and the DB record
+        // was restored — rebuild the cache from the restored record (fan-out
+        // over its user set) so the terminal state stays consistent. The
+        // success-path removals are carried by the pre-DB delete points
+        // (RemoveBundle / RemoveBundleUserData). Best-effort (INV-3).
+        HandleReconcileCache();
+    }
     NotifyBundleCallback(NotifyType::UNINSTALL_BUNDLE, uid);
     SendBundleSystemEvent(bundleName, BundleEventType::UNINSTALL, installParam, sysEventInfo_.preBundleScene, result);
     PerfProfile::GetInstance().SetBundleUninstallEndTime(GetTickCount());
@@ -930,7 +939,20 @@ ErrCode BaseBundleInstaller::UninstallBundleByUninstallParam(const UninstallPara
         return ERR_APPEXECFWK_UNINSTALL_SHARE_APP_LIBRARY_IS_NOT_EXIST;
     }
     std::string uninstallDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
-    return UninstallHspAndBundle(info, versionCode, uninstallDir);
+    ret = UninstallHspAndBundle(info, versionCode, uninstallDir);
+    if (ret == ERR_OK && isBundleExist_) {
+        // Reconcile cache (v10, ADR-13): single-version uninstall keeps the
+        // record alive with the remaining versions — rebuild from the
+        // post-removal state. The whole-package removal is carried by the
+        // pre-DB delete inside UninstallHspBundle. This chain is HSP-only
+        // (CheckUninstallInnerBundleInfo gates on BundleType::SHARED); the
+        // SHARED record carries the empty user set (v14 — no user
+        // dimension). Best-effort (INV-3).
+        InitDualModeBundleName(info);
+        userId_ = Constants::DEFAULT_USERID;
+        HandleReconcileCache();
+    }
+    return ret;
 }
 
 ErrCode BaseBundleInstaller::UninstallHspBundle(std::string &uninstallDir, const std::string &bundleName)
@@ -951,6 +973,11 @@ ErrCode BaseBundleInstaller::UninstallHspBundle(std::string &uninstallDir, const
         LOG_E(BMS_TAG_INSTALLER, "delete dir %{public}s failed", uninstallDir.c_str());
         return errCode;
     }
+    // Reconcile cache (v10, ADR-13/R-15): whole-HSP uninstall — drop the cache
+    // BEFORE the DB record removal below. This chain is HSP-only
+    // (BundleType::SHARED): the record is a single shared copy under the
+    // public cache directory (v11, no user dimension). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(bundleName);
     if (!dataMgr_->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_SUCCESS)) {
         LOG_E(BMS_TAG_INSTALLER, "update uninstall success failed");
         return ERR_APPEXECFWK_UPDATE_BUNDLE_INSTALL_STATUS_ERROR;
@@ -993,6 +1020,12 @@ ErrCode BaseBundleInstaller::UninstallHspVersion(std::string &uninstallDir, int3
     } else {
         AOTHandler::DeleteHostPrivateSharedHspAOT(info.GetBundleName(), static_cast<uint32_t>(versionCode));
     }
+    // Reconcile cache (v10, ADR-13/R-15): single-version uninstall keeps the
+    // record alive with the remaining versions — drop the cache BEFORE the
+    // module-level DB removal below; the wrapper tail rebuilds from the
+    // post-removal state. HSP-only chain: single shared copy under the
+    // public cache directory (v11, no user dimension). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName(info));
     if (!dataMgr_->RemoveHspModuleByVersionCode(versionCode, info)) {
         LOG_E(BMS_TAG_INSTALLER, "remove hsp module by versionCode failed");
         return ERR_APPEXECFWK_RMV_HSP_BY_VERSION_ERROR;
@@ -1017,6 +1050,11 @@ ErrCode BaseBundleInstaller::UninstallHspAndBundle(InnerBundleInfo &info, int32_
     if ((versionCodes.size() > SINGLE_HSP_VERSION && versionCode == Constants::ALL_VERSIONCODE) ||
         versionCodes.size() == SINGLE_HSP_VERSION) {
         ErrCode ret = UninstallHspBundle(uninstallDir, info.GetBundleName());
+        if (ret == ERR_OK) {
+            // Whole-package uninstall removed the bundle record: the F-01 cache
+            // hook reads this state to remove the reconcile cache (ADR-9).
+            isBundleExist_ = false;
+        }
         SendBundleSystemEvent(info.GetBundleName(), BundleEventType::UNINSTALL, installParam,
             sysEventInfo_.preBundleScene, ret);
         return ret;
@@ -1024,6 +1062,11 @@ ErrCode BaseBundleInstaller::UninstallHspAndBundle(InnerBundleInfo &info, int32_
     uninstallDir += std::string(ServiceConstants::PATH_SEPARATOR) +
         HSP_VERSION_PREFIX + std::to_string(versionCode);
     ret = UninstallHspVersion(uninstallDir, versionCode, info);
+    if (ret == ERR_OK) {
+        // Single-version uninstall keeps the record alive with the remaining
+        // versions: the F-01 cache hook rebuilds from the post-removal state (ADR-9).
+        isBundleExist_ = true;
+    }
     SendBundleSystemEvent(info.GetBundleName(), BundleEventType::UNINSTALL, installParam,
         sysEventInfo_.preBundleScene, ret);
     return ret;
@@ -1098,6 +1141,14 @@ ErrCode BaseBundleInstaller::UninstallBundle(
             (void)NotifyAppSkillStatus(appSkillNotifyBundleName_, oldAppSkillNotifyItems_, newAppSkillNotifyItems_,
                 appSkillNotifyUserId_);
         }
+    }
+    if (result == ERR_OK && isBundleExist_) {
+        // Reconcile cache (v10, ADR-13): module uninstall keeps the record
+        // alive with the remaining modules — rebuild from the post-removal
+        // state (fan-out over the record's user set, R-16). The whole-record
+        // removal (last module / only user) is carried by the pre-DB deletes
+        // inside RemoveBundle / RemoveBundleUserData. Best-effort (INV-3).
+        HandleReconcileCache();
     }
 
     SendBundleSystemEvent(bundleName, BundleEventType::UNINSTALL, installParam, sysEventInfo_.preBundleScene, result);
@@ -2618,6 +2669,11 @@ void BaseBundleInstaller::RollBack(const std::unordered_map<std::string, InnerBu
         }
         bool isKeepData = dataMgr_->GetUninstallBundleInfoWithUserAndAppIndex(GetEffectiveBundleName(), userId_,
             Constants::INITIAL_APP_INDEX);
+        // Reconcile cache (v10, R-15): drop the cache this attempt pre-wrote
+        // (MarkInstallFinish) BEFORE the DB rollback below removes the fresh
+        // record — install-failure rollback is delete-then-rollback, no
+        // rebuild. Single shared copy (v11); best-effort (INV-3).
+        ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName());
         RemoveBundleAndDataDir(newInfos.begin()->second, isKeepData);
         isKeepTokenId_ = oldInfo.HasKeepTokenIdMetadata();
         if (!isKeepData) {
@@ -2730,6 +2786,16 @@ void BaseBundleInstaller::RollBack(const std::unordered_map<std::string, InnerBu
 
 void BaseBundleInstaller::RollBack(const InnerBundleInfo &info, InnerBundleInfo &oldInfo)
 {
+    // Reconcile cache (v12, R-15): update-failure rollback — restore the
+    // bundle's single shared cache record from the pre-update info BEFORE
+    // the DB rollback below restores the old record (INV-8: the cache-side
+    // action precedes the DB-side action; the atomic same-name replace is
+    // the rollback mirror of the pre-commit write). A failed restore falls
+    // back to removal so the terminal state stays reconcile-repairable — a
+    // stale record of the failed update must not survive. Best-effort
+    // (INV-3). Fresh installs never reach this branch (the map-level
+    // RollBack deletes the record there: nothing older exists to restore).
+    ReconcileCacheHelper::RestoreCache(oldInfo);
     // rollback hap installed
     std::shared_ptr driverInstaller = std::make_shared<DriverInstaller>();
     auto modulePackage = info.GetCurrentModulePackage();
@@ -3421,6 +3487,10 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     (void)DeleteOldArkNativeFile(oldInfo);
     oldInfo.SetInstallMark(effectiveBundleName, modulePackage, InstallExceptionStatus::INSTALL_FINISH);
     LOG_D(BMS_TAG_INSTALLER, "remove module %{public}s in %{public}s ", modulePackage.c_str(), bundleName.c_str());
+    // Reconcile cache (v10, ADR-13/R-15): drop the bundle's single shared
+    // cache record BEFORE the module record removal below — the wrapper tail
+    // rebuilds from the post-removal state. Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(effectiveBundleName);
     if (!dataMgr_->RemoveModuleInfo(bundleName, modulePackage, oldInfo)) {
         LOG_E(BMS_TAG_INSTALLER, "RemoveModuleInfo failed");
         return ERR_APPEXECFWK_RMV_MODULE_ERROR;
@@ -3669,6 +3739,12 @@ ErrCode BaseBundleInstaller::InnerProcessInstallByPreInstallInfo(
             // Dual-mode: reuse the routing truth captured at fetch so the new user's bundle info
             // and data group infos are written to the map the variant actually lives in.
             bool toTempBundle = crossModeFetchTruth_;
+            // Reconcile cache (v10, ADR-13/INV-8): write the cache BEFORE the
+            // record-level DB commit below persists the record with this user
+            // added — the record content is bundle-level, so the single
+            // shared copy (v11) already matches the committed record for
+            // every user. Best-effort (INV-3): a write failure only logs.
+            ReconcileCacheHelper::CreateCache(oldInfo);
             if (!dataMgr_->UpdateInnerBundleInfo(oldInfo, true, toTempBundle)) {
                 if (!dataMgr_->UpdateInnerBundleInfo(oldInfo, true, toTempBundle)) {
                     LOG_W(BMS_TAG_INSTALLER, "save mark failed, -n:%{public}s", bundleName_.c_str());
@@ -3801,6 +3877,11 @@ ErrCode BaseBundleInstaller::RemoveBundle(InnerBundleInfo &info, const InstallPa
     if (!InitDataMgr()) {
         return ERR_APPEXECFWK_NULL_PTR;
     }
+    // Reconcile cache (v10, ADR-13/R-15): whole-record uninstall — drop the
+    // bundle's single shared cache record BEFORE the DB record removal below
+    // deletes it (a crash in between leaves the repairable side: DB record
+    // alive, cache missing). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(effectiveBundleName);
     if (!dataMgr_->UpdateBundleInstallState(effectiveBundleName,
         InstallState::UNINSTALL_SUCCESS, installParam.isKeepData)) {
         LOG_E(BMS_TAG_INSTALLER, "delete inner info failed");
@@ -8401,6 +8482,12 @@ ErrCode BaseBundleInstaller::UninstallLowerVersionFeature(const std::vector<std:
         }
     }
 
+    // Reconcile cache (v10, ADR-13/R-15): the lower-version module removal
+    // below deletes module records from the DB — drop the bundle's single
+    // shared cache record BEFORE the first delete; the flow then continues
+    // to MarkInstallFinish, whose pre-DB write rebuilds the record from the
+    // post-removal state. Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName());
     std::vector<std::string> moduleVec = info.GetModuleNameVec();
     for (const auto &package : moduleVec) {
         if (find(packageVec.begin(), packageVec.end(), package) == packageVec.end()) {
@@ -8818,6 +8905,16 @@ ErrCode BaseBundleInstaller::RemoveBundleUserData(
     accessTokenId_ = innerBundleInfo.GetAccessTokenId(userId_);
     isKeepTokenId_ = innerBundleInfo.HasKeepTokenIdMetadata();
     int32_t uninstalledUid = innerBundleInfo.GetUid(userId_);
+
+    // Reconcile cache (v13, R-17): collapse the record's user set BEFORE the
+    // per-user DB record removal below (the multi-user uninstall path, the
+    // user-deletion chain — it funnels through this same per-user removal —
+    // and the bypass-#2 failure unwind share this point). Other users
+    // remaining: same-name atomic rewrite with the collapsed set; last user
+    // gone: drop the file — a record of a bundle no user has installed must
+    // not survive. Best-effort (INV-3): a failure never changes the removal
+    // result.
+    ReconcileCacheHelper::UpdateCacheOnUserRemoval(innerBundleInfo, userId_);
 
     innerBundleInfo.RemoveInnerBundleUserInfo(userId_);
     if (!dataMgr_->RemoveInnerBundleUserInfo(bundleName, userId_)) {
@@ -11173,6 +11270,15 @@ ErrCode BaseBundleInstaller::MarkInstallFinish(const std::map<std::string, std::
     if (!InitDataMgr()) {
         return ERR_APPEXECFWK_NULL_PTR;
     }
+    // Reconcile cache (v10, ADR-13/INV-8): the cache write precedes the
+    // record-level DB commit below (UpdateInnerBundleInfo record replace for
+    // updates / AddInnerBundleInfo insert for fresh installs). The in-flight
+    // info IS the final record content — the record is bundle-level, so the
+    // single shared copy (v11) covers every installed user; module updates
+    // are included (the ProcessModuleUpdate merge only stages tempInfo_,
+    // this is the real commit point). Best-effort (INV-3): a write failure
+    // only logs; the reconcile walk covers the gap.
+    ReconcileCacheHelper::CreateCache(info);
     if (isAppExist_) {
         // SPM commit BEFORE the bundle info is persisted (agreed ordering):
         // on a commit failure the still-armed rollback path cleans the data
@@ -12468,6 +12574,33 @@ std::string BaseBundleInstaller::GetEffectiveBundleName(const InnerBundleInfo &b
     return bundleInfo.IsDualModeCloneApp()
         ? DualModeHelper::GetDualModeBundleName(bundleInfo.GetBundleName())
         : bundleInfo.GetBundleName();
+}
+
+void BaseBundleInstaller::HandleReconcileCache()
+{
+    // Zero-intrusion guard: without the installer addressing state there is no
+    // record to maintain; the main flow result is never touched here (INV-3).
+    if (bundleName_.empty() || userId_ == Constants::INVALID_USERID) {
+        return;
+    }
+    // The wrapper tails share this rebuild point: the persisted info is the
+    // source of truth for the record fields (bundleName_ holds the storage
+    // key, i.e. the original bundle name).
+    if (!InitDataMgr()) {
+        return;
+    }
+    InnerBundleInfo info;
+    if (!dataMgr_->FetchInnerBundleInfo(bundleName_, info)) {
+        LOG_W(BMS_TAG_INSTALLER, "fetch info for reconcile cache failed, bundleName: %{public}s",
+            bundleName_.c_str());
+        return;
+    }
+    // Shared best-effort write point (build + create + failure logging), same
+    // as the other install hooks. Single shared copy (v11): the fetched
+    // record content is bundle-level, so one write covers every installed
+    // user — the uninstall-failure rebuild and the module-uninstall rebuild
+    // both land here.
+    ReconcileCacheHelper::CreateCache(info);
 }
 
 bool BaseBundleInstaller::IsPreInstallDiffPackage(const std::string &bundleName)

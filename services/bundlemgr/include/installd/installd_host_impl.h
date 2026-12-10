@@ -548,6 +548,11 @@ public:
     virtual ErrCode ParseReconcileCache(const std::string &bundleName,
         ReconcileCacheParam &param) override;
 
+    virtual ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params) override;
+
+    virtual ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount) override;
+
 private:
     /**
      * @brief Query the provision info of an SPM session from the access token service.

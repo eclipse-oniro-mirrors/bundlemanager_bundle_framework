@@ -732,5 +732,41 @@ ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::
     // suite linkable without the dedup knobs of the installer/dedup suites
     return ERR_OK;
 }
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    param = ReconcileCacheParam();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    params.clear();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    failedCount = 0;
+    return ERR_OK;
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

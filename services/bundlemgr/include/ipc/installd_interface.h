@@ -1116,6 +1116,50 @@ public:
     {
         return ERR_OK;
     }
+
+    /**
+     * @brief Parse every reconcile cache record under the public directory
+     *        (v13 batch query) — installd-only surface, no BMS relay: the
+     *        caller is the foundation process (host impl gate).
+     * @param params Output: all successfully parsed records, deterministic
+     *        ascending bundleName order.
+     * @return Returns ERR_OK when the walk completed — per-file failures
+     *         (corrupt or raced-removed records) are skipped and logged, a
+     *         missing or empty directory yields an empty list; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED when the
+     *         directory cannot be read; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for param error.
+     */
+    virtual ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Create the reconcile cache files for a batch of bundles in the
+     *        public directory (v15 batch create — the OTA rebuild passes the
+     *        whole settled-device record list in one transfer instead of one
+     *        IPC per bundle). installd fans the records out onto its worker
+     *        pool; each record is written with exactly the single-record
+     *        semantics (same bundleName stripe lock, tmp+fsync+rename atomic
+     *        replace, format v4 field set). installd-only surface, no BMS
+     *        relay: the caller is the foundation process (host impl gate).
+     * @param params Indicates the bundle-level records to persist; the list
+     *        size must be within the parcel count bound.
+     * @param failedCount Output: how many records failed (per-record
+     *        failures never block the batch — best-effort).
+     * @return Returns ERR_OK when the batch completed (per-record failures
+     *         are carried by failedCount, not by the return code); returns
+     *         ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED when the caller is
+     *         not the foundation process; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for an out-of-bound list
+     *         size; returns parcel error on transfer failure.
+     */
+    virtual ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount)
+    {
+        return ERR_OK;
+    }
 };
 
 #define INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(parcel, token)                        \

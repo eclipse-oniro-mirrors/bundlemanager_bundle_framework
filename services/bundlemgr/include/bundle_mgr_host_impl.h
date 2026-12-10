@@ -1190,6 +1190,17 @@ public:
         int64_t versionCode, bool isEnabled) override;
     ErrCode GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
         int64_t versionCode, bool &enabled) override;
+    /**
+     * @brief Transfers the bundleName reconcile-cache query to installd and writes
+     *        the whole reply stream: Int32(result) + param marshalling (only when
+     *        the result is ERR_OK), mirroring the installd PARSE reply protocol.
+     *        v12: the state set is fully encoded in the result code — the no-record
+     *        state arrives as the installd NOT_EXIST code, parse/IO failures carry
+     *        their own codes; the former isExist bool is retired.
+     * @note The reply parcel is written here because ReconcileCacheParam lives in the
+     *       service-internal ipc layer which is not visible to the host layer declaration.
+     */
+    ErrCode QueryReconcileCache(const std::string &bundleName, MessageParcel &reply) override;
 
     virtual ErrCode GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,
         std::vector<SharedBundleInfo> &sharedBundles) override;
