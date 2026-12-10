@@ -1287,6 +1287,17 @@ HWTEST_F(BundleUtilTest, IsJsonNestedWithinDepth_0100, TestSize.Level2)
     EXPECT_FALSE(BundleUtil::IsJsonNestedWithinDepth(jsonOfDepth(3), 2));
     // scalars are at depth 1
     EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(nlohmann::json("scalar")));
+    // a child always sits one level below its parent, even a scalar leaf:
+    // a one-element array puts the leaf at depth 2
+    EXPECT_FALSE(BundleUtil::IsJsonNestedWithinDepth(nlohmann::json::parse(R"([1])"), 1));
+    // wide-but-flat input stays at depth 2 no matter how many elements it has
+    std::string wide = "[";
+    for (int i = 0; i < 2000; ++i) {
+        wide += (i == 0) ? "1" : ",1";
+    }
+    wide += "]";
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(
+        nlohmann::json::parse(wide, nullptr, false, true), 2));
 }
 
 /**

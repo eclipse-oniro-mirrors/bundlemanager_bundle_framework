@@ -1566,20 +1566,37 @@ std::unordered_map<std::string, std::string> BundleUtil::ParseMapFromJson(const 
 
 bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
 {
-    // node under inspection + its nesting depth (root = 1)
-    std::stack<std::pair<const nlohmann::json *, uint32_t>> nodes;
-    nodes.push(std::make_pair(&json, 1));
-    while (!nodes.empty()) {
-        const nlohmann::json *node = nodes.top().first;
-        uint32_t depth = nodes.top().second;
-        nodes.pop();
-        if (depth > maxDepth) {
+    // the root itself sits at depth 1
+    if (maxDepth == 0) {
+        return false;
+    }
+    if (!json.is_object() && !json.is_array()) {
+        return true;
+    }
+    // one frame per open container (depth + cursor): the explicit stack stays
+    // bounded by the nesting depth instead of the total node count, so
+    // wide-but-flat hostile input cannot grow it unboundedly
+    struct DepthFrame {
+        uint32_t depth;
+        nlohmann::json::const_iterator it;
+        nlohmann::json::const_iterator end;
+    };
+    std::stack<DepthFrame> frames;
+    frames.push({1, json.begin(), json.end()});
+    while (!frames.empty()) {
+        DepthFrame &frame = frames.top();
+        if (frame.it == frame.end) {
+            frames.pop();
+            continue;
+        }
+        const nlohmann::json &child = *frame.it;
+        ++frame.it;
+        // every child sits one level below its parent, even a scalar leaf
+        if (frame.depth + 1 > maxDepth) {
             return false;
         }
-        if (node->is_object() || node->is_array()) {
-            for (auto it = node->begin(); it != node->end(); ++it) {
-                nodes.push(std::make_pair(&(*it), depth + 1));
-            }
+        if (child.is_object() || child.is_array()) {
+            frames.push({frame.depth + 1, child.begin(), child.end()});
         }
     }
     return true;

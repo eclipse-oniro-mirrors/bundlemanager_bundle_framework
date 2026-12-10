@@ -280,8 +280,9 @@ public:
     static constexpr uint64_t JSON_MAX_DUMP_LENGTH = 4096;
     /**
      * @brief Check whether the json nesting depth is within maxDepth (root = 1).
-     *        Iterative (explicit stack): the check itself must not add another
-     *        recursion over hostile input.
+     *        Iterative (one explicit-stack frame per open container): the check
+     *        itself must not add another recursion over hostile input, and the
+     *        stack stays bounded by the nesting depth, not the node count.
      * @param json Indicates the json value to check.
      * @param maxDepth Indicates the max nesting depth allowed.
      * @return Returns true if the nesting depth is within maxDepth; returns false otherwise.
