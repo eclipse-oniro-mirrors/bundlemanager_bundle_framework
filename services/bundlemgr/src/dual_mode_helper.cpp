@@ -23,6 +23,7 @@
 #include "app_log_tag_wrapper.h"
 #include "bundle_constants.h"
 #include "bundle_data_mgr.h"
+#include "bundle_mgr_service.h"
 #include "bundle_service_constants.h"
 #include "inner_bundle_info.h"
 #include "parameters.h"
@@ -354,6 +355,35 @@ std::string DualModeHelper::PoliciesToCsv(const std::set<DeviceModeDistributionP
 bool DualModeHelper::NeedDualModeHandle(DeviceModeDistributionPolicy policy)
 {
     return IsSecondaryMode() && IsDiffPackageCategory(policy);
+}
+
+bool DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy policy)
+{
+    // Cheap gates first: non-dual-mode devices (the vast majority) and non-single-mode
+    // policies skip the RDB read.
+    if (!IsDualModeDevice() || !IsSingleModePolicy(policy)) {
+        return false;
+    }
+    auto bmsPara = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    if (bmsPara == nullptr) {
+        return false;
+    }
+    // The persisted DualModeDeviceModeDistributionPolicies is the CURRENT mode's policy set
+    // (persisted per explicit switch / seeded with the current mode's default at boot, before
+    // the OTA scan installs run), so reading it at install time yields the same membership the
+    // boot policy-driven classification will apply after the next reboot.
+    std::string policiesStr;
+    if (!bmsPara->GetBmsParam(ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY,
+        policiesStr)) {
+        return false;
+    }
+    std::set<DeviceModeDistributionPolicy> policySet;
+    if (!ParsePersistedPolicies(policiesStr, policySet)) {
+        // Missing or corrupted set: not displayed; the caller keeps the cross-mode (hidden)
+        // behavior, consistent with the mode-based boot classification fallback.
+        return false;
+    }
+    return policySet.count(policy) > 0;
 }
 
 std::string DualModeHelper::GetDualModeBundleName(const std::string &bundleName)

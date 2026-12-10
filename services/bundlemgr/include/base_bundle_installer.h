@@ -1058,7 +1058,9 @@ private:
     // only through the caller's mutex (the mode switch is excluded by dualModeSwitchMutex_, and
     // same-name install/uninstall tasks serialize on the same per-bundle mutex).
     void RestoreAdoptedHiddenRecord();
-    // Pure variant-to-map predicate kept as a truth-table documentation and test anchor ONLY.
+    // Variant-to-map predicate kept as a truth-table documentation and test anchor ONLY. For the
+    // single-mode policies the membership in the current mode's persisted policy set decides
+    // (mirrors IsCrossModeInstall), so this predicate is set-driven rather than purely mode-shaped.
     // Production routing must use crossModeFetchTruth_ (captured at fetch): re-deriving the route
     // from the current mode params mid-task can disagree with the map the variant was actually
     // fetched from (see crossModeFetchTruth_ for the full rationale).

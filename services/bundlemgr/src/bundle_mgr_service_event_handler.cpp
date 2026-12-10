@@ -175,6 +175,7 @@ constexpr const char* OTA_SHARED_HSP_TASK = "OTA_SHARED_HSP_TASK";
 constexpr const char* OTA_PREINSTALL_BUNDLE_TASK = "OTA_PREINSTALL_BUNDLE_TASK";
 constexpr const char* OTA_PATCH_BUNDLE_TASK = "OTA_PATCH_BUNDLE_TASK";
 constexpr int64_t SCAN_TIMEOUT_MS = 5 * 60 * 1000;
+constexpr const char* DUAL_BUNDLE_PREFIX = "+clone-10000";
 
 std::set<PreScanInfo> installList_;
 std::set<PreScanInfo> onDemandInstallList_;
@@ -4360,6 +4361,9 @@ void BMSEventHandler::ProcessRebootBundleUninstall()
             if (!bundlePaths.empty() && bundlePaths.front().find(ServiceConstants::DATA_PRELOAD_APP) == 0) {
                 continue;
             }
+            if (bundleName.find(DUAL_BUNDLE_PREFIX) == 0) {
+                continue;
+            }
             LOG_I(BMS_TAG_DEFAULT, "ProcessRebootBundleUninstall OTA uninstall app(%{public}s)", bundleName.c_str());
             InnerBundleInfo innerBundleInfo;
             bool isFactoryCompressed = dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo) &&
@@ -7307,11 +7311,10 @@ void BMSEventHandler::HandleDualModeNewInstall(
     if (!pkgInfo.isDiffPackage) {
         if (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
             pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY) {
-            // MAIN_ONLY/SUB_ONLY package: matching the current mode installs directly; otherwise cross-mode.
-            bool matchCurrentMode =
-                (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && !isCurrentSecondary) ||
-                (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && isCurrentSecondary);
-            if (matchCurrentMode) {
+            // MAIN_ONLY/SUB_ONLY package: the current mode's persisted policy set decides (the
+            // same source as the boot policy-driven classification). The set displays this
+            // policy type -> install directly into bundleInfos_; otherwise cross-mode (hidden).
+            if (DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
                 dualModePolicyForNewMap[bundleName] = pkgInfo.policy;
                 needInstallSysMap[bundleName] = std::make_pair(std::vector<std::string>{scanPathIter}, removable);
                 LOG_I(BMS_TAG_DEFAULT, "dual-mode new install (single-mode, current mode): %{public}s",
@@ -7381,8 +7384,8 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
     // a) same-name-different-package (policies 4/6/8): the other mode's package needs an update with the
     //    opposite-side haps; when that side is not installed (legacy devices upgraded from a build without
     //    the dual-mode mechanism), re-install it unless the user uninstalled it;
-    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the policy does not match the
-    //    current mode, the hidden side also needs a cross-mode update;
+    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the current mode's persisted
+    //    policy set does not display the policy type, the hidden side also needs a cross-mode update;
     // c) IDENTICAL same-name-same-package (3/5/7): one package serves both modes, no counterpart exists,
     //    the current-mode flow handles it; skipped here.
     const bool isDiffPackage = pkgInfo.isDiffPackage;
@@ -7393,11 +7396,10 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
         return;
     }
     const bool singleModeMismatch =
-        isSingleMode &&
-        ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-         (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary));
+        isSingleMode && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy);
     if (isSingleMode && !singleModeMismatch) {
-        // MAIN_ONLY/SUB_ONLY matching the current mode: normal current-mode update, no cross task.
+        // MAIN_ONLY/SUB_ONLY displayed by the current mode's policy set: normal current-mode
+        // update, no cross task.
         return;
     }
     // Cross-mode task haps: the opposite-side list for different-package; for a mismatched single-mode
@@ -7548,13 +7550,13 @@ bool BMSEventHandler::IsSkipNormalOtaFlow(const DualModePackageInfo &pkgInfo)
     if (!DualModeHelper::IsDualModeDevice()) {
         return false;
     }
-    bool isCurrentSecondary = DualModeHelper::IsSecondaryMode();
-    // MAIN_ONLY in secondary mode / SUB_ONLY in primary mode: the current-mode flow does nothing
-    // (their cross-mode install/update is decided separately in HandleDualModeNewInstall /
-    // ProcessDualModeCrossUpdateIfNeeded).
-    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-        (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary)) {
-        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not for current mode");
+    // MAIN_ONLY/SUB_ONLY not displayed by the current mode's persisted policy set: the
+    // current-mode flow does nothing (their cross-mode install/update is decided separately
+    // in HandleDualModeNewInstall / ProcessDualModeCrossUpdateIfNeeded).
+    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY)
+        && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
+        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not displayed in current mode");
         return true;
     }
     return false;

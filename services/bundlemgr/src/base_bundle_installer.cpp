@@ -2978,7 +2978,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     }
 
     if (!UninstallAppControl(oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_)) {
-        if (!isForcedUninstall) {
+        if (!isForcedUninstall && !installParam.GetForceExecuted()) {
             LOG_E(BMS_TAG_INSTALLER, "bundleName: %{public}s is not allow uninstall", bundleName.c_str());
             return ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_UNINSTALL;
         }
@@ -7117,14 +7117,16 @@ bool BaseBundleInstaller::IsCrossModeInstall() const
         bool packageSecondary = (dualModeInstallRole_ == DualModeInstallRole::SECONDARY);
         return packageSecondary != DualModeHelper::IsSecondaryMode();
     }
-    // MAIN_ONLY / SUB_ONLY single-mode apps: target mode != current mode → cross.
+    // MAIN_ONLY / SUB_ONLY single-mode apps: cross-mode storage follows the current mode's
+    // persisted policy set — the same source as the boot policy-driven classification
+    // (ClassifyDualModeAppsByPolicyNoLock hides policies not in the set), so the install
+    // placement survives the next reboot unchanged. The set displays this policy type ->
+    // visible (bundleInfos_); otherwise -> hidden (tempBundleInfos_).
     // resolvedDeviceModeDistributionPolicy_ is set by ResolveDualModePolicy from ERMS.
     DeviceModeDistributionPolicy policy = resolvedDeviceModeDistributionPolicy_;
-    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
-        return DualModeHelper::IsSecondaryMode(); // target main, current secondary → cross
-    }
-    if (policy == DeviceModeDistributionPolicy::SUB_ONLY) {
-        return !DualModeHelper::IsSecondaryMode(); // target secondary, current main → cross
+    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        policy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        return !DualModeHelper::IsPolicyVisibleInCurrentMode(policy);
     }
     return false;
 }
@@ -7195,13 +7197,12 @@ bool BaseBundleInstaller::ComputeToTempBundle(const InnerBundleInfo &oldInfo)
             ? !DualModeHelper::IsSecondaryMode()
             : DualModeHelper::IsSecondaryMode();
     }
-    if (oldPolicy == DeviceModeDistributionPolicy::MAIN_ONLY) {
-        // MAIN_ONLY belongs to primary mode; hide when currently in secondary.
-        return DualModeHelper::IsSecondaryMode();
-    }
-    if (oldPolicy == DeviceModeDistributionPolicy::SUB_ONLY) {
-        // SUB_ONLY belongs to secondary mode; hide when currently in primary.
-        return !DualModeHelper::IsSecondaryMode();
+    if (oldPolicy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        oldPolicy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        // Single-mode: to-temp follows the current mode's persisted policy set (the same
+        // source as IsCrossModeInstall and the boot policy-driven classification), not the
+        // raw mode shape: the set does not display this policy type -> hidden in temp.
+        return !DualModeHelper::IsPolicyVisibleInCurrentMode(oldPolicy);
     }
     return false;
 }
