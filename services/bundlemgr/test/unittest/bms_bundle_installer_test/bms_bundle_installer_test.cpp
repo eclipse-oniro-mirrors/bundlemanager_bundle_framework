@@ -43,6 +43,7 @@
 #include "account_helper.h"
 #include "accesstoken_kit.h"
 #include "app_service_fwk/app_service_fwk_installer.h"
+#include "asset_dl_wrapper.h"
 #include "bundle_constants.h"
 #include "bundle_extractor.h"
 #include "bundle_info.h"
@@ -9494,6 +9495,374 @@ HWTEST_F(BmsBundleInstallerTest, UpdateAppControlAppIdWhenBundleUpdate_0070, Fun
     EXPECT_EQ(oldRules.size(), static_cast<size_t>(1));
     appControlManager->appControlManagerDb_->DeleteDisposedRule(APP_CONTROL_TEST_CALLER, { oldAppId },
         Constants::MAIN_APP_INDEX, USERID);
+}
+
+namespace {
+// Test-seam support for NotifyAssetAppIdUpdate: one record per call that
+// reached the injected asset function; g_assetCallRet is returned each time.
+struct AssetUpdateAppIdCall {
+    std::string newAppId;
+    std::vector<std::string> oldAppIds;
+    int32_t userId = 0;
+    std::string bundleName;
+    int32_t appIndex = 0;
+};
+std::vector<AssetUpdateAppIdCall> g_assetCalls;
+int32_t g_assetCallRet = 0;
+
+int32_t MockAssetUpdateAppId(const char *newAppId, const AssetOldAppIdList *oldAppIds,
+    int32_t userId, const char *bundleName, int32_t appIndex)
+{
+    AssetUpdateAppIdCall call;
+    if (newAppId != nullptr) {
+        call.newAppId = newAppId;
+    }
+    if (oldAppIds != nullptr) {
+        for (uint32_t i = 0; i < oldAppIds->oldAppIdCount; ++i) {
+            call.oldAppIds.push_back(oldAppIds->oldAppIdList[i]);
+        }
+    }
+    call.userId = userId;
+    if (bundleName != nullptr) {
+        call.bundleName = bundleName;
+    }
+    call.appIndex = appIndex;
+    g_assetCalls.push_back(call);
+    return g_assetCallRet;
+}
+
+// Inject the mock and arm the return code; pair with a ScopeGuard that
+// restores SetUpdateAppIdFuncForTest(nullptr), the seam is process-wide.
+void ResetAssetMock(int32_t ret)
+{
+    g_assetCalls.clear();
+    g_assetCallRet = ret;
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+}
+
+// oldInfo for NotifyAssetAppIdUpdate: appId, optional history appIds and users.
+InnerBundleInfo MakeAssetOldInfo(const std::string &appId, const std::vector<std::string> &history,
+    const std::vector<int32_t> &userIds)
+{
+    InnerBundleInfo info;
+    ApplicationInfo appInfo;
+    appInfo.bundleName = BUNDLE_NAME;
+    info.SetBaseApplicationInfo(appInfo);
+    BundleInfo bundleInfo;
+    bundleInfo.appId = appId;
+    info.SetBaseBundleInfo(bundleInfo);
+    for (const auto &oldAppId : history) {
+        info.AddOldAppId(oldAppId);
+    }
+    for (int32_t userId : userIds) {
+        InnerBundleUserInfo userInfo;
+        userInfo.bundleUserInfo.userId = userId;
+        info.AddInnerBundleUserInfo(userInfo);
+    }
+    return info;
+}
+
+// Seed the regular bundleInfos_ table so GetUserIds (the non-cross-mode
+// user source) returns the given users.
+void SeedBundleInfosUsers(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::vector<int32_t> &userIds)
+{
+    InnerBundleInfo record = MakeAssetOldInfo("seedAppId", {}, userIds);
+    dataMgr->bundleInfos_[BUNDLE_NAME] = record;
+}
+} // namespace
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0010
+ * @tc.name: test NotifyAssetAppIdUpdate for fresh install
+ * @tc.desc: 1.fresh install, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0010, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = false;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0020
+ * @tc.name: test NotifyAssetAppIdUpdate with unchanged appId
+ * @tc.desc: 1.the appId did not change, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0020, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("sameAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "sameAppId", "sameAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0030
+ * @tc.name: test NotifyAssetAppIdUpdate with a changed appId
+ * @tc.desc: 1.the appId changed, every argument is forwarded to the asset operator
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0030, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].newAppId, "newAppId");
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"histAppId", "oldAppId"}));
+    EXPECT_EQ(g_assetCalls[0].userId, USERID);
+    EXPECT_EQ(g_assetCalls[0].bundleName, BUNDLE_NAME);
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DEFAULT_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0040
+ * @tc.name: test NotifyAssetAppIdUpdate with an empty new appId
+ * @tc.desc: 1.the new appId is empty, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0040, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0050
+ * @tc.name: test NotifyAssetAppIdUpdate without a data manager
+ * @tc.desc: 1.the data manager is null, the migration stops without a crash
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0050, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = nullptr;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0060
+ * @tc.name: test the candidate old appIds built by NotifyAssetAppIdUpdate
+ * @tc.desc: 1.history plus the pre-update appId, deduplicated, empty entries dropped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0060, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("histB", {"histA", "histB", ""}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "histB", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"histA", "histB"}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0070
+ * @tc.name: test the new appId is excluded from the candidates
+ * @tc.desc: 1.an A-B-A re-sign round trip leaves the new appId in the history, it is excluded
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0070, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("appIdB", {"appIdA", "appIdB"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "appIdB", "appIdA");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"appIdB"}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0080
+ * @tc.name: test NotifyAssetAppIdUpdate without any candidate
+ * @tc.desc: 1.empty history and empty pre-update appId, nothing to migrate
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0080, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("", {}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0090
+ * @tc.name: test the candidate list empty after excluding the new appId
+ * @tc.desc: 1.only the new appId is left after exclusion, nothing to migrate
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0090, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("appIdA", {"appIdA"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "", "appIdA");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0100
+ * @tc.name: test NotifyAssetAppIdUpdate enumerates every user
+ * @tc.desc: 1.the migration runs once per user the bundle is installed for
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0100, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(2));
+    std::vector<int32_t> calledUserIds;
+    for (const auto &call : g_assetCalls) {
+        calledUserIds.push_back(call.userId);
+    }
+    std::sort(calledUserIds.begin(), calledUserIds.end());
+    EXPECT_EQ(calledUserIds, std::vector<int32_t>({USERID, USERID + 1}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0110
+ * @tc.name: test NotifyAssetAppIdUpdate enumerates the clones of a user
+ * @tc.desc: 1.the record's own app index plus every non-default clone index; 2.a user without
+ *           a record only gets the seed index
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0110, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    cloneInfo.appIndex = 2;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(3));
+    std::vector<int32_t> calledAppIndexes;
+    for (const auto &call : g_assetCalls) {
+        calledAppIndexes.push_back(call.appIndex);
+    }
+    std::sort(calledAppIndexes.begin(), calledAppIndexes.end());
+    EXPECT_EQ(calledAppIndexes, std::vector<int32_t>({Constants::DEFAULT_APP_INDEX, 1, 2}));
+
+    // A user present in bundleInfos_ but missing from the record only gets the seed index.
+    ResetAssetMock(0);
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo noCloneInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(noCloneInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(2));
+    for (const auto &call : g_assetCalls) {
+        EXPECT_EQ(call.appIndex, Constants::DEFAULT_APP_INDEX);
+    }
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0120
+ * @tc.name: test NotifyAssetAppIdUpdate is best-effort on failure
+ * @tc.desc: 1.the operator keeps failing, every user and clone combination is still tried and
+ *           the call returns normally (a full-flow re-signed update returning ERR_OK needs a
+ *           two-signature hap pair and stays with the system tests)
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0120, Function | SmallTest | Level0)
+{
+    ResetAssetMock(-1);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID, USERID + 1});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    // 2 users, the record seed index for both plus one clone for the first user.
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(3));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0130
+ * @tc.name: test NotifyAssetAppIdUpdate stops early when the operator is unusable
+ * @tc.desc: 1.ERR_ASSET_SO_LOAD_FAILED and ERR_ASSET_SYMBOL_NOT_FOUND skip the remaining
+ *           combinations, the asset component is not shipped on this product
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0130, Function | SmallTest | Level0)
+{
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+
+    ResetAssetMock(ERR_ASSET_SO_LOAD_FAILED);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+
+    ResetAssetMock(ERR_ASSET_SYMBOL_NOT_FOUND);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
 }
 
 /**

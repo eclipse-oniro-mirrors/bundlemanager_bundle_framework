@@ -10671,6 +10671,37 @@ HWTEST_F(BmsBundleKitServiceTest, SetNotifyWant_0200, Function | SmallTest | Lev
 }
 
 /**
+ * @tc.number: SetNotifyWant_0300
+ * @tc.name: Test SetNotifyWant with empty oldAppIds
+ * @tc.desc: 1.a PACKAGE_REMOVED event without old appIds keeps the oldAppIds key absent
+ */
+HWTEST_F(BmsBundleKitServiceTest, SetNotifyWant_0300, Function | SmallTest | Level1)
+{
+    installRes_.type = NotifyType::UNINSTALL_BUNDLE;
+    installRes_.oldAppIds = {};
+    Want want;
+    commonEventMgr_->SetNotifyWant(want, installRes_);
+    EXPECT_EQ(want.GetAction(), EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED);
+    EXPECT_FALSE(want.HasParameter("oldAppIds"));
+}
+
+/**
+ * @tc.number: SetNotifyWant_0400
+ * @tc.name: Test SetNotifyWant with oldAppIds
+ * @tc.desc: 1.a PACKAGE_REMOVED event carries the full old appId history
+ */
+HWTEST_F(BmsBundleKitServiceTest, SetNotifyWant_0400, Function | SmallTest | Level1)
+{
+    installRes_.type = NotifyType::UNINSTALL_BUNDLE;
+    installRes_.oldAppIds = {"appId1", "appId2"};
+    Want want;
+    commonEventMgr_->SetNotifyWant(want, installRes_);
+    EXPECT_EQ(want.GetAction(), EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED);
+    EXPECT_TRUE(want.HasParameter("oldAppIds"));
+    EXPECT_EQ(want.GetStringArrayParam("oldAppIds"), std::vector<std::string>({"appId1", "appId2"}));
+}
+
+/**
  * @tc.number: GetSkillManagerProxy_0100
  * @tc.name: test can not get skill manager proxy
  * @tc.desc: 1.test GetSkillManagerProxy

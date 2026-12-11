@@ -24,7 +24,9 @@ using namespace OHOS::AppExecFwk;
 namespace OHOS {
 constexpr size_t U32_AT_SIZE = 4;
 constexpr uint8_t ENABLE = 2;
-constexpr uint8_t CODE_MAX = 22;
+// BMSEventType's last member value; keep new members appended at the end of the
+// enum so iterating 0..CODE_MAX keeps covering the whole enum.
+constexpr uint8_t CODE_MAX = 33;
 
 bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 {

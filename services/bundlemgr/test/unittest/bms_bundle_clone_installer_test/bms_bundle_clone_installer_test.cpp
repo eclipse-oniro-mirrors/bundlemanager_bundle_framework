@@ -890,4 +890,19 @@ HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_SecondaryMode_NonDiffPackage_
     auto ret = bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex);
     EXPECT_NE(ret, ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE);
 }
+
+/**
+ * @tc.number: ResetInstallProperties_ClearOldAppIds_001
+ * @tc.name: test ResetInstallProperties clears the clone oldAppIds
+ * @tc.desc: 1.consecutive clone operations on the same installer do not carry the previous
+ *           bundle's appId history into the next uninstall event
+ */
+HWTEST_F(BmsBundleCloneInstallerTest, ResetInstallProperties_ClearOldAppIds_001, TestSize.Level1)
+{
+    ASSERT_NE(bundleCloneInstall_, nullptr);
+    // Residue from an earlier clone operation on the same installer.
+    bundleCloneInstall_->oldAppIds_ = {"staleOldAppId"};
+    bundleCloneInstall_->ResetInstallProperties();
+    EXPECT_TRUE(bundleCloneInstall_->oldAppIds_.empty());
+}
 }

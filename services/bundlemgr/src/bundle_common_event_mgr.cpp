@@ -42,6 +42,7 @@ constexpr const char* IS_ENABLE_DYNAMIC_ICON = "isEnableDynamicIcon";
 constexpr const char* DYNAMIC_ICON_TYPE = "dynamicIconType";
 constexpr const char* BUNDLE_RESOURCES_CHANGED = "usual.event.BUNDLE_RESOURCES_CHANGED";
 constexpr const char* APP_IDENTIFIER = "appIdentifier";
+constexpr const char* OLD_APP_IDS = "oldAppIds";
 constexpr const char* APP_DISTRIBUTION_TYPE = "appDistributionType";
 constexpr const char* BUNDLE_TYPE = "bundleType";
 constexpr const char* ATOMIC_SERVICE_MODULE_UPGRADE = "atomicServiceModuleUpgrade";
@@ -337,6 +338,10 @@ void BundleCommonEventMgr::SetNotifyWant(OHOS::AAFwk::Want& want, const NotifyBu
     want.SetParam(IS_APP_UPDATE, installResult.isAppUpdate);
     if (want.GetAction() == EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_REMOVED) {
         want.SetParam(IS_BMS_EXTENSION_UNINSTALLED, false);
+        // Keep the parameter absent when there are no old appIds.
+        if (!installResult.oldAppIds.empty()) {
+            want.SetParam(OLD_APP_IDS, installResult.oldAppIds);
+        }
         if (!installResult.assetAccessGroups.empty()) {
             want.SetParam(ASSET_ACCESS_GROUPS, installResult.assetAccessGroups);
             want.SetParam(DEVELOPERID, installResult.developerId);
@@ -382,6 +387,13 @@ ErrCode BundleCommonEventMgr::NotifySandboxAppStatus(const InnerBundleInfo &info
     want.SetParam(SANDBOX_APP_INDEX, info.GetAppIndex());
     want.SetParam(ACCESS_TOKEN_ID, static_cast<int32_t>(info.GetAccessTokenId(userId)));
     want.SetParam(APP_ID, info.GetAppId());
+    // Keep the parameter absent when there are no old appIds, matching PACKAGE_REMOVED.
+    if (type == SandboxInstallType::UNINSTALL) {
+        std::vector<std::string> oldAppIds = info.GetOldAppIds();
+        if (!oldAppIds.empty()) {
+            want.SetParam(OLD_APP_IDS, oldAppIds);
+        }
+    }
     EventFwk::CommonEventData commonData { want };
     EventFwk::CommonEventPublishInfo publishInfo;
     std::vector<std::string> permissionVec { Constants::LISTEN_BUNDLE_CHANGE };

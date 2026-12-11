@@ -33,6 +33,7 @@
 #include "aot/aot_handler.h"
 #include "app_control_constants.h"
 #include "app_mgr_client.h"
+#include "asset_dl_wrapper.h"
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
 #include "default_app_mgr.h"
 #endif
@@ -744,6 +745,9 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
     uninstallDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     uninstallAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
     uninstallAppIndex_ = Constants::DEFAULT_APP_INDEX;
+    uninstallBundleOldAppIds_.clear();
+    uninstallBundleAppId_.clear();
+    appIdentifier_.clear();
 
     std::string developerId = GetDeveloperId(bundleName);
     std::string assetAccessGroups = GetAssetAccessGroups(bundleName);
@@ -799,6 +803,7 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
             .bundleName = bundleName,
             .appId = uninstallBundleAppId_,
             .appIdentifier = appIdentifier_,
+            .oldAppIds = uninstallBundleOldAppIds_,
             .appDistributionType = appDistributionType_,
             .developerId = developerId,
             .assetAccessGroups = assetAccessGroups,
@@ -1085,6 +1090,9 @@ ErrCode BaseBundleInstaller::UninstallBundle(
     uninstallDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     uninstallAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
     uninstallAppIndex_ = Constants::DEFAULT_APP_INDEX;
+    uninstallBundleOldAppIds_.clear();
+    uninstallBundleAppId_.clear();
+    appIdentifier_.clear();
 
     std::string developerId;
     std::string assetAccessGroups;
@@ -1124,6 +1132,7 @@ ErrCode BaseBundleInstaller::UninstallBundle(
             .modulePackage = modulePackage,
             .appId = uninstallBundleAppId_,
             .appIdentifier = appIdentifier_,
+            .oldAppIds = uninstallBundleOldAppIds_,
             .appDistributionType = appDistributionType_,
             .developerId = developerId,
             .assetAccessGroups = assetAccessGroups,
@@ -2584,6 +2593,9 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     // appId may change when the app is updated and re-signed; migrate app_control rows
     // keyed by the old appId after the update is durably committed.
     UpdateAppControlAppIdWhenBundleUpdate(oldInfo, oldAppId, (newInfos.begin()->second).GetAppId());
+    // appId may change when the app is updated and re-signed; notify the asset service
+    // to migrate data keyed by the old appIds after the update is durably committed.
+    NotifyAssetAppIdUpdate(oldInfo, oldAppId, (newInfos.begin()->second).GetAppId());
     // delete app_tmp
     (void)DeleteAppGalleryHapFromTempPath();
     DeleteUninstallBundleInfo(GetEffectiveBundleName());
@@ -2928,6 +2940,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     oldApplicationReservedFlag_ = oldInfo.GetApplicationReservedFlag();
     bundleType_ = oldInfo.GetApplicationBundleType();
     uninstallBundleAppId_ = oldInfo.GetAppId();
+    uninstallBundleOldAppIds_ = oldInfo.GetOldAppIds();
     versionCode_ = oldInfo.GetVersionCode();
     appIdentifier_ = oldInfo.GetAppIdentifier();
     appDistributionType_ = oldInfo.GetAppDistributionType();
@@ -3290,6 +3303,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     const std::string effectiveBundleName = GetEffectiveBundleName(oldInfo);
     bundleType_ = oldInfo.GetApplicationBundleType();
     uninstallBundleAppId_ = oldInfo.GetAppId();
+    uninstallBundleOldAppIds_ = oldInfo.GetOldAppIds();
     versionCode_ = oldInfo.GetVersionCode();
     appDistributionType_ = oldInfo.GetAppDistributionType();
     appIdentifier_ = oldInfo.GetAppIdentifier();
@@ -9182,6 +9196,7 @@ void BaseBundleInstaller::ResetInstallProperties()
     signatureFileMap_.clear();
     hapPathRecords_.clear();
     uninstallBundleAppId_.clear();
+    uninstallBundleOldAppIds_.clear();
     dualModeBundleName_.clear();
     beforeDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     beforeAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
@@ -11559,6 +11574,7 @@ void BaseBundleInstaller::UpdateAppControlAppIdWhenBundleUpdate(const InnerBundl
     // re-signed (empty history and unchanged appId). A non-empty history means the bundle
     // was re-signed before, so the sweep also runs for ordinary updates to repair rows
     // stranded by re-signs that happened before this migration was introduced.
+    // Unlike NotifyAssetAppIdUpdate, this sweep is not gated on the appId change.
     if (!isAppExist_ || newAppId.empty() || (oldAppId == newAppId && migrateAppIds.empty())) {
         LOG_NOFUNC_D(BMS_TAG_INSTALLER,
             "skip app control appId update, bundle:%{public}s, isAppExist:%{public}d, "
@@ -11584,6 +11600,111 @@ void BaseBundleInstaller::UpdateAppControlAppIdWhenBundleUpdate(const InnerBundl
 #else
     LOG_W(BMS_TAG_INSTALLER, "app control is disable");
 #endif
+}
+
+void BaseBundleInstaller::NotifyAssetAppIdUpdate(const InnerBundleInfo &oldInfo,
+    const std::string &oldAppId, const std::string &newAppId)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    // In the per-bundle install lock on purpose, to observe the committed
+    // record without affecting other bundles; the work is bounded and
+    // best-effort. Move to a post-install task if the asset side proves slow.
+    auto migrateAppIds = oldInfo.GetOldAppIds();
+    // Nothing to migrate unless the appId changed; unlike
+    // UpdateAppControlAppIdWhenBundleUpdate, a non-empty history alone does not run this.
+    if (!isAppExist_ || newAppId.empty() || oldAppId == newAppId) {
+        LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+            "skip asset appId update, bundle:%{public}s, isAppExist:%{public}d, "
+            "appIdChanged:%{public}d, historyCount:%{public}zu",
+            bundleName_.c_str(), isAppExist_ ? 1 : 0, oldAppId != newAppId ? 1 : 0,
+            migrateAppIds.size());
+        return;
+    }
+    if (dataMgr_ == nullptr) {
+        LOG_NOFUNC_E(BMS_TAG_INSTALLER, "dataMgr is nullptr, bundle:%{public}s", bundleName_.c_str());
+        return;
+    }
+    // Try every appId from the history plus the old one; exclude the new
+    // appId, which an A-B-A re-sign round trip can leave in the history.
+    migrateAppIds.push_back(oldAppId);
+    std::vector<std::string> oldAppIdList;
+    for (const auto &appId : migrateAppIds) {
+        if (!appId.empty() && appId != newAppId &&
+            std::find(oldAppIdList.begin(), oldAppIdList.end(), appId) == oldAppIdList.end()) {
+            oldAppIdList.push_back(appId);
+        }
+    }
+    if (oldAppIdList.empty()) {
+        LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+            "asset appId update has no candidate old appId, bundle:%{public}s",
+            bundleName_.c_str());
+        return;
+    }
+    // Migrate every user the bundle is installed for (asset data is per-user).
+    // A cross-mode update rewrites a record kept in tempBundleInfos_ (a dual-mode
+    // variant or a hidden single-mode app), while GetUserIds reads only bundleInfos_:
+    // it would return the other variant's users or none at all, so take the user
+    // list from the fetched record instead.
+    std::vector<int32_t> userIds;
+    if (crossModeFetchTruth_) {
+        for (const auto &userInfoItem : oldInfo.GetInnerBundleUserInfos()) {
+            userIds.push_back(userInfoItem.second.bundleUserInfo.userId);
+        }
+    } else {
+        userIds = dataMgr_->GetUserIds(bundleName_);
+    }
+    if (userIds.empty()) {
+        // Abnormal: an installed record with no users.
+        LOG_NOFUNC_W(BMS_TAG_INSTALLER,
+            "asset appId update has no user, bundle:%{public}s, crossMode:%{public}d",
+            bundleName_.c_str(), crossModeFetchTruth_ ? 1 : 0);
+        return;
+    }
+    auto &assetWrapper = AssetDlWrapper::GetInstance();
+    size_t callCount = 0;
+    size_t failedCount = 0;
+    for (int32_t userId : userIds) {
+        // The main app and its clones share the appId, so migrate every clone too.
+        // Seed with the record's own app index: 0 for a main record,
+        // DUAL_MODE_CLONE_APP_INDEX for a dual-mode variant.
+        std::vector<int32_t> appIndexes { oldInfo.GetAppIndex() };
+        const InnerBundleUserInfo *userInfoPtr = nullptr;
+        if (oldInfo.GetInnerBundleUserInfo(userId, userInfoPtr)) {
+            for (const auto &cloneInfo : userInfoPtr->cloneInfos) {
+                int32_t cloneAppIndex = atoi(cloneInfo.first.c_str());
+                if (cloneAppIndex != Constants::DEFAULT_APP_INDEX) {
+                    appIndexes.push_back(cloneAppIndex);
+                }
+            }
+        }
+        for (int32_t appIndex : appIndexes) {
+            int32_t ret = assetWrapper.UpdateAppId(newAppId, oldAppIdList, userId, bundleName_, appIndex);
+            callCount++;
+            if (ret == 0) {
+                continue;
+            }
+            if (ret == ERR_ASSET_SO_LOAD_FAILED || ret == ERR_ASSET_SYMBOL_NOT_FOUND) {
+                // The operator is unusable on this product, so the remaining
+                // combinations would all fail the same way; stop here.
+                LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+                    "asset dl operator unavailable, bundle:%{public}s, ret:%{public}d",
+                    bundleName_.c_str(), ret);
+                return;
+            }
+            // best-effort: never fail the install; a later appId change retries.
+            failedCount++;
+            LOG_NOFUNC_W(BMS_TAG_INSTALLER,
+                "update asset appId failed ret:%{public}d, bundle:%{public}s, "
+                "userId:%{public}d, appIndex:%{public}d, candidateCount:%{public}zu, "
+                "oldAppId:%{private}s, newAppId:%{private}s",
+                ret, bundleName_.c_str(), userId, appIndex, oldAppIdList.size(),
+                oldAppId.c_str(), newAppId.c_str());
+        }
+    }
+    LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+        "asset appId update finished, bundle:%{public}s, crossMode:%{public}d, "
+        "userCount:%{public}zu, callCount:%{public}zu, failedCount:%{public}zu",
+        bundleName_.c_str(), crossModeFetchTruth_ ? 1 : 0, userIds.size(), callCount, failedCount);
 }
 
 bool BaseBundleInstaller::SetDisposedRuleWhenBundleUninstallStart(
