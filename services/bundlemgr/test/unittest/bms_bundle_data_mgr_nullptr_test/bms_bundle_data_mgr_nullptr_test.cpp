@@ -1089,6 +1089,104 @@ HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0046, Function | Small
 }
 
 /**
+ * @tc.number: BaseBundleInstaller_0047
+ * @tc.name: test CreateEl5AndSetPolicy with isAppExist_ true
+ * @tc.desc: When isAppExist_ is true (update), DeleteEncryptionKeyId should be skipped
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0047, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = true;
+    installer.userId_ = 100;
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = "com.test.el5.update";
+    RequestPermission requestPermission;
+    requestPermission.name = ServiceConstants::PERMISSION_PROTECT_SCREEN_LOCK_DATA;
+    InnerModuleInfo innerModuleInfo;
+    innerModuleInfo.moduleName = "testname";
+    innerModuleInfo.bundlePermissions.AddPermission(requestPermission);
+    info.innerModuleInfos_.try_emplace("test", innerModuleInfo);
+    installer.CreateEl5AndSetPolicy(info, false);
+    EXPECT_EQ(info.GetBundleName(), "com.test.el5.update");
+    EXPECT_TRUE(info.NeedCreateEl5Dir());
+}
+
+/**
+ * @tc.number: BaseBundleInstaller_0048
+ * @tc.name: test CreateEl5AndSetPolicy with isAppExist_ false
+ * @tc.desc: When isAppExist_ is false (new install), DeleteEncryptionKeyId should be called
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0048, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = false;
+    installer.userId_ = 100;
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = "com.test.el5.newinstall";
+    RequestPermission requestPermission;
+    requestPermission.name = ServiceConstants::PERMISSION_PROTECT_SCREEN_LOCK_DATA;
+    InnerModuleInfo innerModuleInfo;
+    innerModuleInfo.moduleName = "testname";
+    innerModuleInfo.bundlePermissions.AddPermission(requestPermission);
+    info.innerModuleInfos_.try_emplace("test", innerModuleInfo);
+    installer.CreateEl5AndSetPolicy(info, false);
+    EXPECT_EQ(info.GetBundleName(), "com.test.el5.newinstall");
+    EXPECT_TRUE(info.NeedCreateEl5Dir());
+}
+
+/**
+ * @tc.number: BaseBundleInstaller_0049
+ * @tc.name: test DeleteEncryptionKeyId with isKeepData true
+ * @tc.desc: When isKeepData is true, should return early without deleting
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0049, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.userId_ = 100;
+    installer.DeleteEncryptionKeyId("com.test.el5.keepdata", true, true);
+    SUCCEED();
+}
+
+/**
+ * @tc.number: BaseBundleInstaller_0050
+ * @tc.name: test DeleteEncryptionKeyId with empty bundleName
+ * @tc.desc: When bundleName is empty, should return early
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0050, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.userId_ = 100;
+    installer.DeleteEncryptionKeyId("", true, false);
+    SUCCEED();
+}
+
+/**
+ * @tc.number: BaseBundleInstaller_0051
+ * @tc.name: test DeleteEncryptionKeyId with existEl5Dir false
+ * @tc.desc: When existEl5Dir is false, RemoveDir called but DeleteEncryptionKeyId skipped
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0051, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.userId_ = 100;
+    installer.DeleteEncryptionKeyId("com.test.el5.noexist", false, false);
+    SUCCEED();
+}
+
+/**
+ * @tc.number: BaseBundleInstaller_0052
+ * @tc.name: test DeleteEncryptionKeyId with existEl5Dir true and isKeepData false
+ * @tc.desc: When existEl5Dir is true and isKeepData is false, full deletion path executed
+ */
+HWTEST_F(BmsBundleDataMgrNullptrTest, BaseBundleInstaller_0052, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.userId_ = 100;
+    installer.DeleteEncryptionKeyId("com.test.el5.full", true, false);
+    SUCCEED();
+}
+
+/**
  * @tc.number: BundleSandboxInstaller_0010
  * @tc.name: test FetchInnerBundleInfo
  * @tc.desc: 1.Test FetchInnerBundleInfo the BundleSandboxInstaller

@@ -3030,7 +3030,6 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
         APP_LOGW("remove group dir failed for %{public}s", oldInfo.GetBundleName().c_str());
     }
 
-    DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
     if (!installParam.isRemoveUser &&
         !SaveFirstInstallBundleInfo(bundleName, userId_, oldInfo.IsPreInstallApp(), curInnerBundleUserInfo)) {
         LOG_E(BMS_TAG_INSTALLER, "save first install bundle info failed");
@@ -3066,6 +3065,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
             LOG_E(BMS_TAG_INSTALLER, "remove bundle user data failed");
             return res;
         }
+        DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
         SaveUninstallBundleInfo(effectiveBundleName, installParam.isKeepData, uninstallBundleInfo);
         if (installParam.isKeepData) {
             BundleResourceHelper::AddUninstallBundleResource(oldInfo, userId_, 0);
@@ -3121,6 +3121,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
         LOG_E(BMS_TAG_INSTALLER, "remove whole bundle failed");
         return result;
     }
+    DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
     // Delete bundle state for current user when removing user data
     if (dataMgr_->DeleteBundleStateByUserId(effectiveBundleName, userId_) != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "DeleteBundleStateByUserId failed, -n %{public}s -u %{public}d",
@@ -5280,9 +5281,15 @@ void BaseBundleInstaller::CreateEl5AndSetPolicy(InnerBundleInfo &info, bool with
         LOG_E(BMS_TAG_INSTALLER, "init failed");
         return;
     }
+    std::string effectiveName = GetEffectiveBundleName(info);
+    if (!isAppExist_) {
+        bool isKeepData = dataMgr_->GetUninstallBundleInfoWithUserAndAppIndex(
+            effectiveName, userId_, Constants::MAIN_APP_INDEX);
+        DeleteEncryptionKeyId(effectiveName, info.NeedCreateEl5Dir(), isKeepData);
+    }
     std::vector<CreateDirParam> params;
     CreateDirParam el5Param;
-    el5Param.bundleName = GetEffectiveBundleName(info);
+    el5Param.bundleName = effectiveName;
     el5Param.userId = userId_;
     el5Param.uid = info.GetUid(userId_);
     el5Param.apl = info.GetAppPrivilegeLevel();
@@ -5557,6 +5564,7 @@ void BaseBundleInstaller::DeleteEncryptionKeyId(const std::string &bundleName, b
         if (InstalldClient::GetInstance()->RemoveDir(dir, BundleDirScene::REMOVE_SCREEN_LOCK_DATA_DIR, bundleName) !=
             ERR_OK) {
             LOG_W(BMS_TAG_INSTALLER, "remove Screen Lock Protection dir %{public}s failed", dir.c_str());
+            return;
         }
     }
 
