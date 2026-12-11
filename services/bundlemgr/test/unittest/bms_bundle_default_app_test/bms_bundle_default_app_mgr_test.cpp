@@ -3482,10 +3482,27 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, RestoreDefaultApps_ElementNotObject_0001, F
 
 /**
  * @tc.number: RestoreDefaultApps_EmptyType_0001
- * @tc.name: an element with an empty type is dropped before the write
+ * @tc.name: an element without a type field is restored with the backup key as its type
+ * @tc.desc: default apps set through the public API are stored with an empty type until the next
+ *           BMS start, so a backup taken before that carries no usable type; the restore must
+ *           still write the entry, using the backup key as its type.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, RestoreDefaultApps_EmptyType_0001, Function | SmallTest | Level1)
 {
+    ResetBrowserPermissionConfigForTest();
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, BUNDLE_NAME, BROWSER_USER_ID);
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
     nlohmann::json element = nlohmann::json::object();
     element["bundleName"] = BUNDLE_NAME;
     element["moduleName"] = MODULE_NAME;
@@ -3496,6 +3513,10 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, RestoreDefaultApps_EmptyType_0001, Function
     arr.push_back(MakeDefaultAppsItem(BROWSER_USER_ID, infos));
     auto ret = BundleBackupService::GetInstance()->RestoreDefaultApps(BROWSER_USER_ID, arr);
     EXPECT_EQ(ret, ERR_OK);
+    Element got;
+    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
+    EXPECT_EQ(got.bundleName, BUNDLE_NAME);
+    EXPECT_EQ(got.type, BROWSER);
 }
 
 /**

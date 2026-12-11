@@ -262,10 +262,13 @@ ErrCode BundleBackupService::RestoreDefaultApps(int32_t activeUserId, const nloh
                 APP_LOGW("skip default app element for type %{public}s", infoItem.key().c_str());
                 continue;
             }
-            if (element.type.empty() || !DefaultAppMgr::VerifyElementFormat(element)) {
+            if (!DefaultAppMgr::VerifyElementFormat(element)) {
                 APP_LOGW("skip invalid default app element for type %{public}s", infoItem.key().c_str());
                 continue;
             }
+            // The backup key is the authoritative type: entries set through the public API
+            // are stored with an empty type field until the next BMS start.
+            element.type = infoItem.key();
             // SetDefaultApplicationRestoreData performs the full IsElementValid check
             // (installed bundle / matching skill / BROWSER permission) and drops invalid
             // entries, so no dangling default is ever written back.
