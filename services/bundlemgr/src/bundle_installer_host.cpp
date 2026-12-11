@@ -131,6 +131,9 @@ int BundleInstallerHost::OnRemoteRequest(
         case static_cast<uint32_t>(BundleInstallerInterfaceCode::INSTALL_EXISTED):
             HandleInstallExisted(data, reply);
             break;
+        case static_cast<uint32_t>(BundleInstallerInterfaceCode::INSTALL_EXISTED_BUNDLE_BY_BUNDLE_NAME):
+            HandleInstallExistedBundleByBundleName(data, reply);
+            break;
         case static_cast<uint32_t>(BundleInstallerInterfaceCode::INSTALL_PLUGIN_APP):
             HandleInstallPlugin(data, reply);
             break;
@@ -145,6 +148,9 @@ int BundleInstallerHost::OnRemoteRequest(
             break;
         case static_cast<uint32_t>(BundleInstallerInterfaceCode::GET_ENTERPRISE_RE_SIGNATURE_CERT):
             HandleGetEnterpriseReSignatureCert(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleInstallerInterfaceCode::GET_ENTERPRISE_RE_SIGNATURE_CERT_INFO):
+            HandleGetEnterpriseReSignatureCertInfo(data, reply);
             break;
         case static_cast<uint32_t>(BundleInstallerInterfaceCode::UNINSTALL_NEW_PREINSTALLED_APPS):
             HandleUninstallNewPreinstalledApps(data, reply);
@@ -619,6 +625,11 @@ bool BundleInstallerHost::Recover(
     if (!BundlePermissionMgr::VerifyRecoverPermission()) {
         LOG_E(BMS_TAG_INSTALLER, "Recover permission denied");
         statusReceiver->OnFinished(ERR_APPEXECFWK_INSTALL_PERMISSION_DENIED, "");
+        return false;
+    }
+    if (installParam.IsVerifyRecoverRule() && CheckRecoverDisposedRule(bundleName, installParam.userId)) {
+        LOG_W(BMS_TAG_INSTALLER, "CheckRecoverDisposedRule failed");
+        statusReceiver->OnFinished(ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED, "");
         return false;
     }
     manager_->CreateRecoverTask(bundleName, CheckInstallParam(installParam), statusReceiver);
@@ -1395,6 +1406,12 @@ ErrCode BundleInstallerHost::UninstallCloneApp(const std::string &bundleName, in
         LOG_E(BMS_TAG_INSTALLER, "UninstallCloneApp permission denied");
         return ERR_APPEXECFWK_PERMISSION_DENIED;
     }
+    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "UninstallCloneApp permission denied, "
+            "no cross-user permission, userId:%{public}d, uid:%{public}d, pid:%{public}d",
+            userId, IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
     DualModeSwitchGuard dualModeGuard;
     if (dualModeGuard.IsRejected()) {
         return ERR_APPEXECFWK_DUAL_MODE_SWITCH_BUSY;  // r13: switch in flight, fail fast
@@ -1453,16 +1470,31 @@ ErrCode BundleInstallerHost::InstallExisted(const std::string &bundleName, int32
         LOG_E(BMS_TAG_INSTALLER, "non-system app calling system api bundleName: %{public}s", bundleName.c_str());
         return ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED;
     }
-    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_INSTALL_BUNDLE)) {
-        LOG_E(BMS_TAG_INSTALLER, "InstallExisted permission denied");
-        return ERR_APPEXECFWK_PERMISSION_DENIED;
+    const bool hasInstallBundle =
+        BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_INSTALL_BUNDLE);
+    const bool isEdmCalling = IPCSkeleton::GetCallingUid() == Constants::EDM_UID;
+    if (!hasInstallBundle) {
+        if (isEdmCalling &&
+            BundlePermissionMgr::VerifyCallingPermissionForAll(ServiceConstants::PERMISSION_MANAGE_EDM_POLICY)) {
+            LOG_I(BMS_TAG_INSTALLER, "InstallExisted edm calling with manage edm policy, bundle: %{public}s",
+                bundleName.c_str());
+        } else {
+            LOG_E(BMS_TAG_INSTALLER, "InstallExisted permission denied");
+            return ERR_APPEXECFWK_PERMISSION_DENIED;
+        }
+    }
+    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "InstallExisted permission denied, "
+            "no cross-user permission, userId:%{public}d, uid:%{public}d, pid:%{public}d",
+            userId, IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
     DualModeSwitchGuard dualModeGuard;
     if (dualModeGuard.IsRejected()) {
         return ERR_APPEXECFWK_DUAL_MODE_SWITCH_BUSY;  // r13: switch in flight, fail fast
     }
     std::shared_ptr<BundleMultiUserInstaller> installer = std::make_shared<BundleMultiUserInstaller>();
-    return installer->InstallExistedApp(bundleName, userId);
+    return installer->InstallExistedApp(bundleName, userId, isEdmCalling, hasInstallBundle);
 }
 
 void BundleInstallerHost::HandleInstallExisted(MessageParcel &data, MessageParcel &reply)
@@ -1479,6 +1511,49 @@ void BundleInstallerHost::HandleInstallExisted(MessageParcel &data, MessageParce
         LOG_E(BMS_TAG_INSTALLER, "write failed");
     }
     LOG_D(BMS_TAG_INSTALLER, "handle installExisted message finished");
+}
+
+ErrCode BundleInstallerHost::InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId)
+{
+    if (!BundlePermissionMgr::IsSystemApp()) {
+        LOG_E(BMS_TAG_INSTALLER, "non-system app calling system api");
+        return ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED;
+    }
+    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_INSTALL_EXISTED_BUNDLE)) {
+        LOG_E(BMS_TAG_INSTALLER, "InstallExistedBundleByBundleName permission denied");
+        return ERR_APPEXECFWK_PERMISSION_DENIED;
+    }
+    if (IsAcrossUser(userId) &&
+        !BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS)) {
+        LOG_E(BMS_TAG_INSTALLER,
+            "InstallExistedBundleByBundleName cross-user permission denied, bundleName: %{public}s, userId: %{public}d",
+            bundleName.c_str(), userId);
+        return ERR_APPEXECFWK_PERMISSION_DENIED;
+    }
+    DualModeSwitchGuard dualModeGuard;
+    if (dualModeGuard.IsRejected()) {
+        return ERR_APPEXECFWK_DUAL_MODE_SWITCH_BUSY;
+    }
+    auto installer = std::make_shared<BundleInstaller>(GetMicroTickCount(), nullptr);
+    installer->SetCallingUid(IPCSkeleton::GetCallingUid());
+    return installer->InstallExistedBundleByBundleName(bundleName, userId);
+}
+
+void BundleInstallerHost::HandleInstallExistedBundleByBundleName(MessageParcel &data, MessageParcel &reply)
+{
+    LOG_D(BMS_TAG_INSTALLER, "handle install existed bundle by bundle name message");
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    int32_t userId = data.ReadInt32();
+
+    LOG_I(BMS_TAG_INSTALLER,
+        "receive InstallExistedBundleByBundleName Request -n %{public}s -u %{public}d",
+        bundleName.c_str(), userId);
+
+    auto ret = InstallExistedBundleByBundleName(bundleName, userId);
+    if (!reply.WriteInt32(ret)) {
+        LOG_E(BMS_TAG_INSTALLER, "write failed");
+    }
+    LOG_D(BMS_TAG_INSTALLER, "handle InstallExistedBundleByBundleName message finished");
 }
 
 ErrCode BundleInstallerHost::UninstallNewPreinstalledApps(const std::vector<std::string> &bundleNames)
@@ -1584,6 +1659,61 @@ bool BundleInstallerHost::CheckUninstallDisposedRule(
         }
     } else {
         LOG_E(BMS_TAG_INSTALLER, "uninstallComponentType wrong type:%{public}d", rule.uninstallComponentType);
+    }
+
+    return true;
+#else
+    LOG_I(BMS_TAG_INSTALLER, "BUNDLE_FRAMEWORK_APP_CONTROL or ABILITY_RUNTIME_ENABLE is false");
+    return false;
+#endif
+}
+
+bool BundleInstallerHost::CheckRecoverDisposedRule(const std::string &bundleName, int32_t userId)
+{
+#if defined (BUNDLE_FRAMEWORK_APP_CONTROL) && defined (ABILITY_RUNTIME_ENABLE)
+    if (userId == Constants::UNSPECIFIED_USERID) {
+        userId = BundleUtil::GetUserIdByCallingUid();
+    }
+
+    RecoverDisposedRule rule;
+    std::string callerName;
+    int64_t timeStamp = 0;
+    auto ret = DelayedSingleton<AppControlManager>::GetInstance()
+                   ->GetRecoverDisposedRuleByUserId(userId, rule, callerName, timeStamp);
+    if (ret != ERR_OK) {
+        LOG_D(BMS_TAG_INSTALLER, "GetRecoverDisposedRule failed code:%{public}d", ret);
+        return false;
+    }
+    LOG_I(BMS_TAG_INSTALLER, "recover disposed rule set by caller:%{public}s, set time:%{public}lld",
+        callerName.c_str(), static_cast<long long>(timeStamp));
+    if (rule.want == nullptr) {
+        LOG_E(BMS_TAG_INSTALLER, "null rule.want");
+        return false;
+    }
+    rule.want->SetParam(BMS_PARA_BUNDLE_NAME, bundleName);
+    rule.want->SetParam(BMS_PARA_USER_ID, userId);
+
+    if (rule.recoverComponentType == RecoverComponentType::EXTENSION) {
+        std::string identity = IPCSkeleton::ResetCallingIdentity();
+        LOG_I(BMS_TAG_INSTALLER, "recover disposed rule: call StartExtensionAbility");
+        ErrCode err = AAFwk::AbilityManagerClient::GetInstance()->StartExtensionAbility(
+            *rule.want, nullptr, userId, AppExecFwk::ExtensionAbilityType::SERVICE);
+        IPCSkeleton::SetCallingIdentity(identity);
+        if (err != ERR_OK) {
+            LOG_E(BMS_TAG_INSTALLER, "start extension ability failed code:%{public}d", err);
+        }
+    } else if (rule.recoverComponentType == RecoverComponentType::UI_EXTENSION) {
+        rule.want->SetParam(UIEXTENSION_MODAL_TYPE, 1);
+        auto connection = std::make_shared<Rosen::ModalSystemUiExtension>();
+        std::string identity = IPCSkeleton::ResetCallingIdentity();
+        LOG_I(BMS_TAG_INSTALLER, "recover disposed rule: call CreateModalUIExtension");
+        bool err = connection->CreateModalUIExtension(*rule.want);
+        IPCSkeleton::SetCallingIdentity(identity);
+        if (!err) {
+            LOG_E(BMS_TAG_INSTALLER, "request modal UI extension failed");
+        }
+    } else {
+        LOG_E(BMS_TAG_INSTALLER, "recoverComponentType wrong type:%{public}d", rule.recoverComponentType);
     }
 
     return true;
@@ -1795,6 +1925,80 @@ ErrCode BundleInstallerHost::HandleGetEnterpriseReSignatureCert(MessageParcel &d
         return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
     }
     LOG_D(BMS_TAG_INSTALLER, "handle get re sign cert");
+    return ERR_OK;
+}
+
+ErrCode BundleInstallerHost::HandleGetEnterpriseReSignatureCertInfo(MessageParcel &data, MessageParcel &reply)
+{
+    LOG_D(BMS_TAG_INSTALLER, "handle get re sign cert info");
+    int32_t userId = data.ReadInt32();
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto ret = GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    if (!reply.WriteInt32(ret)) {
+        LOG_E(BMS_TAG_INSTALLER, "get re sign cert info write failed");
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
+    }
+    if (ret == ERR_OK) {
+        if (!reply.WriteInt32(static_cast<int32_t>(certInfos.size()))) {
+            LOG_E(BMS_TAG_INSTALLER, "Write certInfos size failed");
+            return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
+        }
+        for (auto &certInfo : certInfos) {
+            if (!reply.WriteParcelable(&certInfo)) {
+                LOG_E(BMS_TAG_INSTALLER, "Write certInfo failed");
+                return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
+            }
+        }
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleInstallerHost::GetEnterpriseReSignatureCertInfo(
+    int32_t userId, std::vector<EnterpriseCertInfo> &certInfos)
+{
+    if (!BundlePermissionMgr::VerifyCallingPermissionForAll(ServiceConstants::PERMISSION_MANAGE_EDM_POLICY)) {
+        LOG_E(BMS_TAG_INSTALLER, "verify permission failed");
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_PERMISSION_DENIED;
+    }
+    if (!OHOS::system::GetBoolParameter(ServiceConstants::IS_ENTERPRISE_DEVICE, false)) {
+        APP_LOGE("not enterprise device");
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_DEVICE_ERROR;
+    }
+    if (userId < Constants::START_USERID) {
+        LOG_E(BMS_TAG_INSTALLER, "userId is invalid, userId: %{public}d", userId);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_PARAM_ERROR;
+    }
+    std::shared_ptr<BundleDataMgr> dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_INSTALLER, "null dataMgr");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    std::set<int32_t> userIds = dataMgr->GetAllUser();
+    if (userIds.find(userId) == userIds.end()) {
+        LOG_E(BMS_TAG_INSTALLER, "userId %{public}d not exist", userId);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_PARAM_ERROR;
+    }
+    std::shared_lock<std::shared_mutex> lock(enterpriseCertMutex_);
+    std::vector<std::string> certificateAlias;
+    auto enumRet = BundleUtil::GetEnterpriseReSignatureCert(userId, certificateAlias);
+    if (enumRet != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "get re sign cert failed, errCode: %{public}d", enumRet);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_GET_CERT_ERROR;
+    }
+    std::string certDir = std::string(ServiceConstants::HAP_COPY_PATH) +
+        ServiceConstants::ENTERPRISE_CERT_PATH + std::to_string(userId);
+    for (const auto &alias : certificateAlias) {
+        std::string certPath = certDir + ServiceConstants::PATH_SEPARATOR + alias;
+        EnterpriseCertInfo info;
+        ErrCode certRet = InstalldClient::GetInstance()->GetEnterpriseCertInfo(certPath, info);
+        if (certRet != ERR_OK) {
+            LOG_W(BMS_TAG_INSTALLER, "parse cert %{public}s failed, errCode: %{public}d, skip",
+                alias.c_str(), certRet);
+            continue;
+        }
+        certInfos.emplace_back(std::move(info));
+    }
+    LOG_I(BMS_TAG_INSTALLER, "get cert info size: %{public}zu", certInfos.size());
     return ERR_OK;
 }
 

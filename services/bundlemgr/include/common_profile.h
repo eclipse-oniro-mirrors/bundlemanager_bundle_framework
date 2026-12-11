@@ -383,12 +383,17 @@ constexpr const char* APP_UBSAN_ENABLED = "ubsanEnabled";
 constexpr const char* APP_CONFIGURATION = "configuration";
 constexpr const char* APP_CLOUD_FILE_SYNC_ENABLED = "cloudFileSyncEnabled";
 constexpr const char* APP_CLOUD_STRUCTURED_DATA_SYNC_ENABLED = "cloudStructuredDataSyncEnabled";
+constexpr const char* APP_KEEP_DATA_ON_UNINSTALL = "keepDataOnUninstall";
 constexpr const char* APP_ASSET_ACCESS_GROUPS = "assetAccessGroups";
 constexpr const char* APP_ALLOW_LISTEN_BUNDLE_CHANGED_EVENT = "allowListenBundleChangedEvent";
+constexpr const char* APP_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST = "nativeChildProcessPreloadSoList";
+constexpr uint16_t MAX_NATIVE_CHILD_PROCESS_PRELOAD_SO_COUNT = 128;
+constexpr uint16_t MAX_NATIVE_CHILD_PROCESS_PRELOAD_SO_NAME_LENGTH = 128;
 constexpr const char* APP_ALTERNATE_ICONS = "alternateIcons";
 constexpr const char* APP_PRELOAD_PHASE = "appPreloadPhase";
 constexpr const char* APP_PROFILEABLE = "profileable";
 constexpr const char* APP_ALLOW_AUTO_CONTROL_INTENT = "allowAutoControlIntent";
+constexpr const char* APP_SHARED_UID = "sharedUID";
 // multiappmode
 constexpr const char* APP_MULTI_APP_MODE = "multiAppMode";
 constexpr const char* APP_HWASAN_ENABLED = "hwasanEnabled";
@@ -433,6 +438,7 @@ constexpr const char* MODULE_DEFINE_PERMISSIONS = "definePermissions";
 constexpr const char* MODULE_DEPENDENCIES = "dependencies";
 constexpr const char* MODULE_COMPILE_MODE = "compileMode";
 constexpr const char* MODULE_IS_LIB_ISOLATED = "libIsolation";
+constexpr const char* MODULE_ALTERNATE_MODULE = "alternateModule";
 constexpr const char* MODULE_PROXY_DATAS = "proxyDatas";
 constexpr const char* MODULE_PROXY_DATA = "proxyData";
 constexpr const char* MODULE_BUILD_HASH = "buildHash";
@@ -470,6 +476,14 @@ constexpr const char* HNP_TYPE = "type";
 constexpr const char* HNP_INDEPENDENT_SIGN = "independentSign";
 // executableBinaryPath
 constexpr const char* EXECUTABLE_BINARY_PATH = "path";
+constexpr const char* EXECUTABLE_BINARY_PERMISSION_CONTROL_MODE = "permissionControlMode";
+// launchService
+constexpr const char* LAUNCH_SERVICE_NAME = "name";
+constexpr const char* LAUNCH_SERVICE_BINARY_PATH = "binaryPath";
+constexpr const char* LAUNCH_SERVICE_RUN_AT_LOAD = "runAtLoad";
+constexpr const char* LAUNCH_SERVICE_KEEP_ALIVE = "keepAlive";
+constexpr const char* LAUNCH_SERVICE_PROVIDE_IPC_SERVICE = "provideIpcService";
+constexpr const char* LAUNCH_SERVICE_TYPE = "type";
 // metadata reserved
 constexpr const char* META_DATA_FORM = "ohos.extension.form";
 constexpr const char* META_DATA_SHORTCUTS = "ohos.ability.shortcuts";
@@ -593,6 +607,9 @@ constexpr const char* MODULE_ROUTER_MAP = "routerMap";
 
 // module executableBinaryPaths
 constexpr const char* MODULE_EXECUTABLE_BINARY_PATHS = "executableBinaryPaths";
+
+// module launchServices
+constexpr const char* MODULE_LAUNCH_SERVICES = "launchServices";
 
 //module appEnvironment
 constexpr const char* MODULE_APP_ENVIRONMENTS = "appEnvironments";

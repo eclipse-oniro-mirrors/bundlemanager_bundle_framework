@@ -272,7 +272,6 @@ enum class BundleMgrInterfaceCode : uint32_t {
     UPDATE_DESKTOP_SHORTCUT_INFO = 246,
     START_APP_DETAIL_ABILITY = 247,
     GET_JSON_PROFILE_FOR_SELF = 248,
-    GET_BUNDLE_STATS_ASYNC = 249,
     FILTER_BUNDLE_LIST_BY_DEVICE_MODE_DISTRIBUTION_POLICIES = 250,
     BATCH_SET_CLONE_APPLICATION_ENABLED = 251,
     GET_APP_PROVISION_INFO_IN_DEVICE = 252,
@@ -284,6 +283,14 @@ enum class BundleMgrInterfaceCode : uint32_t {
     QUERY_EXTENSION_ABILITY_INFO_OPTIMAL = 258,
     GET_SANDBOX_EXT_ABILITY_INFO_OPTIMAL = 259,
     GET_BUNDLE_RESOURCE_ARCHIVE_INFO = 260,
+    QUERY_IPC_GROUP_INFOS = 261,
+    GET_LAUNCH_SERVICES = 262,
+    CHECK_BUNDLE_EXIST_BY_DEVELOPER_ID_AND_ASSET_GROUP = 263,
+    SET_ALTERNATE_MODULE_ENABLED = 264,
+    GET_ALTERNATE_MODULE_STATE = 265,
+    GET_EXTENSION_SANDBOX_DATA_DIR = 266,
+    CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME = 267,
+    QUERY_RECONCILE_CACHE = 268,
 };
 
 /* SAID: 401-85 Interface No.85 subservice also provides the following interfaces */
@@ -319,6 +326,9 @@ enum class AppControlManagerInterfaceCode : uint8_t {
     DELETE_DISPOSED_RULES = 28,
     GET_DISPOSED_RULES = 29,
     GET_ALL_DISPOSED_RULES_BY_SETTER = 30,
+    SET_RECOVER_DISPOSED_RULE = 31,
+    GET_RECOVER_DISPOSED_RULE = 32,
+    DELETE_RECOVER_DISPOSED_RULE = 33,
 };
 
 /* SAID: 401-96 Interface No.96 subservice also provides the following interfaces */
@@ -350,6 +360,8 @@ enum class BundleInstallerInterfaceCode : uint8_t {
     UNINSTALL_NEW_PREINSTALLED_APPS = 19,
     CREATE_CLI_SANDBOX_APP = 20,
     DESTROY_CLI_SANDBOX_APP = 21,
+    GET_ENTERPRISE_RE_SIGNATURE_CERT_INFO = 22,
+    INSTALL_EXISTED_BUNDLE_BY_BUNDLE_NAME = 23,
 };
 
 /* SAID: 401-28 Interface No.28 subservice also provides the following interfaces */
@@ -387,10 +399,6 @@ enum class CleanCacheCallbackInterfaceCode : uint8_t {
 /* SAID: 401-234 Interface No.234 subservice also provides the following interfaces */
 enum class GetLargestItemsCallbackInterfaceCode : uint8_t {
     ON_GET_LARGEST_ITEMS_CALLBACK = 0,
-};
-
-enum class BundleStatsCallbackInterfaceCode : uint8_t {
-    ON_GET_BUNDLE_STATS_CALLBACK = 0,
 };
 
 /* SAID: 401-27 Interface No.26 subservice also provides the following interfaces */
@@ -462,6 +470,7 @@ enum class BundleResourceInterfaceCode : uint8_t {
     GET_EXTENSION_ABILITY_RESOURCE_INFO = 7,
     GET_ALL_UNINSTALL_BUNDLE_RESOURCE_INFO = 8,
     GET_LAUNCHER_ABILITY_RESOURCE_INFO_LIST = 9,
+    GET_THEME_TIMESTAMP = 10,
 };
 
 /* SAID: 401-233 Interface No.233 subservice also provides the following interfaces */

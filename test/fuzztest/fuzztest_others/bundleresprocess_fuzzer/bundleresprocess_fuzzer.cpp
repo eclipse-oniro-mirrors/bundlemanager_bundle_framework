@@ -168,6 +168,20 @@ bool DoSomethingInterestingWithMyAPIThree(const uint8_t* data, size_t size)
     ExtendResourceInfo extendResourceInfo;
     BundleResourceProcess::GetExtendResourceInfo(ABILITY_NAME, MODULE_NAME, extendResourceInfo);
     BundleResourceProcess::IsOnlineTheme(ABILITY_NAME);
+    bool isOnlineThemeFlag = false;
+    BundleResourceProcess::CheckThemeType(ABILITY_NAME, userId, isOnlineThemeFlag);
+    std::string themePath = fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH);
+    BundleResourceProcess::IsOtherIconsMaskExist(themePath);
+    std::string dynamicModuleName = fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH);
+    ResourceInfo dynamicIconResourceInfo;
+    GeneratResourceInfo(fdp, dynamicIconResourceInfo);
+    BundleResourceProcess::GetDynamicIconResourceInfo(ABILITY_NAME, dynamicModuleName, dynamicIconResourceInfo);
+    AbilityInfo launcherAbilityInfo;
+    BMSFuzzTestUtil::GenerateAbilityInfo<AbilityInfo>(fdp, launcherAbilityInfo);
+    BundleResourceProcess::ConvertToLauncherAbilityResourceInfo(launcherAbilityInfo);
+    ExtensionAbilityInfo extensionAbilityInfo;
+    BMSFuzzTestUtil::GenerateExtensionAbilityInfo(fdp, extensionAbilityInfo);
+    BundleResourceProcess::ConvertToExtensionAbilityResourceInfo(extensionAbilityInfo);
     return true;
 }
 }

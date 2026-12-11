@@ -19,6 +19,7 @@ namespace OHOS {
 namespace AppExecFwk {
 namespace {
 constexpr const char* INNER_BUNDLE_USER_INFO_UID = "uid";
+constexpr const char* INNER_BUNDLE_USER_INFO_APP_UID = "appUid";
 constexpr const char* INNER_BUNDLE_USER_INFO_GIDS = "gids";
 constexpr const char* INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID = "accessTokenId";
 constexpr const char* INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID_EX = "accessTokenIdEx";
@@ -35,12 +36,14 @@ constexpr const char* INNER_BUNDLE_USER_INFO_SANDBOX_INFOS = "sandboxInfos";
 constexpr const char* INNER_BUNDLE_USER_INFO_INSTALLED_PLUGIN_SET = "installedPluginSet";
 constexpr const char* INNER_BUNDLE_USER_INFO_CUR_DYNAMIC_ICON_MODULE = "curDynamicIconModule";
 constexpr const char* INNER_BUNDLE_USER_INFO_CUR_ALTERNATE_ICON_NAME = "curAlternateIconName";
+constexpr const char* INNER_BUNDLE_USER_INFO_IPC_GROUP_INFOS = "ipcGroupInfos";
 } // namespace
 
 void to_json(nlohmann::json& jsonObject, const InnerBundleUserInfo& innerBundleUserInfo)
 {
     jsonObject = nlohmann::json {
         {INNER_BUNDLE_USER_INFO_UID, innerBundleUserInfo.uid},
+        {INNER_BUNDLE_USER_INFO_APP_UID, innerBundleUserInfo.appUid},
         {INNER_BUNDLE_USER_INFO_GIDS, innerBundleUserInfo.gids},
         {INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID, innerBundleUserInfo.accessTokenId},
         {INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID_EX, innerBundleUserInfo.accessTokenIdEx},
@@ -57,6 +60,7 @@ void to_json(nlohmann::json& jsonObject, const InnerBundleUserInfo& innerBundleU
         {INNER_BUNDLE_USER_INFO_INSTALLED_PLUGIN_SET, innerBundleUserInfo.installedPluginSet},
         {INNER_BUNDLE_USER_INFO_CUR_DYNAMIC_ICON_MODULE, innerBundleUserInfo.curDynamicIconModule},
         {INNER_BUNDLE_USER_INFO_CUR_ALTERNATE_ICON_NAME, innerBundleUserInfo.curAlternateIconName},
+        {INNER_BUNDLE_USER_INFO_IPC_GROUP_INFOS, innerBundleUserInfo.ipcGroupInfos},
     };
 }
 
@@ -66,6 +70,8 @@ void from_json(const nlohmann::json& jsonObject, InnerBundleUserInfo& innerBundl
     int32_t parseResult = ERR_OK;
     GetValueIfFindKey<int32_t>(jsonObject, jsonObjectEnd, INNER_BUNDLE_USER_INFO_UID,
         innerBundleUserInfo.uid, JsonType::NUMBER, false, parseResult, ArrayType::NOT_ARRAY);
+    GetValueIfFindKey<int32_t>(jsonObject, jsonObjectEnd, INNER_BUNDLE_USER_INFO_APP_UID,
+        innerBundleUserInfo.appUid, JsonType::NUMBER, false, parseResult, ArrayType::NOT_ARRAY);
     GetValueIfFindKey<std::vector<int32_t>>(jsonObject, jsonObjectEnd, INNER_BUNDLE_USER_INFO_GIDS,
         innerBundleUserInfo.gids, JsonType::ARRAY, false, parseResult, ArrayType::NUMBER);
     GetValueIfFindKey<uint32_t>(jsonObject, jsonObjectEnd, INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID,
@@ -113,6 +119,22 @@ void from_json(const nlohmann::json& jsonObject, InnerBundleUserInfo& innerBundl
         innerBundleUserInfo.curDynamicIconModule, false, parseResult);
     BMSJsonUtil::GetStrValueIfFindKey(jsonObject, jsonObjectEnd, INNER_BUNDLE_USER_INFO_CUR_ALTERNATE_ICON_NAME,
         innerBundleUserInfo.curAlternateIconName, false, parseResult);
+    {
+        const nlohmann::json *mapPtr = nullptr;
+        BMSJsonUtil::GetMapObject(jsonObject, jsonObjectEnd,
+            INNER_BUNDLE_USER_INFO_IPC_GROUP_INFOS, mapPtr,
+            JsonType::OBJECT, ArrayType::NOT_ARRAY, false, parseResult);
+        if (mapPtr != nullptr) {
+            innerBundleUserInfo.ipcGroupInfos =
+                mapPtr->get<std::unordered_map<std::string, IpcGroupInfo>>();
+        }
+    }
+    // OTA compat: records persisted before appUid existed have no "appUid" key;
+    // appUid mirrors uid at this stage (the uid-to-userId parent requirement owns later migration).
+    if (innerBundleUserInfo.appUid == Constants::INVALID_UID &&
+        innerBundleUserInfo.uid != Constants::INVALID_UID) {
+        innerBundleUserInfo.appUid = innerBundleUserInfo.uid;
+    }
 }
 } // namespace AppExecFwk
 } // namespace OHOS

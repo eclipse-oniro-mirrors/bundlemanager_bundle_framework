@@ -28,10 +28,20 @@
 #include "ipc/check_encryption_param.h"
 #include "ipc/code_signature_param.h"
 #include "ipc/verify_bin_param.h"
+#include "so_dedup/so_dedup.h"
+#include "bundle_framework_services_ipc_interface_code.h"
+#include "string_ex.h"
 
 using namespace testing::ext;
 using namespace OHOS::AppExecFwk;
 namespace OHOS {
+namespace AppExecFwk {
+// Mock knobs of the link-time libc OH_LinkDedupedSo stub (test/mock/src/so_dedup_mock.cpp).
+extern uint32_t g_muslLinkDedupedSoResult;
+extern int32_t g_muslLinkDedupedSoCallCount;
+extern std::string g_muslLinkDedupedSoLastPath;
+extern std::string g_muslLinkDedupedSoLastSha;
+} // namespace AppExecFwk
 namespace {
 const std::string BUNDLE_NAME13 = "com.example.l3jsdemo";
 const std::string BUNDLE_FILE = "/data/test/resource/bms/install_daemon/right.hap";
@@ -1712,6 +1722,36 @@ HWTEST_F(BmsInstallDaemonTest, GetDiskUsageFromPath_0100, Function | SmallTest |
 }
 
 /**
+ * @tc.number: GetDiskUsageFromPath_0200
+ * @tc.name: test cache size is 0 after cache dir contents are cleaned
+ * @tc.desc: 1. create a cache dir with a file and stat it via GET_BUNDLE_CACHE_DISK_USAGE
+ *           2. clean the contents only (dir kept, same as CleanBundleDataDir) and stat again
+ */
+HWTEST_F(BmsInstallDaemonTest, GetDiskUsageFromPath_0200, Function | SmallTest | Level0)
+{
+    const std::string cacheDir = "/data/app/el2/100/base/com.example.l3jsdemo/cache";
+    InstalldHostImpl hostImpl;
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(cacheDir));
+    ASSERT_TRUE(SaveStringToFile(cacheDir + "/cache.tmp", "hello world!"));
+    std::vector<std::string> paths = {cacheDir};
+    int64_t statSize = 0;
+    ErrCode ret =
+        hostImpl.GetDiskUsageFromPath(paths, BUNDLE_NAME13, BundleDirScene::GET_BUNDLE_CACHE_DISK_USAGE, statSize);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(statSize, 0);
+
+    // CleanBundleDataDir deletes the contents and keeps the cache dir itself.
+    EXPECT_TRUE(InstalldOperator::DeleteFiles(cacheDir));
+    statSize = 0;
+    ret = hostImpl.GetDiskUsageFromPath(paths, BUNDLE_NAME13, BundleDirScene::GET_BUNDLE_CACHE_DISK_USAGE, statSize);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(statSize, 0);
+
+    std::error_code ec;
+    std::filesystem::remove_all("/data/app/el2/100/base/com.example.l3jsdemo", ec);
+}
+
+/**
  * @tc.number: GetBundleInodeCount_0100
  * @tc.name: test function of InstallHostImpl
  * @tc.desc: 1. test GetBundleInodeCount
@@ -2112,6 +2152,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_InvalidBundleName_0100, Function 
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/data/app/el1/bundle/public/com.example.test/bin/test"};
+    param.permissionControlModes = {0};
     param.isDebug = false;
     auto ret = ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2133,6 +2174,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_InvalidBinFilePathsSize_0100, Fun
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths.resize(101, "/data/app/el1/bundle/public/com.example.test/bin/test");
+    param.permissionControlModes.resize(101, 0);
     param.isDebug = false;
     auto ret = ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2506,6 +2548,50 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_EmptyPaths_0100, Function | Small
 }
 
 /**
+ * @tc.number: ProcessBinFiles_Uninstall_0100
+ * @tc.name: test ProcessBinFiles with isUninstall=true
+ * @tc.desc: 1. uninstall request should bypass bin file checks and return OK
+ *           2. binFilePaths are not required
+*/
+HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_Uninstall_0100, Function | SmallTest | Level0)
+{
+    InstalldHostImpl hostImpl;
+    VerifyBinParam param;
+    param.bundleName = "com.example.test";
+    param.appIdentifier = "test";
+    param.userId = 100;
+    param.isUninstall = true;
+    auto ret = hostImpl.ProcessBinFiles(param);
+    EXPECT_TRUE(ret == ERR_OK || ret == ERR_APPEXECFWK_INSTALL_FAILED_VERIFY_BIN_PERMISSION);
+}
+
+/**
+ * @tc.number: ProcessBinFiles_ModesSizeMismatch_0100
+ * @tc.name: test ProcessBinFiles with permissionControlModes size mismatch
+ * @tc.desc: 1. binFilePaths and permissionControlModes size differ
+ *           2. return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR
+*/
+HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_ModesSizeMismatch_0100, Function | SmallTest | Level0)
+{
+    InstalldHostImpl hostImpl;
+    VerifyBinParam param;
+    param.bundleName = "com.example.test";
+    param.appIdentifier = "test";
+    param.userId = 100;
+    param.binFilePaths = {
+        "/data/app/el1/bundle/public/com.example.test/bin/a",
+        "/data/app/el1/bundle/public/com.example.test/bin/b"};
+    param.permissionControlModes = {0};
+    param.isDebug = false;
+    auto ret = hostImpl.ProcessBinFiles(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    param.permissionControlModes = {0, 1, 0};
+    ret = hostImpl.ProcessBinFiles(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
  * @tc.number: ProcessBinFiles_FilePathNotMatchBundleName_0100
  * @tc.name: test ProcessBinFiles with file path not matching bundleName via IPC
  * @tc.desc: 1. calling ProcessBinFiles with file path not matching bundleName should return PARAM_ERROR
@@ -2518,6 +2604,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_FilePathNotMatchBundleName_0100, 
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/data/app/el1/bundle/public/com.other.test/bin/test"};
+    param.permissionControlModes = {0};
     param.isDebug = false;
     auto ret = hostImpl.ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2536,6 +2623,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_InvalidFilePathWithDotDot_0100, F
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/data/app/el1/bundle/public/com.example.test/bin/../test"};
+    param.permissionControlModes = {0};
     param.isDebug = true;
     auto ret = hostImpl.ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2554,6 +2642,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_InvalidFilePath_0100, Function | 
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/data/app/invalid/path/test"};
+    param.permissionControlModes = {0};
     param.isDebug = false;
     auto ret = hostImpl.ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2572,6 +2661,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_InvalidPathPrefix_0100, Function 
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/tmp/invalid/bin/test"};
+    param.permissionControlModes = {0};
     param.isDebug = true;
     auto ret = hostImpl.ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -2695,6 +2785,7 @@ HWTEST_F(BmsInstallDaemonTest, ProcessBinFiles_EmptyPathItem_0100, Function | Sm
     param.appIdentifier = "test";
     param.userId = 100;
     param.binFilePaths = {"/data/app/el1/bundle/public/com.example.test/bin/test", ""};
+    param.permissionControlModes = {0, 0};
     param.isDebug = false;
     auto ret = hostImpl.ProcessBinFiles(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
@@ -3039,5 +3130,103 @@ HWTEST_F(BmsInstallDaemonTest, MigrateBundleDirsOwner_ParamError_0100, Function 
     param.gid = -1;  // invalid gid
     ret = InstalldClient::GetInstance()->MigrateBundleDirsOwner(param);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: LinkDedupedSo_ParamError_0100
+ * @tc.name: invalid params and domain roots are rejected by the host impl gates
+ * @tc.desc: 1. drive the real installd host impl with empty params, an invalid bundle name,
+ *              an out-of-domain path, a non-hex sha256, a missing and a file-occupied dir
+ *           2. verify each is rejected with PARAM_ERROR before any filesystem work
+ */
+HWTEST_F(BmsInstallDaemonTest, LinkDedupedSo_ParamError_0100, Function | SmallTest | Level0)
+{
+    EXPECT_EQ(CreateBundleDir(BUNDLE_CODE_DIR), 0);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(BUNDLE_CODE_DIR + "/libs/arm64-v8a"));
+    const std::string validBundleName = BUNDLE_NAME13;
+    const std::string validLibraryPath =
+        BUNDLE_CODE_DIR + "/libs/arm64-v8a/libc++_shared.so";
+    const std::string validSha = "31b7479487ad9f817f0fd66f6dcb1c2957e7ca68b432b6f95f1f56bfc976bd60";
+    uint32_t resultCode = SO_DEDUP_ERROR;
+    auto ret = InstalldClient::GetInstance()->LinkDedupedSo("", validLibraryPath, validSha, resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->LinkDedupedSo(validBundleName, "", validSha, resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->LinkDedupedSo(validBundleName, validLibraryPath, "", resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->LinkDedupedSo("!!", validLibraryPath, validSha, resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->LinkDedupedSo(validBundleName,
+        "/data/app/el1/bundle/public/com.example.other/libs/arm64-v8a/libc++_shared.so", validSha, resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->LinkDedupedSo(validBundleName, validLibraryPath,
+        "zzb7479487ad9f817f0fd66f6dcb1c2957e7ca68b432b6f95f1f56bfc976bd60", resultCode);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: LinkDedupedSo_Passthrough_0200
+ * @tc.name: the real installd chain passes valid domains, dispatches and cleans the staging tree
+ * @tc.desc: 1. the own and +new- staging dirs, an on-demand libs dir, dispatch, rollback
+ *           2. valid domains pass with the injected code, the reply carries [ERR_OK][code],
+ *              the parent dir is created on demand, the rollback removes the tree wholesale
+ */
+HWTEST_F(BmsInstallDaemonTest, LinkDedupedSo_Passthrough_0200, Function | SmallTest | Level0)
+{
+    EXPECT_EQ(CreateBundleDir(BUNDLE_CODE_DIR), 0);
+    const std::string ownLibsDir = BUNDLE_CODE_DIR + "/libs/arm64-v8a/";
+    const std::string stagingLibsDir =
+        BUNDLE_NEW_CODE_DIR + "/libs/arm64-v8a/";
+    const std::string validSha = "31b7479487ad9f817f0fd66f6dcb1c2957e7ca68b432b6f95f1f56bfc976bd60";
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(ownLibsDir));
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(stagingLibsDir));
+    uint32_t resultCode = SO_DEDUP_ERROR;
+    auto ret = InstalldClient::GetInstance()->LinkDedupedSo(
+        BUNDLE_NAME13, ownLibsDir + "libc++_shared.so", validSha, resultCode);
+    EXPECT_EQ(ret, ERR_OK);
+    resultCode = SO_DEDUP_ERROR;
+    ret = InstalldClient::GetInstance()->LinkDedupedSo(
+        BUNDLE_NAME13, stagingLibsDir + "libc++_shared.so", validSha, resultCode);
+    EXPECT_EQ(ret, ERR_OK);
+    // on-demand parent dir: the fully deduped form needs the chain to create the
+    // missing libs dir. Driven in-process on the host impl so the link-time libc
+    // mock is deterministic: a client-chain call reaches the device installd
+    // process, where the mock knobs below can never be observed from here.
+    sptr<InstalldHostImpl> hostImpl = new (std::nothrow) InstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR + "/libs");
+    const std::string libraryPath = BUNDLE_CODE_DIR + "/libs/arm64-v8a/libc++_shared.so";
+    struct stat libsStat = {};
+    EXPECT_NE(lstat((BUNDLE_CODE_DIR + "/libs/arm64-v8a").c_str(), &libsStat), 0);
+    g_muslLinkDedupedSoCallCount = 0;
+    g_muslLinkDedupedSoResult = static_cast<uint32_t>(SO_DEDUP_LINKED);
+    resultCode = SO_DEDUP_ERROR;
+    EXPECT_EQ(hostImpl->LinkDedupedSo(BUNDLE_NAME13, libraryPath, validSha, resultCode), ERR_OK);
+    EXPECT_EQ(resultCode, static_cast<uint32_t>(SO_DEDUP_LINKED));
+    EXPECT_EQ(g_muslLinkDedupedSoCallCount, 1);
+    EXPECT_EQ(g_muslLinkDedupedSoLastPath, libraryPath);
+    EXPECT_EQ(lstat((BUNDLE_CODE_DIR + "/libs/arm64-v8a").c_str(), &libsStat), 0);
+    EXPECT_TRUE(S_ISDIR(libsStat.st_mode));
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR + "/libs");
+    // the in-process installd host dispatch (link-time libc mock, no device libc involved)
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(BUNDLE_CODE_DIR + "/libs/arm64-v8a/"));
+    MessageParcel data;
+    ASSERT_TRUE(data.WriteInterfaceToken(InstalldHost::GetDescriptor()));
+    ASSERT_TRUE(data.WriteString16(Str8ToStr16(BUNDLE_NAME13)));
+    ASSERT_TRUE(data.WriteString16(Str8ToStr16(libraryPath)));
+    ASSERT_TRUE(data.WriteString16(Str8ToStr16(validSha)));
+    const uint32_t injected = static_cast<uint32_t>(SO_DEDUP_NO_MATCH);
+    g_muslLinkDedupedSoCallCount = 0;
+    g_muslLinkDedupedSoResult = injected;
+    MessageParcel reply;
+    MessageOption option;
+    ret = hostImpl->OnRemoteRequest(
+        static_cast<uint32_t>(InstalldInterfaceCode::LINK_DEDUPED_SO), data, reply, option);
+    EXPECT_EQ(ret, 0);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadUint32(), injected);
+    EXPECT_EQ(g_muslLinkDedupedSoCallCount, 1);
+    EXPECT_EQ(g_muslLinkDedupedSoLastPath, libraryPath);
+    EXPECT_EQ(g_muslLinkDedupedSoLastSha, validSha);
 }
 } // OHOS

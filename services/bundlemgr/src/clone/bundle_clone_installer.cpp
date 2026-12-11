@@ -241,6 +241,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         return ERR_APPEXECFWK_NULL_PTR;
     }
 
+    std::lock_guard bundleGuard(dataMgr->GetBundleMutex(bundleName));
     std::lock_guard<std::mutex> cloneGuard(gCloneInstallerMutex);
     // 1. check whether original application installed or not
     InnerBundleInfo info;
@@ -275,6 +276,12 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         APP_LOGE("the origin application is not installed at current user");
         return ERR_APPEXECFWK_CLONE_INSTALL_NOT_INSTALLED_AT_SPECIFIED_USERID;
     }
+
+    ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE) {
+        return ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE;
+    }
+    CHECK_RESULT(sizeResult, "clone package size check failed %{public}d");
 
     ErrCode ackRes = info.VerifyAndAckCloneAppIndex(userId, appIndex);
     if (ackRes != ERR_OK) {
@@ -330,10 +337,34 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
     if (BundleSpmManager::IsEnabled() && keepDataReinstall) {
         existBeforeKeepDataApp_ = true;
     }
+    int32_t identityUid = 0;
     if (!tokenRecovered) {
-        int32_t identityUid = 0;
+        // SPM ON: a clone install carries no haps, so its session stays
+        // deferred (id 0) — but the identity-reuse shapes of InitToken run
+        // UpdateToken BEFORE any PrepareHapIdentity, and UpdateHapPolicy needs
+        // a live session (hasPermChecked). Create it with the INSTALLED
+        // main-app hap paths whenever the reuse plan is non-empty (the
+        // migration-failed keep-data record drives the update-interface
+        // fallback with the recorded token id; an S2 live leftover reuses its
+        // live token the same way).
+        if (BundleSpmManager::IsEnabled()) {
+            BundleSpmManager::FreshInstallIdentityPlan identityPlan =
+                BundleSpmManager::CheckNewInstallIdentity(userId, bundleName, appIndex,
+                    dataMgr.get());
+            if (identityPlan.reuseTokenId != 0) {
+                ErrCode createRet = spmSession_.CreateSessionByInstalledBundle(info, userId);
+                if (createRet != ERR_OK) {
+                    APP_LOGE("create spm session failed, bundleName:%{public}s errCode:%{public}d",
+                        bundleName.c_str(), createRet);
+                    return createRet;
+                }
+            }
+        }
+        // dataMgr feeds CheckNewInstallIdentity's keep-data record lookup —
+        // pass it under SPM ON only (the OFF path allocates the uid locally
+        // above and InitToken's OFF branch must stay a no-op for the clone).
         if (spmSession_.InitToken(info, userId, 0, newTokenIdEx, checkResult,
-            appProvisionInfo.appServiceCapabilities, nullptr, false, &identityUid) != ERR_OK) {
+            appProvisionInfo.appServiceCapabilities, dataMgr.get(), false, &identityUid) != ERR_OK) {
             auto result = BundlePermissionMgr::GetCheckResultMsg(checkResult);
             APP_LOGE("bundleName:%{public}s InitHapToken failed, %{public}s", bundleName.c_str(), result.c_str());
             return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
@@ -383,6 +414,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         .userId = userId,
         .appIndex = appIndex,
         .uid = uid,
+        .appUid = uid,
         .accessTokenId = newTokenIdEx.tokenIdExStruct.tokenID,
         .accessTokenIdEx = newTokenIdEx.tokenIDEx,
         .gids = tmpUserInfo.gids,
@@ -562,7 +594,10 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleUninstall(const std::string &bun
         uninstallBundleInfo.appIdentifier = appIdentifier_;
         uninstallBundleInfo.appProvisionType = info.GetAppProvisionType();
         uninstallBundleInfo.bundleType = info.GetApplicationBundleType();
+        uninstallBundleInfo.checkBySpm = info.IsBundleCheckBySpm();
         uninstallBundleInfo.deviceModeDistributionPolicy = info.GetDeviceModeDistributionPolicy();
+        uninstallBundleInfo.developerId = info.GetDeveloperId();
+        uninstallBundleInfo.assetAccessGroups = info.GetAssetAccessGroups();
         info.GetModuleNames(uninstallBundleInfo.moduleNames);
         std::string key = std::to_string(userId) + "_" + std::to_string(appIndex);
         uninstallBundleInfo.userInfos[key].uid = uid_;
@@ -647,6 +682,8 @@ bool BundleCloneInstaller::DeleteUninstalledCloneData(const std::string &bundleN
         .keepData = false,
     };
     std::shared_ptr<BundleCommonEventMgr> commonEventMgr = std::make_shared<BundleCommonEventMgr>();
+    installRes.developerId = uninstallBundleInfo.developerId;
+    installRes.SetAssetAccessGroups(uninstallBundleInfo.assetAccessGroups);
     commonEventMgr->NotifyUninstalledBundleCleared(installRes);
     return true;
 }

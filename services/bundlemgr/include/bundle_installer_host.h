@@ -163,12 +163,22 @@ public:
         const DestroyAppCloneParam &destroyAppCloneParam) override;
 
     virtual ErrCode InstallExisted(const std::string &bundleName, int32_t userId) override;
+    /**
+     * @brief Reinstall an already installed application by bundleName using its existing HAP paths.
+     * @param bundleName Indicates the bundle name of the application to reinstall.
+     * @param userId Indicates the target user id for target-instance validation/selection.
+     * @return Returns ERR_OK if the application is reinstalled successfully; returns errcode otherwise.
+     */
+    virtual ErrCode InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId) override;
     virtual ErrCode AddEnterpriseResignCert(
         const std::string &certAlias, const std::string &certContent, int32_t userId) override;
 
     virtual ErrCode DeleteEnterpriseReSignatureCert(const std::string &certificateAlias, int32_t userId) override;
 
     virtual ErrCode GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias) override;
+
+    virtual ErrCode GetEnterpriseReSignatureCertInfo(
+        int32_t userId, std::vector<EnterpriseCertInfo> &certInfos) override;
 
     virtual ErrCode UninstallNewPreinstalledApps(const std::vector<std::string> &bundleNames) override;
 
@@ -265,12 +275,14 @@ private:
     void HandleInstallCloneApp(MessageParcel &data, MessageParcel &reply);
     void HandleUninstallCloneApp(MessageParcel &data, MessageParcel &reply);
     void HandleInstallExisted(MessageParcel &data, MessageParcel &reply);
+    void HandleInstallExistedBundleByBundleName(MessageParcel &data, MessageParcel &reply);
     void HandleUninstallNewPreinstalledApps(MessageParcel &data, MessageParcel &reply);
     void HandleCreateCliSandboxApp(MessageParcel &data, MessageParcel &reply);
     void HandleDestroyCliSandboxApp(MessageParcel &data, MessageParcel &reply);
     void HandleAddEnterpriseResignCert(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleDeleteEnterpriseReSignatureCert(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetEnterpriseReSignatureCert(MessageParcel &data, MessageParcel &reply);
+    ErrCode HandleGetEnterpriseReSignatureCertInfo(MessageParcel &data, MessageParcel &reply);
 
     // Lets internal modules (backup/restore) share enterpriseCertMutex_ with the EDM cert
     // APIs; returns an owned unique_lock. Not an IPC entry, no permission check.
@@ -294,6 +306,7 @@ private:
      * @return Returns true if the operation crosses users; returns false otherwise.
      */
     bool IsAcrossUser(int32_t userId);
+    bool CheckRecoverDisposedRule(const std::string &bundleName, int32_t userId);
     ErrCode InnerAddEnterpriseResignCert(
         const std::string &certAlias, const std::string &certContent, int32_t userId);
     ErrCode VerifyInstallPermission();

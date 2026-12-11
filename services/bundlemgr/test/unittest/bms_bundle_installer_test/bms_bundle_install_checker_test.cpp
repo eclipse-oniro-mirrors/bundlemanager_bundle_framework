@@ -584,7 +584,7 @@ HWTEST_F(BmsBundleInstallCheckerTest, BundleInstallCheckerTest_0035, TestSize.Le
     auto ret = bundleInstallChecker.CheckAppDistributionType(distributionType);
     EXPECT_EQ(ret, ERR_OK);
 
-    bool clearRes = param.SaveBmsParam(Constants::APP_DISTRIBUTION_TYPE_WHITE_LIST, "");
+    bool clearRes = param.DeleteBmsParam(Constants::APP_DISTRIBUTION_TYPE_WHITE_LIST);
     EXPECT_TRUE(clearRes);
 }
 
@@ -605,7 +605,7 @@ HWTEST_F(BmsBundleInstallCheckerTest, BundleInstallCheckerTest_0036, TestSize.Le
     auto ret = bundleInstallChecker.CheckAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
     EXPECT_EQ(ret, ERR_APP_DISTRIBUTION_TYPE_NOT_ALLOW_INSTALL);
 
-    EXPECT_TRUE(bmsParam->SaveBmsParam(Constants::APP_DISTRIBUTION_TYPE_WHITE_LIST, ""));
+    EXPECT_TRUE(bmsParam->DeleteBmsParam(Constants::APP_DISTRIBUTION_TYPE_WHITE_LIST));
 }
 
 /**
@@ -2529,6 +2529,119 @@ HWTEST_F(BmsBundleInstallCheckerTest, ParseBundleInfo_0100, Function | SmallTest
     BundlePackInfo packInfo;
     bool ret = installChecker.ParseBundleInfo(bundlePath, info, packInfo);
     EXPECT_NE(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckInstallPackageSize_0100
+ * @tc.name: Check the single-package limit against the module's deviceTypes
+ * @tc.desc: Cover the 4 GiB and 200 GiB boundaries for HAP and HSP files.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, CheckInstallPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t GIB = 1024LL * 1024 * 1024;
+    constexpr int64_t LEGACY_LIMIT = 4 * GIB;
+    constexpr int64_t PC_LIMIT = 200 * GIB;
+    BundleInstallChecker installChecker;
+
+    for (const char *suffix : {".hap", ".hsp"}) {
+        std::string path = std::string("/data/local/tmp/bms_device_size_XXXXXX") + suffix;
+        const int fd = mkstemps(path.data(), 4);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanup([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        InnerBundleInfo info;
+        info.SetCurrentModulePackage(MODULE_PACKAGE);
+        auto &module = info.FetchInnerModuleInfos()[MODULE_PACKAGE];
+        ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+
+        ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT + 1), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"tablet"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"tablet", "2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"2in1", "2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        module.deviceTypes = {"2in1"};
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, LEGACY_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+
+        ASSERT_EQ(ftruncate(fd, PC_LIMIT), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+        ASSERT_EQ(ftruncate(fd, PC_LIMIT + 1), 0);
+        EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    }
+}
+
+/**
+ * @tc.number: CheckDriverPackageSize_0100
+ * @tc.name: Check the driver package size limit
+ * @tc.desc: A driver extension keeps the 4 GiB limit on a 2in1 module.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, CheckDriverPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t LEGACY_LIMIT = 4LL * 1024 * 1024 * 1024;
+    constexpr int64_t PC_LIMIT = 200LL * 1024 * 1024 * 1024;
+    char path[] = "/data/local/tmp/bms_driver_size_XXXXXX.hap";
+    const int fd = mkstemps(path, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(path);
+    });
+
+    BundleInstallChecker installChecker;
+    InnerBundleInfo info;
+    info.SetCurrentModulePackage(MODULE_PACKAGE);
+    info.FetchInnerModuleInfos()[MODULE_PACKAGE].deviceTypes = {"2in1"};
+    InnerExtensionInfo driverExtension;
+    driverExtension.type = ExtensionAbilityType::DRIVER;
+    info.AddModuleExtensionInfos({{"driver", driverExtension}});
+
+    ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT), 0);
+    EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, LEGACY_LIMIT + 1), 0);
+    EXPECT_EQ(installChecker.CheckInstallPackageSize(path, info, PC_LIMIT),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+}
+
+/**
+ * @tc.number: ParsePreInstallPackageSize_0100
+ * @tc.name: Reject an oversized preinstall HAP or HSP before parsing
+ * @tc.desc: Use sparse files that also fail parsing to verify the size error takes precedence.
+ */
+HWTEST_F(BmsBundleInstallCheckerTest, ParsePreInstallPackageSize_0100, Function | SmallTest | Level0)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    InstallCheckParam checkParam;
+    checkParam.isPreInstallApp = true;
+    for (const char *suffix : {".hap", ".hsp"}) {
+        std::string path = std::string("/data/local/tmp/bms_preinstall_parse_XXXXXX") + suffix;
+        const int fd = mkstemps(path.data(), 4);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanup([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        BundleInstallChecker installChecker;
+        std::vector<Security::Verify::HapVerifyResult> hapVerifyRes(1);
+        std::unordered_map<std::string, InnerBundleInfo> infos;
+        EXPECT_EQ(installChecker.ParseHapFiles({path}, checkParam, hapVerifyRes, infos),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_TRUE(infos.empty());
+    }
 }
 
 /**

@@ -15,11 +15,9 @@
 
 #include "bundle_install_checker.h"
 
-#include <sys/stat.h>
-#include <sys/statfs.h>
+#include <algorithm>
 
 #include "app_log_tag_wrapper.h"
-#include "bundle_extractor.h"
 #include "bundle_file_util.h"
 #include "bms_extension_data_mgr.h"
 #include "bundle_mgr_service.h"
@@ -38,9 +36,6 @@
 namespace OHOS {
 namespace AppExecFwk {
 namespace {
-constexpr const char* USER_DATA_DIR = "/data";
-constexpr double INODE_SAFETY_FACTOR = 1.5;
-constexpr uint8_t CREATE_DIRS_WHEN_INSTALL = 22;
 constexpr const char* PRIVILEGE_ALLOW_APP_DATA_NOT_CLEARED = "AllowAppDataNotCleared";
 constexpr const char* PRIVILEGE_ALLOW_APP_MULTI_PROCESS = "AllowAppMultiProcess";
 constexpr const char* PRIVILEGE_ALLOW_APP_DESKTOP_ICON_HIDE = "AllowAppDesktopIconHide";
@@ -78,9 +73,10 @@ constexpr int8_t SLAH_OFFSET = 2;
 constexpr int8_t THRESHOLD_VAL_LEN = 40;
 constexpr const char* DEVICE_TYPE_OF_DEFAULT = "default";
 constexpr const char* DEVICE_TYPE_OF_PHONE = "phone";
-constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
+constexpr const char* DEVICE_TYPE_OF_2IN1 = "2in1";
+constexpr int64_t LEGACY_PACKAGE_SIZE_LIMIT = 4LL * 1024 * 1024 * 1024;
+using ServiceConstants::APP_INSTALL_PATH;
 constexpr const char* EXTERNAL_DRIVER_SOURCE = "externalDriverSource";
-const uint32_t LEAST_FREE_INODE = 100000;
 
 const std::unordered_map<std::string, void (*)(AppPrivilegeCapability &appPrivilegeCapability)>
         PRIVILEGE_MAP = {
@@ -498,6 +494,13 @@ ErrCode BundleInstallChecker::ParseHapFiles(
     LOG_D(BMS_TAG_INSTALLER, "Parse hap file");
     ErrCode result = ERR_OK;
     for (uint32_t i = 0; i < bundlePaths.size(); ++i) {
+        if (checkParam.isPreInstallApp) {
+            result = BundleUtil::CheckFileSize(bundlePaths[i], LEGACY_PACKAGE_SIZE_LIMIT);
+            if (result != ERR_OK) {
+                LOG_E(BMS_TAG_INSTALLER, "preinstall package size check failed %{public}d", result);
+                return result;
+            }
+        }
         InnerBundleInfo newInfo;
         BundlePackInfo packInfo;
         Security::Verify::ProvisionInfo provisionInfo = hapVerifyRes[i].GetProvisionInfo();
@@ -513,6 +516,10 @@ ErrCode BundleInstallChecker::ParseHapFiles(
         if (result != ERR_OK) {
             LOG_E(BMS_TAG_INSTALLER, "bundle parse failed %{public}d", result);
             return result;
+        }
+        if (checkParam.isLargeInstall && !IsPcModule(newInfo.GetDeviceType(newInfo.GetCurrentModulePackage()))) {
+            LOG_E(BMS_TAG_INSTALLER, "large install requires a PC-only module");
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
         }
         newInfo.SetOrganization(provisionInfo.organization);
 #ifndef X86_EMULATOR_MODE
@@ -563,7 +570,7 @@ ErrCode BundleInstallChecker::ParseHapFiles(
         } else {
             newInfo.SetAppCrowdtestDeadline(Constants::INVALID_CROWDTEST_DEADLINE);
         }
-        if (!checkParam.isPreInstallApp) {
+        if (!checkParam.isPreInstallApp && !checkParam.isLargeInstall) {
             if ((result = CheckSystemSize(bundlePaths[i], checkParam.appType)) != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "install failed due to insufficient disk memory");
                 return result;
@@ -1009,6 +1016,20 @@ void BundleInstallChecker::SetPackInstallationFree(BundlePackInfo &bundlePackInf
     }
 }
 
+bool BundleInstallChecker::IsPcModule(const std::vector<std::string> &deviceTypes)
+{
+    return deviceTypes.size() == 1 && deviceTypes.front() == DEVICE_TYPE_OF_2IN1;
+}
+
+ErrCode BundleInstallChecker::CheckInstallPackageSize(const std::string &bundlePath, const InnerBundleInfo &info,
+    int64_t deviceLimit)
+{
+    const bool allowLargePackage = !info.HasDriverExtension() &&
+        IsPcModule(info.GetDeviceType(info.GetCurrentModulePackage()));
+    const int64_t maxSize = allowLargePackage ? deviceLimit : LEGACY_PACKAGE_SIZE_LIMIT;
+    return BundleUtil::CheckFileSize(bundlePath, maxSize);
+}
+
 ErrCode BundleInstallChecker::ParseBundleInfo(
     const std::string &bundleFilePath,
     InnerBundleInfo &info,
@@ -1024,6 +1045,11 @@ ErrCode BundleInstallChecker::ParseBundleInfo(
             LOG_E(BMS_TAG_INSTALLER, "%{public}s", resultMsg.c_str());
             SetCheckResultMsg(resultMsg);
         }
+        return result;
+    }
+
+    result = CheckInstallPackageSize(bundleFilePath, info, BundleFileUtil::GetMaxInstallPackageSize());
+    if (result != ERR_OK) {
         return result;
     }
 
@@ -1176,6 +1202,8 @@ ErrCode BundleInstallChecker::CheckAppLabelInfo(
     LOG_D(BMS_TAG_INSTALLER, "Check APP label");
     ErrCode ret = ERR_OK;
     std::string bundleName = (infos.begin()->second).GetBundleName();
+    const std::string firstModuleName = (infos.begin()->second).GetCurModuleName();
+    const std::string firstHapPath = infos.begin()->first;
     uint32_t versionCode = GetVersionCode(infos);
     auto [isHsp, moduleName, releaseType] = GetValidReleaseType(infos);
     bool singleton = (infos.begin()->second).IsSingleton();
@@ -1201,7 +1229,11 @@ ErrCode BundleInstallChecker::CheckAppLabelInfo(
     for (const auto &info : infos) {
         // check bundleName
         if (bundleName != info.second.GetBundleName()) {
-            LOG_E(BMS_TAG_INSTALLER, "bundleName not same");
+            LOG_E(BMS_TAG_INSTALLER, "bundleName not same: %{public}s vs %{public}s, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                bundleName.c_str(), info.second.GetBundleName().c_str(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_INSTALL_BUNDLENAME_NOT_SAME;
         }
         // check version
@@ -1209,12 +1241,20 @@ ErrCode BundleInstallChecker::CheckAppLabelInfo(
             if ((isPreInstallApp ? isPreInstallApp : info.second.IsPreInstallApp()) &&
                 info.second.GetAppType() == Constants::AppType::SYSTEM_APP && info.second.IsHsp()) {
                 if (versionCode < info.second.GetVersionCode()) {
-                    LOG_E(BMS_TAG_INSTALLER, "hsp version higer than entry!");
+                    LOG_E(BMS_TAG_INSTALLER, "hsp version higer than entry!, versionCode: %{public}u vs %{public}u, "
+                        "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                        versionCode, info.second.GetVersionCode(),
+                        firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                        firstHapPath.c_str(), info.first.c_str());
                     return ERR_APPEXECFWK_INSTALL_VERSIONCODE_NOT_SAME;
                 }
             } else {
                 if (versionCode != info.second.GetVersionCode()) {
-                    LOG_E(BMS_TAG_INSTALLER, "versionCode not same");
+                    LOG_E(BMS_TAG_INSTALLER, "versionCode not same: %{public}u vs %{public}u, "
+                        "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                        versionCode, info.second.GetVersionCode(),
+                        firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                        firstHapPath.c_str(), info.first.c_str());
                     return ERR_APPEXECFWK_INSTALL_VERSIONCODE_NOT_SAME;
                 }
             }
@@ -1225,41 +1265,78 @@ ErrCode BundleInstallChecker::CheckAppLabelInfo(
                 moduleName.c_str(), releaseType.c_str(),
                 info.second.GetCurModuleName().c_str(), info.second.GetReleaseType().c_str());
             if (!isHsp && !info.second.IsHsp()) {
-                LOG_E(BMS_TAG_INSTALLER, "releaseType not same");
+                LOG_E(BMS_TAG_INSTALLER, "releaseType not same: %{public}s vs %{public}s, "
+                    "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                    releaseType.c_str(), info.second.GetReleaseType().c_str(),
+                    firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                    firstHapPath.c_str(), info.first.c_str());
                 return ERR_APPEXECFWK_INSTALL_RELEASETYPE_NOT_SAME;
             }
         }
         if (singleton != info.second.IsSingleton()) {
-            LOG_E(BMS_TAG_INSTALLER, "singleton not same");
+            LOG_E(BMS_TAG_INSTALLER, "singleton not same: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                singleton, info.second.IsSingleton(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_INSTALL_SINGLETON_NOT_SAME;
         }
         if (appType != info.second.GetAppType()) {
-            LOG_E(BMS_TAG_INSTALLER, "appType not same");
+            LOG_E(BMS_TAG_INSTALLER, "appType not same: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                static_cast<int32_t>(appType), static_cast<int32_t>(info.second.GetAppType()),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_INSTALL_APPTYPE_NOT_SAME;
         }
         // check model type(FA or stage)
         if (isStage != info.second.GetIsNewVersion()) {
-            LOG_E(BMS_TAG_INSTALLER, "must be all FA model or all stage model");
+            LOG_E(BMS_TAG_INSTALLER, "must be all FA model or all stage model, isStage: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                isStage, info.second.GetIsNewVersion(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_INSTALL_STATE_ERROR;
         }
         if (targetBundleName != info.second.GetTargetBundleName()) {
-            LOG_E(BMS_TAG_INSTALLER, "targetBundleName not same");
+            LOG_E(BMS_TAG_INSTALLER, "targetBundleName not same: %{public}s vs %{public}s, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                targetBundleName.c_str(), info.second.GetTargetBundleName().c_str(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_BUNDLEMANAGER_OVERLAY_INSTALLATION_FAILED_TARGET_BUNDLE_NAME_NOT_SAME;
         }
         if (targetPriority != info.second.GetTargetPriority()) {
-            LOG_E(BMS_TAG_INSTALLER, "targetPriority not same");
+            LOG_E(BMS_TAG_INSTALLER, "targetPriority not same: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                targetPriority, info.second.GetTargetPriority(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_BUNDLEMANAGER_OVERLAY_INSTALLATION_FAILED_TARGET_PRIORITY_NOT_SAME;
         }
         if (bundleType != info.second.GetApplicationBundleType()) {
-            LOG_E(BMS_TAG_INSTALLER, "bundleType not same");
+            LOG_E(BMS_TAG_INSTALLER, "bundleType not same: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                static_cast<int32_t>(bundleType), static_cast<int32_t>(info.second.GetApplicationBundleType()),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_BUNDLE_TYPE_NOT_SAME;
         }
         if (isHmService != info.second.GetEntryInstallationFree()) {
-            LOG_E(BMS_TAG_INSTALLER, "application and hm service are not allowed installed simultaneously");
+            LOG_E(BMS_TAG_INSTALLER, "application and hm service are not allowed installed simultaneously, "
+                "isHmService: %{public}d vs %{public}d, moduleName: %{public}s vs %{public}s, "
+                "hapPath: %{private}s vs %{private}s",
+                isHmService, info.second.GetEntryInstallationFree(),
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             return ERR_APPEXECFWK_INSTALL_TYPE_ERROR;
         }
         if (debug != info.second.GetBaseApplicationInfo().debug) {
-            LOG_E(BMS_TAG_INSTALLER, "debug not same");
+            LOG_E(BMS_TAG_INSTALLER, "debug not same: %{public}d vs %{public}d, "
+                "moduleName: %{public}s vs %{public}s, hapPath: %{private}s vs %{private}s",
+                debug, info.second.GetBaseApplicationInfo().debug,
+                firstModuleName.c_str(), info.second.GetCurModuleName().c_str(),
+                firstHapPath.c_str(), info.first.c_str());
             isSameDebugType = false;
         }
         if (!hasEntry) {
@@ -1447,19 +1524,23 @@ bool BundleInstallChecker::GetHideDesktopIconByBundlePath(const std::string &bun
 ErrCode BundleInstallChecker::CheckModuleNameForMulitHaps(
     const std::unordered_map<std::string, InnerBundleInfo> &infos)
 {
-    std::set<std::string> moduleSet;
+    std::set<std::pair<std::string, bool>> moduleSet;
     for (const auto &info : infos) {
         std::vector<std::string> moduleVec = info.second.GetDistroModuleName();
         if (moduleVec.empty()) {
             LOG_E(BMS_TAG_INSTALLER, "moduleName vector is empty");
             return ERR_APPEXECFWK_INSTALL_INTERNAL_ERROR;
         }
-        if (moduleSet.count(moduleVec[0])) {
+        const auto &modules = info.second.GetInnerModuleInfos();
+        bool alternateModule = info.second.GetApplicationBundleType() == BundleType::SHARED &&
+            !modules.empty() && modules.begin()->second.alternateModule;
+        const auto key = std::make_pair(moduleVec[0], alternateModule);
+        if (moduleSet.count(key)) {
             LOG_E(BMS_TAG_INSTALLER, "the moduleName: %{public}s is not unique in the haps", moduleVec[0].c_str());
             SetCheckResultMsg("the moduleName: " + moduleVec[0] + " is not unique in the haps");
             return ERR_APPEXECFWK_INSTALL_NOT_UNIQUE_DISTRO_MODULE_NAME;
         }
-        moduleSet.insert(moduleVec[0]);
+        moduleSet.insert(key);
     }
     return ERR_OK;
 }
@@ -2245,98 +2326,6 @@ void BundleInstallChecker::SetIsAbcCompressed(const bool &isAbcCompressed)
 {
     isAbcCompressed_ = isAbcCompressed;
 }
-
-uint32_t BundleInstallChecker::CalculateSingleBundleInodes(const std::string &bundlePath,
-    const InnerBundleInfo &innerBundleInfo)
-{
-    // Get extracted files size from BundleExtractor with extraction conditions
-    BundleExtractor bundleExtractor(bundlePath);
-    if (!bundleExtractor.Init()) {
-        LOG_E(BMS_TAG_INSTALLER, "BundleExtractor init failed for %{public}s", bundlePath.c_str());
-        return 0;
-    }
-
-    // Get extraction condition parameters from InnerBundleInfo
-    const auto &moduleInfos = innerBundleInfo.GetInnerModuleInfos();
-    if (moduleInfos.empty()) {
-        LOG_W(BMS_TAG_INSTALLER, "No module info found for %{public}s", bundlePath.c_str());
-        return 0;
-    }
-
-    // Use of first module's info for extraction conditions
-    const auto &firstModule = moduleInfos.begin()->second;
-    bool isCompressNativeLibrary = firstModule.compressNativeLibs;
-    const std::string &arkNativeFileAbi = firstModule.cpuAbi;
-    const auto &hnpPackages = firstModule.hnpPackages;
-
-    // Get extracted files inode count directly
-    uint32_t extractedInodeCount = bundleExtractor.GetExtractedFileInodes(isCompressNativeLibrary,
-        !arkNativeFileAbi.empty(), hnpPackages);
-
-    LOG_D(BMS_TAG_INSTALLER,
-        "Bundle: %{public}s, extractedInodes=%{public}u",
-        bundlePath.c_str(),
-        extractedInodeCount);
-
-    return extractedInodeCount;
-}
-
-ErrCode BundleInstallChecker::CalculateInstallInodes(std::unordered_map<std::string, InnerBundleInfo> &infos,
-    bool isNewInstall)
-{
-    LOG_D(BMS_TAG_INSTALLER, "CalculateInstallInodes start");
-
-    uint32_t totalRequiredInodes = 0;
-    for (auto &infoPair : infos) {
-        const std::string &bundlePath = infoPair.first;
-        const InnerBundleInfo &innerBundleInfo = infoPair.second;
-
-        // Calculate inodes using common helper method
-        uint32_t inodes = CalculateSingleBundleInodes(bundlePath, innerBundleInfo);
-        totalRequiredInodes += inodes;
-    }
-
-    if (totalRequiredInodes == 0) {
-        LOG_W(BMS_TAG_INSTALLER, "Total required inodes is 0, skip check");
-        return ERR_OK;
-    }
-
-    if (isNewInstall) {
-        totalRequiredInodes += CREATE_DIRS_WHEN_INSTALL;
-    }
-
-    // Get system available inodes
-    struct statfs stat;
-    if (statfs(USER_DATA_DIR, &stat) != 0) {
-        LOG_E(BMS_TAG_INSTALLER, "statfs failed for %{public}s, error %{public}d",
-            USER_DATA_DIR, errno);
-        return ERR_OK;
-    }
-
-    // Calculate required inodes with safety factor (configurable) and 10w free limit
-    uint64_t requiredInodesWithSafety = static_cast<uint64_t>(totalRequiredInodes * INODE_SAFETY_FACTOR)
-        + LEAST_FREE_INODE;
-
-    LOG_D(BMS_TAG_INSTALLER,
-        "Inode check: totalRequired=%{public}u, withSafetyFactor=%{public}llu, "
-        "systemAvailable=%{public}llu, systemTotal=%{public}llu",
-        totalRequiredInodes,
-        static_cast<unsigned long long>(requiredInodesWithSafety),
-        static_cast<unsigned long long>(stat.f_ffree),
-        static_cast<unsigned long long>(stat.f_files));
-
-    if (stat.f_ffree < requiredInodesWithSafety) {
-        LOG_E(BMS_TAG_INSTALLER,
-            "Insufficient inodes: required=%{public}llu (with factor), available=%{public}llu",
-            static_cast<unsigned long long>(requiredInodesWithSafety),
-            static_cast<unsigned long long>(stat.f_ffree));
-        return ERR_APPEXECFWK_INSTALL_INODE_INSUFFICIENT;
-    }
-
-    LOG_D(BMS_TAG_INSTALLER, "CalculateInstallInodes completed successfully");
-    return BundleUtil::CheckOrphanNodeUseRateIsSufficient() ? ERR_OK : ERR_APPEXECFWK_INSTALL_INODE_INSUFFICIENT;
-}
-
 void BundleInstallChecker::HandleExtensionPermission(InnerBundleInfo &info)
 {
     if (info.GetAppType() != Constants::AppType::SYSTEM_APP || info.IsPreInstallApp()) {

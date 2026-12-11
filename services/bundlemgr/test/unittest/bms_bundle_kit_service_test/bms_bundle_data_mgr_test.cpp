@@ -43,6 +43,7 @@
 #include "bundle_stream_installer_host_impl.h"
 #include "bundle_exception_handler.h"
 #include "clean_cache_callback_proxy.h"
+#include "common_func.h"
 #include "directory_ex.h"
 #include "dual_mode_helper.h"
 #include "hidump_helper.h"
@@ -57,7 +58,6 @@
 #include "mock_clean_cache.h"
 #include "mock_bundle_status.h"
 #include "nlohmann/json.hpp"
-#include "parameters.h"
 #include "perf_profile.h"
 #include "plugin/plugin_bundle_info.h"
 #include "pre_bundle_profile.h"
@@ -488,9 +488,6 @@ void BmsBundleDataMgrTest::TearDownTestCase()
 
 void BmsBundleDataMgrTest::SetUp()
 {
-    OHOS::system::RemoveParameter("persist.bms.test_dual_mode");
-    OHOS::system::RemoveParameter("persist.bms.ispcmode");
-    OHOS::system::RemoveParameter("persist.bms.mainmode");
     installRes_ = {
         .bundleName = HAP_FILE_PATH,
         .modulePackage = HAP_FILE_PATH,
@@ -505,11 +502,7 @@ void BmsBundleDataMgrTest::SetUp()
 }
 
 void BmsBundleDataMgrTest::TearDown()
-{
-    OHOS::system::RemoveParameter("persist.bms.test_dual_mode");
-    OHOS::system::RemoveParameter("persist.bms.ispcmode");
-    OHOS::system::RemoveParameter("persist.bms.mainmode");
-}
+{}
 
 void BmsBundleDataMgrTest::ClearDataMgr()
 {
@@ -520,29 +513,6 @@ void BmsBundleDataMgrTest::ResetDataMgr()
 {
     bundleMgrService_->dataMgr_ = std::make_shared<BundleDataMgr>();
     EXPECT_NE(bundleMgrService_->dataMgr_, nullptr);
-}
-
-void SetDualModeCache(int32_t ispcmode, int32_t mainmode)
-{
-    OHOS::system::SetParameter("persist.bms.test_dual_mode", "true");
-    OHOS::system::SetParameter("persist.bms.ispcmode", std::to_string(ispcmode));
-    OHOS::system::SetParameter("persist.bms.mainmode", std::to_string(mainmode));
-}
-
-InnerBundleInfo CreateTestBundleInfo(const std::string &bundleName,
-    BundleType bundleType, bool isDualModeCloneApp = false, int32_t userId = -1)
-{
-    InnerBundleInfo info;
-    info.baseApplicationInfo_->bundleName = bundleName;
-    info.SetApplicationBundleType(bundleType);
-    info.SetDualModeCloneApp(isDualModeCloneApp);
-    if (userId >= Constants::START_USERID) {
-        InnerBundleUserInfo userInfo;
-        userInfo.bundleName = bundleName;
-        userInfo.bundleUserInfo.userId = userId;
-        info.AddInnerBundleUserInfo(userInfo);
-    }
-    return info;
 }
 
 void BmsBundleDataMgrTest::RemoveBundleinfo(const std::string &bundleName)
@@ -1635,7 +1605,14 @@ HWTEST_F(BmsBundleDataMgrTest, AllowAutoControlIntent_Query, Function | SmallTes
     bundleMgrService_->dataMgr_ = dataMgr;
     dataMgr->AddUserId(USERID);
     const std::string bundleName = "com.example.automation";
-    auto info = CreateTestBundleInfo(bundleName, BundleType::APP, false, USERID);
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetApplicationBundleType(BundleType::APP);
+    info.SetDualModeCloneApp(false);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
     info.baseBundleInfo_->name = bundleName;
     dataMgr->bundleInfos_.emplace(bundleName, info);
     const int32_t flags = static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION);
@@ -1669,7 +1646,14 @@ HWTEST_F(BmsBundleDataMgrTest, AllowAutoControlIntent_QueryErrors, Function | Sm
     dataMgr->AddUserId(USERID);
     dataMgr->AddUserId(USERID + 1);
     const std::string bundleName = "com.example.automation";
-    auto info = CreateTestBundleInfo(bundleName, BundleType::APP, false, USERID);
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetApplicationBundleType(BundleType::APP);
+    info.SetDualModeCloneApp(false);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
     info.baseBundleInfo_->name = bundleName;
     info.baseApplicationInfo_->allowAutoControlIntent = true;
     dataMgr->bundleInfos_.emplace(bundleName, info);
@@ -3493,87 +3477,6 @@ HWTEST_F(BmsBundleDataMgrTest, GetAppProvisionInfo_0100, Function | SmallTest | 
 }
 
 /**
- * @tc.number: GetAppProvisionInfo_0200
- * @tc.name: test GetAppProvisionInfo
- * @tc.desc: 1.system run normally of dual mode
- */
-HWTEST_F(BmsBundleDataMgrTest, GetAppProvisionInfo_0200, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    AppProvisionInfo appProvisionInfo;
-    GetBundleDataMgr()->bundleInfos_["com.test.isshare"] = CreateTestBundleInfo(
-        "com.test.isshare", BundleType::SHARED, false, Constants::START_USERID);
-    GetBundleDataMgr()->multiUserIdsSet_.insert(Constants::START_USERID);
-    ErrCode res = GetBundleDataMgr()->GetAppProvisionInfo(
-        "com.test.isshare", Constants::START_USERID, appProvisionInfo);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
-    GetBundleDataMgr()->multiUserIdsSet_.clear();
-}
-
-/**
- * @tc.number: GetListForBundleInfo_0100
- * @tc.name: Test GetListForBundleInfo
- * @tc.desc: empty bundleInfos_ and tempBundleInfos_ should be return empty list
- */
-HWTEST_F(BmsBundleDataMgrTest, GetListForBundleInfo_0100, Function | SmallTest | Level0)
-{
-    std::vector<std::pair<std::string, bool>> bundleInfoList;
-    GetBundleDataMgr()->GetListForBundleInfo(Constants::START_USERID, true, bundleInfoList);
-    EXPECT_TRUE(bundleInfoList.empty());
-    GetBundleDataMgr()->GetListForBundleInfo(Constants::START_USERID, false, bundleInfoList);
-    EXPECT_TRUE(bundleInfoList.empty());
-}
-
-/**
- * @tc.number: GetListForBundleInfo_0200
- * @tc.name: Test GetListForBundleInfo
- * @tc.desc: BundleType or UserId should be filtered out
- */
-HWTEST_F(BmsBundleDataMgrTest, GetListForBundleInfo_0200, Function | SmallTest | Level1)
-{
-    GetBundleDataMgr()->bundleInfos_["com.test.share"] = CreateTestBundleInfo(
-        "com.test.share", BundleType::SHARED, false, Constants::START_USERID);
-    GetBundleDataMgr()->bundleInfos_["com.test.skill"] = CreateTestBundleInfo(
-        "com.test.skill", BundleType::SKILL, false, Constants::START_USERID);
-    GetBundleDataMgr()->bundleInfos_["com.test.nouser"] = CreateTestBundleInfo(
-        "com.test.nouser", BundleType::APP);
-    std::vector<std::pair<std::string, bool>> bundleInfoList;
-    GetBundleDataMgr()->GetListForBundleInfo(Constants::START_USERID, false, bundleInfoList);
-    EXPECT_TRUE(bundleInfoList.empty());
-}
-
-/**
- * @tc.number: GetListForBundleInfo_0300
- * @tc.name: Test GetListForBundleInfo
- * @tc.desc: BundleType or UserId should be filtered out
- */
-HWTEST_F(BmsBundleDataMgrTest, GetListForBundleInfo_0300, Function | SmallTest | Level1)
-{
-    GetBundleDataMgr()->bundleInfos_["com.test.current"] = CreateTestBundleInfo(
-        "com.test.current", BundleType::APP, false, Constants::START_USERID);
-    GetBundleDataMgr()->bundleInfos_["com.test.temp"] = CreateTestBundleInfo(
-        "com.test.temp", BundleType::APP, true, Constants::START_USERID);
-
-    std::vector<std::pair<std::string, bool>> bundleInfoList;
-    GetBundleDataMgr()->GetListForBundleInfo(Constants::START_USERID, false, bundleInfoList);
-    ASSERT_EQ(bundleInfoList.size(), 2u);
-    bool hasCurrent = false;
-    bool hasTemp = false;
-    for (const auto &[name, isDualModeApp] : bundleInfoList) {
-        if (name == "com.test.current") {
-            hasCurrent = true;
-            EXPECT_FALSE(isDualModeApp);
-        }
-        if (name == "com.test.temp") {
-            hasTemp = true;
-            EXPECT_TRUE(isDualModeApp);
-        }
-    }
-    EXPECT_TRUE(hasCurrent);
-    EXPECT_TRUE(hasTemp);
-}
-
-/**
  * @tc.number: GetSharedBundleInfo_0100
  * @tc.name: Test GetSharedBundleInfo
  * @tc.desc: Test GetSharedBundleInfo with InnerBundleInfo
@@ -3707,124 +3610,6 @@ HWTEST_F(BmsBundleDataMgrTest, GetAdditionalInfo_0100, Function | SmallTest | Le
     ErrCode res = GetBundleDataMgr()->GetAdditionalInfo(
         BUNDLE_TEST1, additionalInfo);
     EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-}
-
-/**
- * @tc.number: GetAdditionalInfo_0200
- * @tc.name: test GetAdditionalInfo
- * @tc.desc: 1.system run dualmode
- */
-HWTEST_F(BmsBundleDataMgrTest, GetAdditionalInfo_0200, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    std::string additionalInfo = "";
-    GetBundleDataMgr()->bundleInfos_["com.addition.isshare"] = CreateTestBundleInfo(
-        "com.addition.isshare", BundleType::SHARED, false, Constants::START_USERID);
-    ErrCode res = GetBundleDataMgr()->GetAdditionalInfo(
-        "com.addition.isshare", additionalInfo);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
-    GetBundleDataMgr()->multiUserIdsSet_.clear();
-    GetBundleDataMgr()->bundleInfos_.erase("com.addition.isshare");
-}
-
-/**
- * @tc.number: GetAdditionalInfoForAllUser_0100
- * @tc.name: test GetAdditionalInfoForAllUser
- * @tc.desc: 1.system run dualmode ERR_BUNDLE_MANAGER_INTERNAL_ERROR
- */
-HWTEST_F(BmsBundleDataMgrTest, GetAdditionalInfoForAllUser_0100, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    std::string additionalInfo = "";
-    ErrCode res = GetBundleDataMgr()->GetAdditionalInfoForAllUser(
-        "com.addition.isshare", additionalInfo);
-    EXPECT_EQ(res, ERR_APPEXECFWK_DUAL_MODE_DEVICE_NOT_SUPPORTED);
-}
-
-/**
- * @tc.number: SetAdditionalInfo_0100
- * @tc.name: test SetAdditionalInfoByIndex with bundle not installed
- * @tc.desc: 1.main mode and dual mode clone app are both not installed
- *           2.get ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST
- */
-HWTEST_F(BmsBundleDataMgrTest, SetAdditionalInfo_0100, Function | SmallTest | Level0)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    GetBundleDataMgr()->bundleInfos_.clear();
-    GetBundleDataMgr()->tempBundleInfos_.clear();
-    std::string bundleName0 = "com.setaddition.current0";
-    std::string bundleName1 = "com.setaddition.current1";
-    std::string additionalInfo = "additionalInfo";
-    ErrCode res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName0, additionalInfo, Constants::DUAL_MODE_CLONE_APP_INDEX);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-    res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName1, additionalInfo, Constants::DUAL_MODE_CLONE_APP_INDEX);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-    res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName0, additionalInfo, Constants::DEFAULT_APP_INDEX);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-}
-
-/**
- * @tc.number: SetAdditionalInfo_0200
- * @tc.name: test SetAdditionalInfoByIndex when the app of appIndex is not installed
- * @tc.desc: 1.only main mode app installed, appIndex is DUAL_MODE_CLONE_APP_INDEX
- *           2.only dual mode clone app installed, appIndex is DEFAULT_APP_INDEX
- *           3.dual mode clone app not installed for any user, appIndex is DUAL_MODE_CLONE_APP_INDEX
- *           4.case 1 and 2 get ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE, case 3 gets
- *             ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST
- */
-HWTEST_F(BmsBundleDataMgrTest, SetAdditionalInfo_0200, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    GetBundleDataMgr()->multiUserIdsSet_.insert(Constants::ANY_USERID);
-    std::string bundleName0 = "com.setaddition.current0";
-    GetBundleDataMgr()->bundleInfos_[bundleName0] = CreateTestBundleInfo(
-        bundleName0, BundleType::APP, false, Constants::START_USERID);
-    std::string bundleName1 = "com.setaddition.current1";
-    GetBundleDataMgr()->bundleInfos_[bundleName1] = CreateTestBundleInfo(
-        bundleName1, BundleType::APP, true, Constants::START_USERID);
-    std::string bundleName2 = "com.setaddition.current2";
-    GetBundleDataMgr()->bundleInfos_[bundleName2] = CreateTestBundleInfo(
-        bundleName2, BundleType::APP, true, Constants::INVALID_USERID);
-    std::string additionalInfo = "additionalInfo";
-    ErrCode res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName0, additionalInfo, Constants::DUAL_MODE_CLONE_APP_INDEX);
-    EXPECT_EQ(res, ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE);
-    res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName1, additionalInfo, Constants::DEFAULT_APP_INDEX);
-    EXPECT_EQ(res, ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE);
-    res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName2, additionalInfo, Constants::DUAL_MODE_CLONE_APP_INDEX);
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-    GetBundleDataMgr()->bundleInfos_.clear();
-}
-
-/**
- * @tc.number: SetAdditionalInfo_0300
- * @tc.name: test SetAdditionalInfo
- * @tc.desc: 1.system run dualmode
- */
-HWTEST_F(BmsBundleDataMgrTest, SetAdditionalInfo_0300, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    GetBundleDataMgr()->multiUserIdsSet_.insert(Constants::ANY_USERID);
-    GetBundleDataMgr()->bundleInfos_.clear();
-    std::string bundleName0 = "com.setaddition.current0";
-    GetBundleDataMgr()->tempBundleInfos_[bundleName0] = CreateTestBundleInfo(
-        bundleName0, BundleType::SHARED, true, Constants::START_USERID);
-    std::string effectiveBundleName0 = DualModeHelper::GetDualModeBundleName(bundleName0);
-    AppProvisionInfo appProvisionInfo;
-    DelayedSingleton<AppProvisionInfoManager>::GetInstance()->AddAppProvisionInfo(
-        effectiveBundleName0, appProvisionInfo);
-    std::string additionalInfo = "additionalInfo";
-    ErrCode res = GetBundleDataMgr()->SetAdditionalInfoByIndex(
-        bundleName0, additionalInfo, Constants::DUAL_MODE_CLONE_APP_INDEX);
-    EXPECT_EQ(res, ERR_OK);
-    GetBundleDataMgr()->tempBundleInfos_.clear();
-    DelayedSingleton<AppProvisionInfoManager>::GetInstance()->DeleteAppProvisionInfo(
-        effectiveBundleName0);
 }
 
 /**
@@ -5329,6 +5114,40 @@ HWTEST_F(BmsBundleDataMgrTest, InsertQueryEventInfo_0100, Function | SmallTest |
     test.callingAppId = "asdf123";
     ret = InsertQueryEventInfo(ERR_BUNDLE_MANAGER_INTERNAL_ERROR, test);
     EXPECT_EQ(ret, true);
+}
+
+/**
+ * @tc.number: ConvertInvalidShortcutsToString_0100
+ * @tc.name: test ConvertInvalidShortcutsToString with empty boundaries
+ * @tc.desc: empty map converts to empty string, empty id list converts to bundle name with colon only.
+ */
+HWTEST_F(BmsBundleDataMgrTest, ConvertInvalidShortcutsToString_0100, Function | SmallTest | Level1)
+{
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    EXPECT_EQ(CommonFunc::ConvertInvalidShortcutsToString(invalidShortcuts), "");
+    invalidShortcuts["com.ohos.hello"] = {};
+    EXPECT_EQ(CommonFunc::ConvertInvalidShortcutsToString(invalidShortcuts), "com.ohos.hello:");
+    invalidShortcuts["com.ohos.world"] = {"id_test1"};
+    EXPECT_EQ(CommonFunc::ConvertInvalidShortcutsToString(invalidShortcuts),
+        "com.ohos.hello:; com.ohos.world: id_test1");
+}
+ 
+/**
+ * @tc.number: ConvertInvalidShortcutsToString_0200
+ * @tc.name: test ConvertInvalidShortcutsToString with normal items
+ * @tc.desc: shortcut ids are separated by ", " and bundles by "; ".
+ */
+HWTEST_F(BmsBundleDataMgrTest, ConvertInvalidShortcutsToString_0200, Function | SmallTest | Level1)
+{
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    invalidShortcuts["com.ohos.hello"] = {"id_test1", "id_test2"};
+    invalidShortcuts["com.ohos.world"] = {"id_test3"};
+    std::string result = CommonFunc::ConvertInvalidShortcutsToString(invalidShortcuts);
+    EXPECT_EQ(result, "com.ohos.hello: id_test1, id_test2; com.ohos.world: id_test3");
+    EXPECT_NE(result.find("id_test1, id_test2"), std::string::npos);
+    invalidShortcuts["com.ohos.hello"] = {"id_test1"};
+    EXPECT_EQ(CommonFunc::ConvertInvalidShortcutsToString(invalidShortcuts),
+        "com.ohos.hello: id_test1; com.ohos.world: id_test3");
 }
 
 /**
@@ -6925,34 +6744,6 @@ HWTEST_F(BmsBundleDataMgrTest, GetAllAppProvisionInfo_0600, Function | SmallTest
 }
 
 /**
- * @tc.number: GetAllAppProvisionInfo_1001
- * @tc.name: test GetAllAppProvisionInfo
- * @tc.desc: 1.Test the GetAllAppProvisionInfo by BundleMgrProxy  failed due to invalid userid
- */
-HWTEST_F(BmsBundleDataMgrTest, GetAllAppProvisionInfo_1001, Function | SmallTest | Level1)
-{
-    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_2IN1, ServiceConstants::DUAL_MODE_VALUE_TABLET);
-    GetBundleDataMgr()->multiUserIdsSet_.insert(Constants::ANY_USERID);
-    std::string bundleName0 = "com.test.current0";
-    GetBundleDataMgr()->bundleInfos_[bundleName0] = CreateTestBundleInfo(
-        bundleName0, BundleType::APP, false, Constants::START_USERID);
-    AppProvisionInfo appProvisionInfo;
-    DelayedSingleton<AppProvisionInfoManager>::GetInstance()->AddAppProvisionInfo(bundleName0, appProvisionInfo);
-
-    std::string bundleName1 = "com.test.current1";
-    GetBundleDataMgr()->bundleInfos_[bundleName1] = CreateTestBundleInfo(
-        bundleName1, BundleType::SHARED, false, Constants::START_USERID);
-
-    int32_t userId = Constants::ANY_USERID;
-    std::vector<AppProvisionInfo> appProvisionInfos;
-    ErrCode ret = GetBundleDataMgr()->GetAllAppProvisionInfo(userId, appProvisionInfos);
-    EXPECT_EQ(ret, ERR_OK);
-    EXPECT_EQ(appProvisionInfos.size(), 1u);
-    EXPECT_EQ(appProvisionInfos[0].bundleName, bundleName0);
-    GetBundleDataMgr()->bundleInfos_.clear();
-}
-
-/**
  * @tc.number: InnerGetAllAppProvisionInfo_0100
  * @tc.name: test InnerGetAllAppProvisionInfo
  * @tc.desc: 1.Test the InnerGetAllAppProvisionInfo
@@ -8507,5 +8298,359 @@ HWTEST_F(BmsBundleDataMgrTest, IsCacheClearable_0500, Function | SmallTest | Lev
     GetBundleDataMgr()->bundleInfos_.emplace(BUNDLE_TEST1, innerBundleInfo);
     EXPECT_TRUE(GetBundleDataMgr()->IsCacheClearable(BUNDLE_TEST1, USERID));
     GetBundleDataMgr()->bundleInfos_.erase(BUNDLE_TEST1);
+}
+
+static InnerBundleInfo MakeIdentityBundleInfoForCheck(const std::string &bundleName, int32_t userId,
+    const std::string &developerId, const std::string &assetAccessGroup)
+{
+    ApplicationInfo appInfo;
+    appInfo.bundleName = bundleName;
+    appInfo.assetAccessGroups.push_back(assetAccessGroup);
+    InnerBundleInfo info;
+    info.SetBaseApplicationInfo(appInfo);
+    info.UpdateDeveloperId(developerId);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = userId;
+    info.AddInnerBundleUserInfo(userInfo);
+    return info;
+}
+
+static UninstallBundleInfo MakeUninstallIdentityInfo(const std::string &developerId,
+    const std::string &assetAccessGroup, const std::string &userKey)
+{
+    UninstallBundleInfo info;
+    info.developerId = developerId;
+    info.assetAccessGroups.push_back(assetAccessGroup);
+    info.userInfos[userKey] = UninstallDataUserInfo();
+    return info;
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_InstalledKeptCloneDualMode,
+    Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const std::string installedBundle = "com.example.check.installed";
+    const std::string keptBundle = "com.example.check.kept";
+    const std::string cloneBundle = "com.example.check.clone";
+    const std::string hiddenBundle = "com.example.check.hidden";
+    dataMgr->bundleInfos_[installedBundle] = MakeIdentityBundleInfoForCheck(
+        installedBundle, USERID, "installedDeveloper", "installedGroup");
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(keptBundle,
+        MakeUninstallIdentityInfo("keptDeveloper", "keptGroup", std::to_string(USERID))));
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(cloneBundle,
+        MakeUninstallIdentityInfo("cloneDeveloper", "cloneGroup", std::to_string(USERID) + "_1")));
+    dataMgr->tempBundleInfos_[hiddenBundle] = MakeIdentityBundleInfoForCheck(
+        hiddenBundle, USERID, "hiddenDeveloper", "hiddenGroup");
+
+    bool isExist = false;
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "installedDeveloper", "installedGroup", USERID, isExist));
+    EXPECT_TRUE(isExist);
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "keptDeveloper", "keptGroup", USERID, isExist));
+    EXPECT_TRUE(isExist);
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "cloneDeveloper", "cloneGroup", USERID, isExist));
+    EXPECT_TRUE(isExist);
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "hiddenDeveloper", "hiddenGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+
+    dataMgr->bundleInfos_.erase(installedBundle);
+    dataMgr->tempBundleInfos_.erase(hiddenBundle);
+    ASSERT_NE(dataMgr->uninstallDataMgr_, nullptr);
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(keptBundle);
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(cloneBundle);
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_ErrorSemantics, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    bool isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_PARAM_ERROR, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "", "assetGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+    isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_PARAM_ERROR, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "developerId", "", USERID, isExist));
+    EXPECT_FALSE(isExist);
+    for (int32_t invalidUserId : {Constants::ALL_USERID, Constants::ANY_USERID,
+        Constants::INVALID_USERID, Constants::UNSPECIFIED_USERID}) {
+        EXPECT_EQ(ERR_BUNDLE_MANAGER_INVALID_USER_ID, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+            "developerId", "assetGroup", invalidUserId, isExist));
+    }
+
+    auto oldUninstallDataMgr = dataMgr->uninstallDataMgr_;
+    dataMgr->uninstallDataMgr_ = nullptr;
+    isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_INTERNAL_ERROR, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "missingDeveloper", "missingGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+    dataMgr->uninstallDataMgr_ = oldUninstallDataMgr;
+}
+
+static std::shared_ptr<UninstallDataMgrStorageRdb> CreateUninstallQueryStorage()
+{
+    auto storage = std::make_shared<UninstallDataMgrStorageRdb>();
+    BmsRdbConfig config;
+    config.dbName = "bms_uninstall_query_test.db";
+    config.tableName = "uninstall_bundle_info";
+    config.createTableSql = "CREATE TABLE IF NOT EXISTS uninstall_bundle_info "
+        "(BUNDLENAME TEXT PRIMARY KEY NOT NULL, UNINSTALL_BUNDLE_INFO TEXT NOT NULL);";
+    auto rdb = std::make_shared<RdbDataManager>(config);
+    storage->rdbDataManager_ = rdb;
+    EXPECT_TRUE(rdb->CreateTable());
+    EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates(config.tableName)));
+    return storage;
+}
+
+HWTEST_F(BmsBundleDataMgrTest, QueryAllUninstallBundleInfo_Empty, Function | SmallTest | Level1)
+{
+    auto storage = CreateUninstallQueryStorage();
+    ASSERT_NE(storage, nullptr);
+    auto rdb = storage->rdbDataManager_;
+    ASSERT_NE(rdb, nullptr);
+    ScopeGuard cleanup([rdb] {
+        rdb->bmsRdbConfig_.tableName = "uninstall_bundle_info";
+        EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates("uninstall_bundle_info")));
+    });
+    std::map<std::string, UninstallBundleInfo> infos;
+    infos["stale"] = UninstallBundleInfo();
+    EXPECT_TRUE(storage->QueryAllUninstallBundleInfo(infos));
+    EXPECT_TRUE(infos.empty());
+    // The existing interface still treats an empty table as failure.
+    EXPECT_FALSE(storage->GetAllUninstallBundleInfo(infos));
+}
+
+HWTEST_F(BmsBundleDataMgrTest, QueryAllUninstallBundleInfo_Records, Function | SmallTest | Level1)
+{
+    auto storage = CreateUninstallQueryStorage();
+    ASSERT_NE(storage, nullptr);
+    auto rdb = storage->rdbDataManager_;
+    ASSERT_NE(rdb, nullptr);
+    ScopeGuard cleanup([rdb] {
+        rdb->bmsRdbConfig_.tableName = "uninstall_bundle_info";
+        EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates("uninstall_bundle_info")));
+    });
+    const std::string bundleName = "com.example.query.retained";
+    UninstallBundleInfo info;
+    info.developerId = "retainedDeveloper";
+    info.assetAccessGroups = {"retainedGroup"};
+    const std::string userKey = std::to_string(Constants::START_USERID);
+    info.userInfos[userKey] = UninstallDataUserInfo();
+    EXPECT_TRUE(storage->UpdateUninstallBundleInfo(bundleName, info));
+    EXPECT_TRUE(storage->UpdateUninstallBundleInfo(bundleName + ".second", info));
+
+    std::map<std::string, UninstallBundleInfo> infos;
+    infos["stale"] = UninstallBundleInfo();
+    EXPECT_TRUE(storage->QueryAllUninstallBundleInfo(infos));
+    EXPECT_EQ(infos.size(), 2U);
+    EXPECT_EQ(infos.count("stale"), 0U);
+    for (const auto &name : {bundleName, bundleName + ".second"}) {
+        auto it = infos.find(name);
+        EXPECT_NE(it, infos.end());
+        if (it == infos.end()) {
+            continue;
+        }
+        EXPECT_EQ(it->second.developerId, info.developerId);
+        EXPECT_EQ(it->second.assetAccessGroups, info.assetAccessGroups);
+        EXPECT_EQ(it->second.userInfos.count(userKey), 1U);
+    }
+}
+
+HWTEST_F(BmsBundleDataMgrTest, QueryAllUninstallBundleInfo_QueryFailure, Function | SmallTest | Level1)
+{
+    auto storage = CreateUninstallQueryStorage();
+    ASSERT_NE(storage, nullptr);
+    auto rdb = storage->rdbDataManager_;
+    ASSERT_NE(rdb, nullptr);
+    ScopeGuard cleanup([rdb] {
+        rdb->bmsRdbConfig_.tableName = "uninstall_bundle_info";
+        EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates("uninstall_bundle_info")));
+    });
+    // A query against a missing table must fail rather than report an empty result.
+    rdb->bmsRdbConfig_.tableName = "uninstall_query_wrong_table";
+    std::map<std::string, UninstallBundleInfo> infos;
+    infos["stale"] = UninstallBundleInfo();
+    EXPECT_FALSE(storage->QueryAllUninstallBundleInfo(infos));
+    EXPECT_TRUE(infos.empty());
+    rdb->bmsRdbConfig_.tableName = "uninstall_bundle_info";
+}
+
+HWTEST_F(BmsBundleDataMgrTest, QueryAllUninstallBundleInfo_InvalidJson, Function | SmallTest | Level1)
+{
+    auto storage = CreateUninstallQueryStorage();
+    ASSERT_NE(storage, nullptr);
+    auto rdb = storage->rdbDataManager_;
+    ASSERT_NE(rdb, nullptr);
+    ScopeGuard cleanup([rdb] {
+        rdb->bmsRdbConfig_.tableName = "uninstall_bundle_info";
+        EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates("uninstall_bundle_info")));
+    });
+    NativeRdb::ValuesBucket values;
+    values.PutString("BUNDLENAME", "com.example.query.invalid");
+    values.PutString("UNINSTALL_BUNDLE_INFO", "invalid-json");
+    EXPECT_TRUE(rdb->InsertData(values));
+    std::map<std::string, UninstallBundleInfo> infos;
+    EXPECT_TRUE(storage->QueryAllUninstallBundleInfo(infos));
+    EXPECT_TRUE(infos.empty());
+
+    // Invalid JSON is skipped without discarding other valid records.
+    const std::string bundleName = "com.example.query.valid";
+    UninstallBundleInfo info;
+    info.developerId = "validDeveloper";
+    EXPECT_TRUE(storage->UpdateUninstallBundleInfo(bundleName, info));
+    EXPECT_TRUE(storage->QueryAllUninstallBundleInfo(infos));
+    EXPECT_EQ(infos.size(), 1U);
+    auto it = infos.find(bundleName);
+    EXPECT_NE(it, infos.end());
+    if (it != infos.end()) {
+        EXPECT_EQ(it->second.developerId, info.developerId);
+    }
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_EmptyUninstallRecords, Function | SmallTest | Level1)
+{
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    ASSERT_NE(dataMgr, nullptr);
+    auto storage = std::make_shared<UninstallDataMgrStorageRdb>();
+    ASSERT_NE(storage, nullptr);
+    BmsRdbConfig config;
+    config.dbName = "bms_identity_empty_uninstall_test.db";
+    config.tableName = "uninstall_bundle_info";
+    config.createTableSql = "CREATE TABLE IF NOT EXISTS uninstall_bundle_info "
+        "(BUNDLENAME TEXT PRIMARY KEY NOT NULL, UNINSTALL_BUNDLE_INFO TEXT NOT NULL);";
+    auto rdb = std::make_shared<RdbDataManager>(config);
+    ASSERT_NE(rdb, nullptr);
+    EXPECT_TRUE(rdb->CreateTable());
+    EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates(config.tableName)));
+    ScopeGuard cleanup([&] {
+        EXPECT_TRUE(rdb->DeleteData(NativeRdb::AbsRdbPredicates(config.tableName)));
+    });
+    storage->rdbDataManager_ = rdb;
+    dataMgr->uninstallDataMgr_ = storage;
+
+    bool isExist = true;
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "emptyRecordDeveloper", "emptyRecordGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_OldRecord, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const std::string oldBundle = "com.example.check.oldrecord";
+    UninstallBundleInfo oldInfo;
+    oldInfo.userInfos[std::to_string(USERID)] = UninstallDataUserInfo();
+    ASSERT_TRUE(dataMgr->UpdateUninstallBundleInfo(oldBundle, oldInfo));
+
+    bool isExist = true;
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "oldDeveloper", "oldGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+
+    ASSERT_NE(dataMgr->uninstallDataMgr_, nullptr);
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(oldBundle);
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_RejectDuplicateUser, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    ASSERT_NE(dataMgr->uninstallDataMgr_, nullptr);
+    const std::string bundleName = "com.example.check.duplicateuser";
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(bundleName);
+    ScopeGuard cleanup([&] {
+        dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(bundleName);
+    });
+    EXPECT_TRUE(dataMgr->UpdateUninstallBundleInfo(bundleName,
+        MakeUninstallIdentityInfo("duplicateOldDeveloper", "duplicateOldGroup", std::to_string(USERID))));
+    EXPECT_FALSE(dataMgr->UpdateUninstallBundleInfo(bundleName,
+        MakeUninstallIdentityInfo("duplicateNewDeveloper", "duplicateNewGroup", std::to_string(USERID))));
+
+    bool isExist = false;
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "duplicateOldDeveloper", "duplicateOldGroup", USERID, isExist));
+    EXPECT_TRUE(isExist);
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "duplicateNewDeveloper", "duplicateNewGroup", USERID, isExist));
+    EXPECT_FALSE(isExist);
+}
+
+HWTEST_F(BmsBundleDataMgrTest, CheckBundleExist_UserIsolation_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const std::string bundleName = "com.example.check.userisolation";
+    dataMgr->bundleInfos_[bundleName] = MakeIdentityBundleInfoForCheck(
+        bundleName, USERID, "isolationDeveloper", "isolationGroup");
+
+    // Both installed and kept-data records belong only to USERID, not USERID + 1.
+    const std::string keptBundle = "com.example.check.userisolation.kept";
+    ASSERT_NE(dataMgr->uninstallDataMgr_, nullptr);
+    ScopeGuard cleanup([&] {
+        dataMgr->bundleInfos_.erase(bundleName);
+        dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(keptBundle);
+    });
+    EXPECT_TRUE(dataMgr->UpdateUninstallBundleInfo(keptBundle,
+        MakeUninstallIdentityInfo("isolationDeveloper", "isolationGroup", std::to_string(USERID))));
+
+    bool isExist = true;
+    EXPECT_EQ(ERR_OK, dataMgr->CheckBundleExistByDeveloperIdAndAssetGroup(
+        "isolationDeveloper", "isolationGroup", USERID + 1, isExist));
+    EXPECT_FALSE(isExist);
+}
+
+/**
+ * @tc.name: AppUid_Query
+ * @tc.desc: The allocated appUid is returned by bundle and application queries.
+ */
+HWTEST_F(BmsBundleDataMgrTest, AppUid_Query, Function | SmallTest | Level1)
+{
+    auto originalDataMgr = GetBundleDataMgr();
+    ScopeGuard restore([originalDataMgr] { bundleMgrService_->dataMgr_ = originalDataMgr; });
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    bundleMgrService_->dataMgr_ = dataMgr;
+    dataMgr->AddUserId(USERID);
+    const std::string bundleName = "com.example.appuid";
+    constexpr int32_t allocatedAppUid = 20020155;
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.SetApplicationBundleType(BundleType::APP);
+    info.SetDualModeCloneApp(false);
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = bundleName;
+    userInfo.bundleUserInfo.userId = USERID;
+    userInfo.uid = allocatedAppUid;
+    userInfo.appUid = allocatedAppUid;
+    info.AddInnerBundleUserInfo(userInfo);
+    info.baseBundleInfo_->name = bundleName;
+    dataMgr->bundleInfos_.emplace(bundleName, info);
+    const int32_t flags = static_cast<int32_t>(GetBundleInfoFlag::GET_BUNDLE_INFO_WITH_APPLICATION);
+    BundleInfo result;
+    ASSERT_EQ(bundleMgrHostImpl_->GetBundleInfoV9(bundleName, flags, result, USERID), ERR_OK);
+    EXPECT_EQ(result.name, bundleName);
+    EXPECT_EQ(result.appUid, allocatedAppUid);
+    EXPECT_EQ(result.applicationInfo.bundleName, bundleName);
+    EXPECT_EQ(result.applicationInfo.appUid, allocatedAppUid);
+
+    BundleInfo basic;
+    ASSERT_EQ(bundleMgrHostImpl_->GetBundleInfoV9(bundleName, 0, basic, USERID), ERR_OK);
+    EXPECT_EQ(basic.name, bundleName);
+    // The top-level appUid comes from the record without any flag, while the embedded
+    // applicationInfo is only filled when GET_BUNDLE_INFO_WITH_APPLICATION is requested.
+    EXPECT_EQ(basic.appUid, allocatedAppUid);
+    EXPECT_TRUE(basic.applicationInfo.bundleName.empty());
+    EXPECT_EQ(basic.applicationInfo.appUid, Constants::INVALID_UID);
+
+    ApplicationInfo appInfo;
+    ASSERT_EQ(bundleMgrHostImpl_->GetApplicationInfoV9(bundleName,
+        static_cast<int32_t>(GetApplicationFlag::GET_APPLICATION_INFO_DEFAULT), USERID, appInfo), ERR_OK);
+    EXPECT_EQ(appInfo.bundleName, bundleName);
+    EXPECT_EQ(appInfo.appUid, allocatedAppUid);
 }
 } // OHOS

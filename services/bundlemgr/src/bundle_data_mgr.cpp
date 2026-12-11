@@ -28,6 +28,7 @@
 #include "ability_manager_helper.h"
 #include "accesstoken_kit.h"
 #include "bundle_spm_manager.h"
+#include "bundle_stats/bundle_stats_cache_mgr.h"
 #include "account_helper.h"
 #include "app_install_extended_info.h"
 #include "app_mgr_client.h"
@@ -39,6 +40,8 @@
 #include "bundle_common_event_mgr.h"
 #include "bundle_data_storage_rdb.h"
 #include "bundle_service_constants.h"
+#include "bundle_util.h"
+#include "common_event_support.h"
 #include "dual_mode_helper.h"
 #include "preinstall_data_storage_rdb.h"
 #include "hap_token_info.h"
@@ -100,6 +103,8 @@ namespace AppExecFwk {
 namespace {
 constexpr int MAX_EVENT_CALL_BACK_SIZE = 100;
 constexpr int8_t DATA_GROUP_INDEX_START = 1;
+constexpr int8_t IPC_GROUP_INDEX_START = 1;
+constexpr int32_t IPC_GROUP_INDEX_MAX = 50000;
 constexpr int8_t PROFILE_PREFIX_LENGTH = 9;
 constexpr int32_t MAX_PLUGIN_CALLBACK_SIZE = 256;
 constexpr uint16_t UUID_LENGTH_MAX = 512;
@@ -129,6 +134,11 @@ constexpr const char* JSON_SUFFIX = ".json";
 constexpr const char* SCHEME_HTTPS = "https";
 constexpr const char* META_DATA_SHORTCUTS_NAME = "ohos.ability.shortcuts";
 constexpr const char* BMS_EVENT_ADDITIONAL_INFO_CHANGED = "bms.event.ADDITIONAL_INFO_CHANGED";
+constexpr const char* ACCESS_TOKEN_ID = "accessTokenId";
+constexpr const char* IS_INSTALL_BY_BUNDLE_NAME = "isInstallByBundleName";
+constexpr const char* IS_RECOVER = "isRecover";
+constexpr const char* TYPE = "type";
+constexpr const char* RESULT_CODE = "resultCode";
 constexpr const char* CLONE_BUNDLE_PREFIX = "clone_";
 constexpr const char* RESOURCE_STRING_PREFIX = "$string:";
 constexpr const char* EMPTY_STRING = "";
@@ -165,6 +175,10 @@ constexpr const char* URI_SEPARATOR = "://";
 constexpr uint8_t PARAM_URI_SEPARATOR_LEN = 4;
 constexpr int8_t INVALID_BUNDLEID = -1;
 constexpr int32_t DATA_GROUP_UID_OFFSET = 100000;
+// Data group indexes use [1, 50000) so their uids land in [100001, 149999], splitting the per-user
+// uid space evenly with ipc groups (IPC_GROUP_UID_OFFSET 150000, index [1, 50000)) and avoiding overlap.
+constexpr int32_t DATA_GROUP_INDEX_MAX = 50000;
+constexpr int32_t IPC_GROUP_UID_OFFSET = 150000;
 constexpr int8_t ONLY_ONE_USER = 1;
 constexpr const char* LAST_ALLOCATED_BUNDLE_ID_KEY = "lastAllocatedBundleId";
 constexpr unsigned int OTA_CODE_ENCRYPTION_TIMEOUT = 4 * 60;
@@ -250,6 +264,14 @@ void BundleDataMgr::DefragMemory()
 bool BundleDataMgr::LoadDataFromPersistentStorage()
 {
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    // === DUAL_MODE: seed the default policy set (const.bms.devicemodedistributionpolicy) when
+    // the key was never persisted. Runs FIRST, before the empty-storage early return below, so
+    // the default is in place from the FIRST boot on (a fresh device has an empty DB and never
+    // reaches the classification path); once the key exists this is a no-op and the dual-mode
+    // classification later in this call applies the value. ===
+    if (DualModeHelper::IsDualModeDevice()) {
+        InitDualModeDefaultPoliciesNoLock();
+    }
     // Judge whether bundleState json db exists.
     // If it does not exist, create it and return the judgment result.
     bool bundleStateDbExist = bundleStateStorage_->HasBundleUserInfoJsonDb();
@@ -303,6 +325,13 @@ bool BundleDataMgr::IsBopdModeEnabled()
     };
     std::string bopdMode = OHOS::system::GetParameter("ohos.boot.bopd.mode", "");
     return !bopdMode.empty() && bopdModeSet.find(bopdMode) != bopdModeSet.end();
+}
+
+bool BundleDataMgr::IsCleanupModeEnabled()
+{
+    // The SA clean framework sets ohos.boot.cleanup.mode="true" to mark the cleanup window.
+    std::string cleanMode = OHOS::system::GetParameter("ohos.boot.cleanup.mode", "");
+    return cleanMode == "true";
 }
 
 void BundleDataMgr::CompatibleOldBundleStateInKvDb()
@@ -441,6 +470,119 @@ void BundleDataMgr::ResetBundleStateData()
             bundleInfoItem.second.ResetBundleState(Constants::ALL_USERID);
         }
     }
+}
+
+namespace {
+// Format tokens of the const.bms.devicemodedistributionpolicy value.
+constexpr const char* DUAL_MODE_PARAM_PC_KEY = "pcmode";
+constexpr const char* DUAL_MODE_PARAM_PAD_KEY = "padmode";
+constexpr char DUAL_MODE_PARAM_SEGMENT_SEP = ';';
+constexpr char DUAL_MODE_PARAM_KEY_VALUE_SEP = ':';
+// Truncated preview length for a malformed parameter on the skip log (the value is device
+// config and normally short, but a corrupted one may be arbitrarily long).
+constexpr size_t DUAL_MODE_PARAM_LOG_PREVIEW_LEN = 50;
+
+// Parse "pcmode:0,1,3,4,5,6,7,8;padmode:0,2,3,4,5,6,7,8;" into the per-mode policy CSVs.
+// Segment order is free, a trailing ';' is optional and empty/unknown segments are skipped.
+// On a duplicate mode key the first occurrence wins. Returns true only when BOTH mode keys
+// were found with a non-empty value; the CSVs themselves are validated by the caller through
+// DualModeHelper::ParsePersistedPolicies (the single validation source for policy CSVs).
+bool ParseDeviceModeDistributionParam(const std::string &param,
+    std::string &pcModePolicies, std::string &padModePolicies)
+{
+    bool hasPcMode = false;
+    bool hasPadMode = false;
+    size_t pos = 0;
+    while (pos < param.size()) {
+        size_t segmentEnd = param.find(DUAL_MODE_PARAM_SEGMENT_SEP, pos);
+        size_t segmentLen = (segmentEnd == std::string::npos) ? (param.size() - pos)
+            : (segmentEnd - pos);
+        std::string segment = param.substr(pos, segmentLen);
+        pos = (segmentEnd == std::string::npos) ? param.size() : segmentEnd + 1;
+        size_t keyValueSep = segment.find(DUAL_MODE_PARAM_KEY_VALUE_SEP);
+        if (keyValueSep == std::string::npos) {
+            continue;  // malformed segment: skip, keep parsing the remaining ones
+        }
+        std::string key = segment.substr(0, keyValueSep);
+        std::string value = segment.substr(keyValueSep + 1);
+        if (key == DUAL_MODE_PARAM_PC_KEY && !hasPcMode) {
+            pcModePolicies = value;
+            hasPcMode = true;
+        } else if (key == DUAL_MODE_PARAM_PAD_KEY && !hasPadMode) {
+            padModePolicies = value;
+            hasPadMode = true;
+        }
+    }
+    return hasPcMode && hasPadMode && !pcModePolicies.empty() && !padModePolicies.empty();
+}
+}  // namespace
+
+// === DUAL_MODE: seed the default device-mode distribution policies ===
+// On a dual-mode device, when DualModeDeviceModeDistributionPolicies was never persisted (no
+// explicit switch has run yet), seed it with the device-configured default: parse
+// const.bms.devicemodedistributionpolicy into the per-mode policy CSVs, pick the current
+// system mode's CSV (GetSysMode: 0=tablet -> padmode, 1=2in1 -> pcmode) and persist it.
+// Called at the start of LoadDataFromPersistentStorage — BEFORE its empty-storage early
+// return — so the default is in place from the FIRST boot on (a fresh device has an empty DB
+// and never reaches the boot classification); on later boots the dual-mode classification in
+// the same call applies the value. Idempotent: an existing key is never touched (an explicit
+// switch result always wins). Every skip path (param missing, unparseable format, unclear
+// mode, invalid policy CSV, save failure) only logs and leaves the key absent, so the boot
+// classification falls back to the mode-based requirement-1 logic and a later explicit switch
+// works as usual. The bms_param RDB access inside the boot bundleInfoMutex_ window follows the
+// switch-path precedent (a low-frequency one-shot management op; see the note in
+// FilterBundleListByDeviceModeDistributionPolicies).
+void BundleDataMgr::InitDualModeDefaultPoliciesNoLock()
+{
+    auto bmsPara = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    if (bmsPara == nullptr) {
+        APP_LOGE_NOFUNC("Dual mode: init default policies failed, bmsPara is nullptr");
+        return;
+    }
+    // The requirement: an existing DualModeDeviceModeDistributionPolicies value is left as is.
+    std::string policiesStr;
+    if (bmsPara->GetBmsParam(ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY,
+        policiesStr)) {
+        APP_LOGD("Dual mode: policies already exist, skip default policies init");
+        return;
+    }
+    std::string param = OHOS::system::GetParameter(
+        ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICY_PARAM, "");
+    if (param.empty()) {
+        APP_LOGE_NOFUNC("Dual mode: no default policies param, skip default policies init");
+        return;
+    }
+    std::string pcModePolicies;
+    std::string padModePolicies;
+    if (!ParseDeviceModeDistributionParam(param, pcModePolicies, padModePolicies)) {
+        APP_LOGW_NOFUNC("Dual mode: default policies param malformed, skip: %{public}s",
+            param.substr(0, DUAL_MODE_PARAM_LOG_PREVIEW_LEN).c_str());
+        return;
+    }
+    // The requirement: with an unclear current mode nothing is processed, only a log is left.
+    int32_t sysMode = DualModeHelper::GetSysMode();
+    if (sysMode == ServiceConstants::DUAL_MODE_VALUE_INVALID) {
+        APP_LOGW_NOFUNC("Dual mode: current mode unclear, skip default policies init");
+        return;
+    }
+    std::string defaultPolicies = (sysMode == ServiceConstants::DUAL_MODE_VALUE_2IN1)
+        ? pcModePolicies
+        : padModePolicies;
+    // Only seed a CSV the persisted-value parse accepts (single validation source); an
+    // invalid configured set stays unpersisted so it cannot block a later correct seeding.
+    std::set<DeviceModeDistributionPolicy> policySet;
+    if (!DualModeHelper::ParsePersistedPolicies(defaultPolicies, policySet)) {
+        APP_LOGW_NOFUNC("Dual mode: default policies invalid, mode %{public}d, skip: %{public}s",
+            sysMode, defaultPolicies.c_str());
+        return;
+    }
+    if (!bmsPara->SaveBmsParam(ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY,
+        defaultPolicies)) {
+        APP_LOGE_NOFUNC("Dual mode: save default policies failed");
+        return;
+    }
+    APP_LOGI("Dual mode: default policies saved, mode %{public}d, policies %{public}s",
+        sysMode, defaultPolicies.c_str());
 }
 
 void BundleDataMgr::ClassifyDualModeAppsNoLock()
@@ -1003,6 +1145,9 @@ bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundl
         APP_LOGW("bundleName: %{public}s : bundle info already exist", bundleName.c_str());
         return false;
     }
+    // ipc groups were prepared on the temp copy without uid; allocate them while still holding the lock
+    // so the uid index stays globally unique and the commit below stays atomic.
+    AllocateIpcGroupInfos(info);
 
     std::lock_guard<std::mutex> stateLock(stateMutex_);
     std::string stateKey = info.IsDualModeCloneApp()
@@ -1238,6 +1383,135 @@ bool BundleDataMgr::GetUninstallBundleInfoWithUserAndAppIndex(const std::string 
     return true;
 }
 
+bool BundleDataMgr::MatchInstalledBundle(const std::map<std::string, InnerBundleInfo> &bundleInfos,
+    const std::string &developerId, const std::string &assetAccessGroup, int32_t userId) const
+{
+    for (const auto &item : bundleInfos) {
+        const InnerBundleInfo &info = item.second;
+        if (info.GetDeveloperId() != developerId) {
+            continue;
+        }
+        const auto &assetAccessGroups = info.GetAssetAccessGroups();
+        if (std::find(assetAccessGroups.begin(), assetAccessGroups.end(), assetAccessGroup) ==
+            assetAccessGroups.end()) {
+            continue;
+        }
+        if (info.HasInnerBundleUserInfo(userId)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool BundleDataMgr::IsUninstallRecordVisible(const std::string &bundleKey, DeviceModeDistributionPolicy policy,
+    bool isSecondaryMode, const std::set<DeviceModeDistributionPolicy> &policySet) const
+{
+    const bool isCloneKey = DualModeHelper::IsDualModeCloneKey(bundleKey);
+    // Prefixed records are visible only in secondary mode, including legacy records without a persisted policy.
+    if (isCloneKey) {
+        return isSecondaryMode;
+    }
+    // The key is unprefixed here, so a different-package record is visible only in primary mode.
+    if (DualModeHelper::IsDiffPackageCategory(policy)) {
+        return !isSecondaryMode;
+    }
+    // Records with an unspecified policy remain visible regardless of the policy set.
+    if (policy == DeviceModeDistributionPolicy::UNSPECIFIED) {
+        return true;
+    }
+    // A valid policy set determines visibility and takes precedence over the mode defaults below.
+    if (!policySet.empty()) {
+        return policySet.count(policy) != 0;
+    }
+    // Without a valid policy set, main-only records are visible only in primary mode.
+    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
+        return !isSecondaryMode;
+    }
+    // Without a valid policy set, sub-only records are visible only in secondary mode.
+    if (policy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        return isSecondaryMode;
+    }
+    return true;
+}
+
+bool BundleDataMgr::MatchUninstallBundleInfo(const std::map<std::string, UninstallBundleInfo> &uninstallBundleInfos,
+    const std::string &developerId, const std::string &assetAccessGroup, int32_t userId) const
+{
+    const bool isDualModeDevice = DualModeHelper::IsDualModeDevice();
+    const bool isSecondaryMode = isDualModeDevice && DualModeHelper::IsSecondaryMode();
+    std::set<DeviceModeDistributionPolicy> policySet;
+    if (isDualModeDevice) {
+        auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+        std::string policiesStr;
+        if (bmsParam != nullptr && bmsParam->GetBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, policiesStr)) {
+            if (!DualModeHelper::ParsePersistedPolicies(policiesStr, policySet)) {
+                policySet.clear();
+            }
+        }
+    }
+    const std::string userKey = std::to_string(userId);
+    for (const auto &item : uninstallBundleInfos) {
+        const UninstallBundleInfo &uninstallBundleInfo = item.second;
+        if (!isDualModeDevice) {
+            // On non-dual-mode devices, exclude records with the secondary-mode prefix.
+            if (DualModeHelper::IsDualModeCloneKey(item.first)) {
+                continue;
+            }
+        } else if (!IsUninstallRecordVisible(item.first, uninstallBundleInfo.deviceModeDistributionPolicy,
+            isSecondaryMode, policySet)) {
+            continue;
+        }
+        if (uninstallBundleInfo.developerId != developerId) {
+            continue;
+        }
+        if (std::find(uninstallBundleInfo.assetAccessGroups.begin(),
+            uninstallBundleInfo.assetAccessGroups.end(), assetAccessGroup) ==
+            uninstallBundleInfo.assetAccessGroups.end()) {
+            continue;
+        }
+        for (const auto &userInfo : uninstallBundleInfo.userInfos) {
+            const std::string &key = userInfo.first;
+            if (key == userKey ||
+                (key.size() > userKey.size() && key.compare(0, userKey.size(), userKey) == 0 &&
+                key[userKey.size()] == '_')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+ErrCode BundleDataMgr::CheckBundleExistByDeveloperIdAndAssetGroup(
+    const std::string &developerId, const std::string &assetAccessGroup, int32_t userId, bool &isExist) const
+{
+    isExist = false;
+    if (developerId.empty() || assetAccessGroup.empty()) {
+        APP_LOGE("developerId or assetAccessGroup is empty");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    if (userId < Constants::DEFAULT_USERID) {
+        APP_LOGE("invalid userId %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+
+    {
+        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        if (MatchInstalledBundle(bundleInfos_, developerId, assetAccessGroup, userId)) {
+            isExist = true;
+            return ERR_OK;
+        }
+    }
+
+    std::map<std::string, UninstallBundleInfo> uninstallBundleInfos;
+    if (!QueryAllUninstallBundleInfo(uninstallBundleInfos)) {
+        APP_LOGE("get all uninstall bundle info failed");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    isExist = MatchUninstallBundleInfo(uninstallBundleInfos, developerId, assetAccessGroup, userId);
+    return ERR_OK;
+}
+
 bool BundleDataMgr::UpdateUninstallBundleInfo(const std::string &bundleName,
     const UninstallBundleInfo &uninstallBundleInfo)
 {
@@ -1258,6 +1532,9 @@ bool BundleDataMgr::UpdateUninstallBundleInfo(const std::string &bundleName,
         }
         oldUninstallBundleInfo.userInfos[newUser] = uninstallBundleInfo.userInfos.begin()->second;
         oldUninstallBundleInfo.deviceModeDistributionPolicy = uninstallBundleInfo.deviceModeDistributionPolicy;
+        oldUninstallBundleInfo.checkBySpm = uninstallBundleInfo.checkBySpm;
+        oldUninstallBundleInfo.developerId = uninstallBundleInfo.developerId;
+        oldUninstallBundleInfo.assetAccessGroups = uninstallBundleInfo.assetAccessGroups;
         return uninstallDataMgr_->UpdateUninstallBundleInfo(bundleName, oldUninstallBundleInfo);
     }
     return uninstallDataMgr_->UpdateUninstallBundleInfo(bundleName, uninstallBundleInfo);
@@ -1285,6 +1562,17 @@ bool BundleDataMgr::GetAllUninstallBundleInfo(
         return false;
     }
     return uninstallDataMgr_->GetAllUninstallBundleInfo(uninstallBundleInfos);
+}
+
+bool BundleDataMgr::QueryAllUninstallBundleInfo(
+    std::map<std::string, UninstallBundleInfo> &uninstallBundleInfos) const
+{
+    uninstallBundleInfos.clear();
+    if (uninstallDataMgr_ == nullptr) {
+        APP_LOGE("uninstallDataMgr is null");
+        return false;
+    }
+    return uninstallDataMgr_->QueryAllUninstallBundleInfo(uninstallBundleInfos);
 }
 
 bool BundleDataMgr::DeleteUninstallBundleInfo(const std::string &bundleName, int32_t userId)
@@ -1542,6 +1830,9 @@ bool BundleDataMgr::RemoveInnerBundleUserInfo(
     } else {
         bundleStateStorage_->DeleteBundleState(bundleName, userId);
     }
+    // The bundle may stay installed for other users, so only this user's
+    // (bundleName, userId) stats-cache rows are dropped here.
+    BundleStatsCacheMgr::OnBundleUserRemoved(bundleName, userId);
     return true;
 }
 
@@ -1602,6 +1893,15 @@ bool BundleDataMgr::UpdateInnerBundleInfo(InnerBundleInfo &newInfo, InnerBundleI
     oldInfo.SetAppPrivilegeLevel(newInfo.GetAppPrivilegeLevel());
     oldInfo.UpdateAppDetailAbilityAttrs();
     oldInfo.UpdateDataGroupInfos(newInfo.GetDataGroupInfos());
+    for (const auto &userItem : newInfo.GetInnerBundleUserInfos()) {
+        int32_t userId = userItem.second.bundleUserInfo.userId;
+        if (newInfo.IsIpcGroupsPrepared()) {
+            // The install path resolved the full declaration, so an empty map really means "none".
+            oldInfo.SetIpcGroupInfos(userId, userItem.second.ipcGroupInfos);
+        } else {
+            oldInfo.UpdateIpcGroupInfos(userId, userItem.second.ipcGroupInfos);
+        }
+    }
     if (oldInfo.GetBaseApplicationInfo().needAppDetail) {
         AddAppDetailAbilityInfo(oldInfo);
     }
@@ -3345,6 +3645,7 @@ void BundleDataMgr::ModifyApplicationInfoByCloneInfo(const InnerBundleCloneInfo 
     applicationInfo.accessTokenIdEx = cloneInfo.accessTokenIdEx;
     applicationInfo.enabled = cloneInfo.enabled;
     applicationInfo.uid = cloneInfo.uid;
+    applicationInfo.appUid = cloneInfo.appUid;
     applicationInfo.appIndex = cloneInfo.appIndex;
 }
 
@@ -3352,6 +3653,7 @@ void BundleDataMgr::ModifyBundleInfoByCloneInfo(const InnerBundleCloneInfo &clon
     BundleInfo &bundleInfo) const
 {
     bundleInfo.uid = cloneInfo.uid;
+    bundleInfo.appUid = cloneInfo.appUid;
     bundleInfo.gid = cloneInfo.uid; // no gids, need add
     bundleInfo.installTime = cloneInfo.installTime;
     bundleInfo.appIndex = cloneInfo.appIndex;
@@ -4705,16 +5007,40 @@ void BundleDataMgr::GetRouterInfoForSharedBundle(const InnerBundleInfo &innerBun
         }
     }
 
-    std::vector<RouterItem> tempInfos;
     for (auto &info : baseSharedBundleInfos) {
-        if (!routerStorage_->GetRouterInfo(info.bundleName, info.moduleName,
+        std::vector<RouterItem> tempInfos;
+        auto provider = bundleInfos_.find(info.bundleName);
+        if (provider == bundleInfos_.end()) {
+            continue;
+        }
+        const auto *escape = provider->second.FindSharedModule(info.moduleName, info.versionCode, true);
+        if (escape != nullptr && escape->hapPath == info.hapPath) {
+            // The shared router table has no role key. Read the selected escape HSP instead.
+            auto pos = escape->routerMap.find(PROFILE_PREFIX);
+            if (pos == std::string::npos) {
+                continue;
+            }
+            std::string profilePath = PROFILE_PATH +
+                escape->routerMap.substr(pos + PROFILE_PREFIX_LENGTH) + JSON_SUFFIX;
+            std::string profile;
+            if (GetJsonProfileByExtractor(info.hapPath, profilePath, profile) != ERR_OK) {
+                continue;
+            }
+            BundleParser parser;
+            ErrCode result = parser.ParseRouterArray(profile, tempInfos);
+            if (result != ERR_OK) {
+                APP_LOGE("parse alternate module router failed, bundleName: %{private}s, moduleName: %{private}s, "
+                    "versionCode: %{public}u, errCode: %{public}d",
+                    info.bundleName.c_str(), info.moduleName.c_str(), info.versionCode, result);
+                continue;
+            }
+        } else if (!routerStorage_->GetRouterInfo(info.bundleName, info.moduleName,
             info.versionCode, tempInfos) || tempInfos.empty()) {
             continue;
         }
         routerInfos.insert(routerInfos.end(),
             std::make_move_iterator(tempInfos.begin()),
             std::make_move_iterator(tempInfos.end()));
-        tempInfos.clear();
     }
 }
 
@@ -5094,6 +5420,7 @@ bool BundleDataMgr::DeleteSharedBundleInfo(const std::string &bundleName)
             APP_LOGW("delete storage error name:%{public}s", bundleName.c_str());
         }
         bundleInfos_.erase(bundleName);
+        BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
     }
     std::lock_guard<std::mutex> stateLock(stateMutex_);
     installStates_.erase(bundleName);
@@ -5304,8 +5631,31 @@ bool BundleDataMgr::GetBundleInfos(
         return false;
     }
 
+    return InnerGetBundleInfos(bundleInfos_, flags, requestUserId, bundleInfos);
+}
+
+bool BundleDataMgr::GetTempBundleInfos(
+    int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId) const
+{
+    int32_t requestUserId = GetUserId(userId);
+    if (requestUserId == Constants::INVALID_USERID) {
+        return false;
+    }
+
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    if (tempBundleInfos_.empty()) {
+        // Non-dual-mode devices never populate tempBundleInfos_: an empty result is a
+        // normal "nothing to rebuild", not an error.
+        return false;
+    }
+    return InnerGetBundleInfos(tempBundleInfos_, flags, requestUserId, bundleInfos);
+}
+
+bool BundleDataMgr::InnerGetBundleInfos(const std::map<std::string, InnerBundleInfo> &infos,
+    int32_t flags, int32_t requestUserId, std::vector<BundleInfo> &bundleInfos) const
+{
     bool find = false;
-    for (const auto &item : bundleInfos_) {
+    for (const auto &item : infos) {
         const InnerBundleInfo &innerBundleInfo = item.second;
         auto bundleType = innerBundleInfo.GetApplicationBundleType();
         if (bundleType == BundleType::SHARED || bundleType == BundleType::SKILL) {
@@ -5338,7 +5688,7 @@ bool BundleDataMgr::GetBundleInfos(
         GetCloneBundleInfos(innerBundleInfo, flags, responseUserId, bundleInfos);
     }
 
-    LOG_D(BMS_TAG_QUERY, "get bundleInfos result(%{public}d) in user(%{public}d)", find, userId);
+    LOG_D(BMS_TAG_QUERY, "get bundleInfos result(%{public}d) in user(%{public}d)", find, requestUserId);
     return find;
 }
 
@@ -5861,11 +6211,12 @@ ErrCode BundleDataMgr::GetBundleNameAndIndex(const int32_t uid, std::string &bun
     // ON: miss (or cross-check mismatch) — the access token service is the
     // authoritative resolver for AT-allocated identities (covers identities
     // installed after the last restore and the DLP sandbox store).
-    APP_LOGW_NOFUNC("uid %{public}d not resolved locally, fallback to access token service", uid);
+    APP_LOGD("uid %{public}d not resolved locally, fallback to access token service", uid);
     Security::AccessToken::HapBaseInfo baseInfo;
     if (Security::AccessToken::AccessTokenKit::GetHapBaseInfoByUid(uid, baseInfo) !=
         Security::AccessToken::AccessTokenKitRet::RET_SUCCESS) {
-        APP_LOGW_NOFUNC("uid %{public}d is not existed in access token service", uid);
+        APP_LOGW_NOFUNC("uid %{public}d not existed in access token service, calling pid %{public}d",
+            uid, IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_INVALID_UID;
     }
     bundleName = baseInfo.bundleName;
@@ -5928,6 +6279,58 @@ ErrCode BundleDataMgr::GetInnerBundleInfoByUid(const int32_t uid, InnerBundleInf
     return GetInnerBundleInfoAndIndexByUid(uid, innerBundleInfo, appIndex);
 }
 
+// Dual-mode: whether the preinstall record describes a package variant visible in the given
+// mode. A different-package app has two fan-out records (primary + clone) and each record
+// belongs to exactly one mode; a same-package record with a filterable policy (1/2/3/5/7)
+// follows the persisted policy set: in-set -> visible, out-of-set -> hidden. Mirrors
+// IsUninstallRecordVisible (the visibility contract of the uninstall-record query) and
+// ClassifyDualModeAppsByPolicyNoLock (the visibility classification of installed apps), so the
+// recovery list never offers an entry the query interfaces would hide, and never hides an app
+// the current mode can see (e.g. a MAIN_ONLY app uninstalled in secondary mode while the
+// secondary-mode policy set contains MAIN_ONLY must stay recoverable in secondary mode).
+// - clone record (different-package secondary variant): secondary mode only
+// - different-package primary record: primary mode only
+// - UNSPECIFIED: visible regardless of the policy set
+// - valid policy set: in-set -> visible, out-of-set -> hidden (single-mode policies and other
+//   filterable same-package policies alike, in both modes)
+// - no valid policy set: MAIN_ONLY -> primary mode only; SUB_ONLY -> secondary mode only;
+//   other same-package records -> visible in both modes
+static bool IsPreInstallRecordVisibleInMode(const PreInstallBundleInfo &preInstallBundleInfo,
+    bool isSecondaryMode, const std::set<DeviceModeDistributionPolicy> &policySet)
+{
+    if (preInstallBundleInfo.IsDualModeCloneApp()) {
+        return isSecondaryMode;
+    }
+    DeviceModeDistributionPolicy policy = preInstallBundleInfo.GetDeviceModeDistributionPolicy();
+    if (DualModeHelper::IsDiffPackageCategory(policy)) {
+        return !isSecondaryMode;
+    }
+    if (policy == DeviceModeDistributionPolicy::UNSPECIFIED) {
+        return true;
+    }
+    // A valid policy set determines visibility and takes precedence over the mode defaults.
+    if (!policySet.empty()) {
+        return policySet.count(policy) != 0;
+    }
+    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
+        return !isSecondaryMode;
+    }
+    if (policy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        return isSecondaryMode;
+    }
+    return true;
+}
+
+// Dual-mode: whether the record is one of the two fan-out records of a different-package app.
+// Such a record describes one mode's package only, so its installed-state check must look at
+// the current-mode map (bundleInfos_) exclusively; the tempBundleInfos_ entry under the same
+// name is the OTHER mode's package and must not be consulted.
+static bool IsDualModeVariantRecord(const PreInstallBundleInfo &preInstallBundleInfo)
+{
+    return preInstallBundleInfo.IsDualModeCloneApp() ||
+        DualModeHelper::IsDiffPackageCategory(preInstallBundleInfo.GetDeviceModeDistributionPolicy());
+}
+
 const std::vector<PreInstallBundleInfo> BundleDataMgr::GetRecoverablePreInstallBundleInfos(int32_t userId)
 {
     std::vector<PreInstallBundleInfo> recoverablePreInstallBundleInfos;
@@ -5936,12 +6339,48 @@ const std::vector<PreInstallBundleInfo> BundleDataMgr::GetRecoverablePreInstallB
         return recoverablePreInstallBundleInfos;
     }
     std::vector<PreInstallBundleInfo> preInstallBundleInfos = GetAllPreInstallBundleInfos();
+    // Dual-mode: recovery only targets apps visible in the current mode. Snapshot the mode once
+    // so a mode flip mid-loop cannot make per-record decisions inconsistent.
+    bool isDualModeDevice = DualModeHelper::IsDualModeDevice();
+    bool isSecondaryMode = isDualModeDevice && DualModeHelper::IsSecondaryMode();
+    std::set<DeviceModeDistributionPolicy> policySet;
+    if (isDualModeDevice) {
+        // Snapshot the persisted policy set once — the same visibility source the
+        // query-interface classification (ClassifyDualModeAppsByPolicyNoLock) consults — so the
+        // recovery list matches what the current mode can actually see. A missing or invalid
+        // set leaves policySet empty and IsPreInstallRecordVisibleInMode falls back to the
+        // mode-based defaults. Read outside bundleInfoMutex_ (the switch-path precedent for
+        // bms_param access; see InitDualModeDefaultPoliciesNoLock).
+        auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+        std::string policiesStr;
+        if (bmsParam != nullptr && bmsParam->GetBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, policiesStr)) {
+            if (!DualModeHelper::ParsePersistedPolicies(policiesStr, policySet)) {
+                // Truncated preview only (same rule as ClassifyDualModeAppsByPolicyNoLock): the
+                // persisted value may be corrupted or arbitrarily long.
+                APP_LOGE_NOFUNC("Dual mode: persisted policies invalid, recoverable query falls"
+                    " back to the mode-based defaults: %{public}s", policiesStr.substr(0, 20).c_str());
+                policySet.clear();
+            }
+        }
+    }
     for (auto preInstallBundleInfo: preInstallBundleInfos) {
         if (!preInstallBundleInfo.IsRemovable()) {
             if ((preInstallBundleInfo.GetBundleType() != BundleType::APP) &&
                 (preInstallBundleInfo.GetBundleType() != BundleType::ATOMIC_SERVICE)) {
                 continue;
             }
+        }
+        // Dual-mode: skip records not visible in the current mode — the other mode's variant
+        // record of a different-package app (also removes the duplicate entry the two fan-out
+        // records used to produce), and same-package records whose filterable policy the
+        // current mode's policy set hides (MAIN_ONLY/SUB_ONLY fallback to the mode defaults
+        // when no valid set exists).
+        if (isDualModeDevice &&
+            !IsPreInstallRecordVisibleInMode(preInstallBundleInfo, isSecondaryMode, policySet)) {
+            APP_LOGD("dual mode: -n %{public}s is not visible in current mode, skip recoverable query",
+                preInstallBundleInfo.GetBundleName().c_str());
+            continue;
         }
         if (preInstallBundleInfo.HasForceUninstalledUser(userId)) {
             APP_LOGW("-n %{public}s is force unisntalled in -u %{public}d",
@@ -5954,6 +6393,15 @@ const std::vector<PreInstallBundleInfo> BundleDataMgr::GetRecoverablePreInstallB
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
         auto infoItem = bundleInfos_.find(preInstallBundleInfo.GetBundleName());
         if (infoItem == bundleInfos_.end()) {
+            // Dual-mode: a non-variant app present in tempBundleInfos_ is installed but hidden
+            // in the current mode (single-mode / policy-set hiding). It is not visible, so it
+            // is not recoverable — recovering it would bypass the hiding.
+            if (isDualModeDevice && !IsDualModeVariantRecord(preInstallBundleInfo) &&
+                tempBundleInfos_.find(preInstallBundleInfo.GetBundleName()) != tempBundleInfos_.end()) {
+                APP_LOGD("dual mode: -n %{public}s is hidden in current mode, skip recoverable query",
+                    preInstallBundleInfo.GetBundleName().c_str());
+                continue;
+            }
             recoverablePreInstallBundleInfos.emplace_back(preInstallBundleInfo);
             continue;
         }
@@ -6002,7 +6450,7 @@ std::vector<int32_t> BundleDataMgr::GetNoRunningBundleCloneIndexes(const sptr<IA
     for (const auto &appIndex : cloneAppIndexes) {
         bool running = SystemAbilityHelper::IsAppRunning(appMgrProxy, bundleName, appIndex, userId);
         if (running) {
-            APP_LOGW_NOFUNC("No del cache -n %{public}s -i %{public}d -u %{public}d is running",
+            APP_LOGW_NOFUNC("No del cache %{public}s %{public}d %{public}d",
                 bundleName.c_str(), appIndex, userId);
             continue;
         }
@@ -6154,16 +6602,44 @@ std::set<int32_t> BundleDataMgr::GetBindingSAUidsByBundleName(const std::string 
     return relation->second;
 }
 
-bool BundleDataMgr::GetBundleStats(const std::string &bundleName,
-    const int32_t userId, std::vector<int64_t> &bundleStats, const int32_t appIndex, const uint32_t statFlag,
-    int32_t activeUserId) const
+bool BundleDataMgr::ScanBundleStats(const std::string &bundleName,
+    const int32_t userId, std::vector<int64_t> &bundleStats,
+    const int32_t appIndex, int32_t &uid, int64_t *inodeCount,
+    const uint32_t statFlag) const
 {
-    int32_t responseUserId = -1;
-    int32_t uid = Constants::INVALID_UID;
-    std::vector<std::string> moduleNameList;
-    // dual-mode: clone app's code dir is keyed by the effective (prefixed) name.
     std::string effectiveName = bundleName;
     bool isDualModeClone = false;
+    std::vector<std::string> moduleNameList;
+    int32_t responseUserId = ResolveScanTarget(bundleName, userId, appIndex, uid,
+        effectiveName, isDualModeClone, moduleNameList);
+    if (responseUserId == Constants::INVALID_USERID) {
+        APP_LOGD("bundle:%{public}s [%{public}d] is not existed and not uninstalled with keepdata",
+            bundleName.c_str(), appIndex);
+        return false;
+    }
+    std::unordered_set<int32_t> uids;
+    uids.emplace(uid);
+    CollectSaUidsIfMainApp(bundleName, userId, appIndex, uids);
+
+    int32_t installdAppIndex = isDualModeClone ? Constants::MAIN_APP_INDEX : appIndex;
+    // statFlag is passed through: dims whose WITHOUT_* bit is set stay 0.
+    ErrCode ret = InstalldClient::GetInstance()->GetBundleStats(
+        effectiveName, responseUserId, bundleStats, uids, installdAppIndex, statFlag, moduleNameList,
+        inodeCount);
+    if (ret != ERR_OK) {
+        APP_LOGW("%{public}s getStats failed ret: %{public}d", bundleName.c_str(), ret);
+        return false;
+    }
+    CalculatePreInstalledBundleSize(bundleName, appIndex, bundleStats);
+    return true;
+}
+
+int32_t BundleDataMgr::ResolveScanTarget(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex, int32_t &uid, std::string &effectiveName,
+    bool &isDualModeClone, std::vector<std::string> &moduleNameList) const
+{
+    int32_t responseUserId = -1;
+    uid = Constants::INVALID_UID;
     {
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
         const auto infoItem = bundleInfos_.find(bundleName);
@@ -6180,38 +6656,130 @@ bool BundleDataMgr::GetBundleStats(const std::string &bundleName,
     if (uid == Constants::INVALID_UID) {
         UninstallBundleInfo uninstallBundleInfo;
         if (!GetUninstallBundleInfo(bundleName, uninstallBundleInfo)) {
-            APP_LOGD("bundle:%{public}s [%{public}d] is not existed and not uninstalled with keepdata",
-                bundleName.c_str(), appIndex);
-            return false;
+            return Constants::INVALID_USERID;
         }
         responseUserId = userId;
         uid = uninstallBundleInfo.GetUid(responseUserId, appIndex);
         moduleNameList = uninstallBundleInfo.moduleNames;
         if (uid == Constants::INVALID_UID) {
             APP_LOGD("can not found bundle: %{public}s in uninstallBundleInfo for index: %{public}d",
-            bundleName.c_str(), appIndex);
+                bundleName.c_str(), appIndex);
+            return Constants::INVALID_USERID;
         }
     }
-    std::unordered_set<int32_t> uids;
-    uids.emplace(uid);
-    if (activeUserId == Constants::INVALID_USERID) {
-        activeUserId = AccountHelper::GetUserIdByCallerType();
+    return responseUserId;
+}
+
+void BundleDataMgr::CollectSaUidsIfMainApp(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex, std::unordered_set<int32_t> &uids) const
+{
+    auto activeUserId = AccountHelper::GetUserIdByCallerType();
+    if (appIndex != Constants::MAIN_APP_INDEX || activeUserId != userId) {
+        return;
     }
-    if (appIndex == Constants::MAIN_APP_INDEX && activeUserId == userId) {
-        std::map<std::string, std::set<int32_t>> saUidMap;
-        LoadSaUidMap(saUidMap);
-        auto saUids = GetBindingSAUidsByBundleName(bundleName, saUidMap);
-        uids.insert(saUids.begin(), saUids.end());
+    std::map<std::string, std::set<int32_t>> saUidMap;
+    LoadSaUidMap(saUidMap);
+    auto saUids = GetBindingSAUidsByBundleName(bundleName, saUidMap);
+    uids.insert(saUids.begin(), saUids.end());
+}
+
+bool BundleDataMgr::GetBundleStats(const std::string &bundleName,
+    const int32_t userId, std::vector<int64_t> &bundleStats, const int32_t appIndex, const uint32_t statFlag) const
+{
+    int32_t uid = Constants::INVALID_UID;
+    ResolveStatsCacheUid(bundleName, userId, appIndex, uid);
+    // The read side shares the write-side productivity caliber (uid == userId,
+    // force-scan test mode included): a row is only served for an entry whose
+    // uid the write gate would have admitted, so a failed uid resolution (not
+    // installed and not kept by a keepdata uninstall), a non-productivity uid
+    // or a uid regressed by a version update can never hit the stale cache.
+    if (BundleStatsCacheMgr::ShouldWriteCache(uid, userId) &&
+        ReadStatsCacheOnHit(bundleName, userId, appIndex, statFlag, bundleStats)) {
+        return true;
     }
-    int32_t installdAppIndex = isDualModeClone ? Constants::MAIN_APP_INDEX : appIndex;
-    ErrCode ret = InstalldClient::GetInstance()->GetBundleStats(
-        effectiveName, responseUserId, bundleStats, uids, installdAppIndex, statFlag, moduleNameList);
-    if (ret != ERR_OK) {
-        APP_LOGW("%{public}s getStats failed", bundleName.c_str());
+    std::vector<int64_t> scanned;
+    int64_t scannedInode = -1;
+    if (!ScanBundleStats(bundleName, userId, scanned, appIndex, uid, &scannedInode, statFlag)) {
         return false;
     }
-    CalculatePreInstalledBundleSize(bundleName, appIndex, bundleStats);
+    bundleStats = scanned;
+    WriteStatsCacheAfterMiss(bundleName, userId, appIndex, uid, statFlag, scannedInode, bundleStats);
     return true;
+}
+
+void BundleDataMgr::ResolveStatsCacheUid(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex, int32_t &uid) const
+{
+    {
+        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        const auto infoItem = bundleInfos_.find(bundleName);
+        if (infoItem != bundleInfos_.end()) {
+            int32_t responseUserId = infoItem->second.GetResponseUserId(userId);
+            uid = infoItem->second.GetUid(responseUserId, appIndex);
+        }
+    }
+    if (uid == Constants::INVALID_UID) {
+        UninstallBundleInfo uninstallBundleInfo;
+        if (GetUninstallBundleInfo(bundleName, uninstallBundleInfo)) {
+            uid = uninstallBundleInfo.GetUid(userId, appIndex);
+        }
+    }
+}
+
+bool BundleDataMgr::ReadStatsCacheOnHit(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex, const uint32_t statFlag, std::vector<int64_t> &bundleStats) const
+{
+    if (!BundleStatsCacheMgr::IsCacheEnabled()) {
+        return false;
+    }
+    BundleStatsCacheData cacheData;
+    if (!BundleStatsCacheMgr::GetCachedData(bundleName, userId, appIndex, cacheData)
+        || cacheData.bundleStats.size() < 5
+        || !std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
+            BundleStatsCacheMgr::IsValidDim)) {
+        return false;
+    }
+    bundleStats = cacheData.bundleStats;
+    // Keep public semantics on a hit: dims skipped by statFlag stay 0.
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_INSTALL_SIZE) != 0) {
+        bundleStats[0] = 0;
+    }
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_DATA_SIZE) != 0) {
+        bundleStats[1] = 0;
+    }
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_CACHE_SIZE) != 0) {
+        bundleStats[4] = 0;
+    }
+    APP_LOGD("GetBundleStats cache hit -n:%{public}s -u:%{public}d -i:%{public}d",
+        bundleName.c_str(), userId, appIndex);
+    BundleStatsCacheMgr::RefreshCacheAfterHit(bundleName, userId, appIndex);
+    return true;
+}
+
+void BundleDataMgr::WriteStatsCacheAfterMiss(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex, const int32_t uid, const uint32_t statFlag, const int64_t scannedInode,
+    const std::vector<int64_t> &bundleStats) const
+{
+    // A failed scan (-1) is never cached; dims skipped by statFlag are marked -1.
+    if (!BundleStatsCacheMgr::ShouldWriteCache(uid, userId)
+        || !BundleStatsCacheMgr::IsValidDim(scannedInode) || bundleStats.size() < 5) {
+        return;
+    }
+    BundleStatsCacheData cacheData;
+    cacheData.uid = uid;
+    cacheData.scanTime = BundleUtil::GetCurrentTimeMs();
+    cacheData.bundleStats = bundleStats;
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_INSTALL_SIZE) != 0) {
+        cacheData.bundleStats[0] = -1;
+    }
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_DATA_SIZE) != 0) {
+        cacheData.bundleStats[1] = -1;
+    }
+    if ((statFlag & Constants::NoGetBundleStatsFlag::GET_BUNDLE_WITHOUT_CACHE_SIZE) != 0) {
+        cacheData.bundleStats[4] = -1;
+    }
+    cacheData.inodeCount = scannedInode;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, userId, appIndex, cacheData);
 }
 
 void BundleDataMgr::CalculatePreInstalledBundleSize(const std::string& bundleName, const int32_t appIndex,
@@ -6236,9 +6804,9 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
     auto activeUserId = AccountHelper::GetUserIdByCallerType();
     if (activeUserId != userId) {
         if (DualModeHelper::IsDualModeDevice()) {
-            return BatchGetBundleStatsDualMode(bundleNames, uidMap, bundleStats);
+            return BatchGetBundleStatsDualMode(bundleNames, uidMap, bundleStats, userId);
         } else {
-            return InstalldClient::GetInstance()->BatchGetBundleStats(bundleNames, uidMap, bundleStats);
+            return InstalldClient::GetInstance()->BatchGetBundleStats(bundleNames, uidMap, bundleStats, userId);
         }
     }
     std::map<std::string, std::set<int32_t>> saUidMap;
@@ -6252,15 +6820,15 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
         }
     }
     if (DualModeHelper::IsDualModeDevice()) {
-        return BatchGetBundleStatsDualMode(bundleNames, uidMap, bundleStats);
+        return BatchGetBundleStatsDualMode(bundleNames, uidMap, bundleStats, userId);
     } else {
-        return InstalldClient::GetInstance()->BatchGetBundleStats(bundleNames, uidMap, bundleStats);
+        return InstalldClient::GetInstance()->BatchGetBundleStats(bundleNames, uidMap, bundleStats, userId);
     }
 }
 
 ErrCode BundleDataMgr::BatchGetBundleStatsDualMode(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats) const
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId) const
 {
     // dual-mode: clone app's code dir is keyed by the effective (prefixed) name.
     std::vector<std::string> effectiveNames;
@@ -6288,8 +6856,9 @@ ErrCode BundleDataMgr::BatchGetBundleStatsDualMode(const std::vector<std::string
             }
         }
     }
+    // The Installd side routes shared-uid apps by uid == userId.
     ErrCode ret = InstalldClient::GetInstance()->BatchGetBundleStats(
-        effectiveNames, effectiveUidMap, bundleStats);
+        effectiveNames, effectiveUidMap, bundleStats, userId);
     if (ret != ERR_OK) {
         APP_LOGW("BatchGetBundleStatsDualMode failed, ret:%{public}d", ret);
         return ret;
@@ -6307,6 +6876,9 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
     std::vector<BundleStorageStats> &bundleStats) const
 {
     std::unordered_map<std::string, std::unordered_set<int32_t>> uidMap;
+    // Main uid per bundle (before SA uids are merged into uidMap), used for
+    // the productivity-app (shared-uid) miss write-back gate below.
+    std::unordered_map<std::string, int32_t> mainUidMap;
     std::vector<std::string> bundleNameList = bundleNames;
     std::vector<BundleStorageStats> bundleStatsList;
     if (!HasUserId(userId)) {
@@ -6314,6 +6886,9 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
         return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
     }
     {
+        // Validate the install state BEFORE touching the stats cache: a
+        // stale row of an already-uninstalled bundle must never be served
+        // as a cache hit.
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
         for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
             const auto infoItem = bundleInfos_.find(*bundleName);
@@ -6333,6 +6908,7 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
                     APP_LOGD("bundle: %{public}s is uninstalled with keepdata before, uid: %{public}d",
                         name.c_str(), uninstallBundleInfo.GetUid(userId));
                     uidMap[*bundleName].insert(uninstallBundleInfo.GetUid(userId));
+                    mainUidMap[*bundleName] = uninstallBundleInfo.GetUid(userId);
                     ++bundleName;
                 }
                 continue;
@@ -6340,13 +6916,48 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
             APP_LOGD("bundle: %{public}s is installed, uid: %{public}d",
                     name.c_str(), userInfo.uid);
             uidMap[*bundleName].insert(userInfo.uid);
+            mainUidMap[*bundleName] = userInfo.uid;
             ++bundleName;
         }
     }
-    ErrCode ret = BatchGetBundleStats(bundleNameList, userId, uidMap, bundleStats);
-    if (ret != ERR_OK) {
-        APP_LOGE("getStats failed");
-        return ret;
+    // Skip Installd only when cache hits emptied the list; placeholder-only
+    // or originally-empty input still goes through for error compatibility.
+    bool anyCacheHit = false;
+    if (BundleStatsCacheMgr::IsCacheEnabled()) {
+        for (auto bundleName = bundleNameList.begin(); bundleName != bundleNameList.end();) {
+            // The read side shares the write-side productivity caliber
+            // (uid == userId): a row is only served for an entry whose main
+            // uid the write gate would have admitted.
+            auto mainUidIt = mainUidMap.find(*bundleName);
+            BundleStatsCacheData cacheData;
+            if (mainUidIt != mainUidMap.end()
+                && BundleStatsCacheMgr::ShouldWriteCache(mainUidIt->second, userId)
+                && BundleStatsCacheMgr::GetCachedData(*bundleName, userId, 0, cacheData)
+                && cacheData.bundleStats.size() >= 5
+                && std::all_of(cacheData.bundleStats.begin(), cacheData.bundleStats.end(),
+                    BundleStatsCacheMgr::IsValidDim)) {
+                BundleStorageStats stats;
+                stats.bundleName = *bundleName;
+                stats.bundleStats = cacheData.bundleStats;
+                // The batch path never computes cache size.
+                stats.bundleStats[4] = 0;
+                bundleStatsList.push_back(stats);
+                BundleStatsCacheMgr::RefreshCacheAfterHit(*bundleName, userId, 0);
+                bundleName = bundleNameList.erase(bundleName);
+                anyCacheHit = true;
+                continue;
+            }
+            ++bundleName;
+        }
+    }
+    // Skip Installd only when cache hits emptied the list.
+    ErrCode ret = ERR_OK;
+    if (!bundleNameList.empty() || bundleNames.empty() || !anyCacheHit) {
+        ret = BatchGetBundleStats(bundleNameList, userId, uidMap, bundleStats);
+        if (ret != ERR_OK) {
+            APP_LOGE("getStats failed ret: %{public}d", ret);
+            return ret;
+        }
     }
     if (!bundleStatsList.empty()) {
         bundleStats.insert(bundleStats.end(), bundleStatsList.begin(), bundleStatsList.end());
@@ -6354,7 +6965,34 @@ ErrCode BundleDataMgr::BatchGetBundleStats(const std::vector<std::string> &bundl
     for (const auto &name : bundleNameList) {
         GetPreBundleSize(name, bundleStats);
     }
+    PopulateCacheAfterBatchMissWithStats(bundleNameList, mainUidMap, userId, bundleStats);
     return ERR_OK;
+}
+
+void BundleDataMgr::PopulateCacheAfterBatchMissWithStats(const std::vector<std::string> &bundleNameList,
+    const std::unordered_map<std::string, int32_t> &mainUidMap, int32_t userId,
+    const std::vector<BundleStorageStats> &bundleStats) const
+{
+    if (!BundleStatsCacheMgr::IsCacheEnabled()) {
+        return;
+    }
+    for (const auto &name : bundleNameList) {
+        auto uidIt = mainUidMap.find(name);
+        if (uidIt == mainUidMap.end() ||
+            !BundleStatsCacheMgr::ShouldWriteCache(uidIt->second, userId)) {
+            continue;
+        }
+        auto statsIter = std::find_if(bundleStats.begin(), bundleStats.end(),
+            [&name](const BundleStorageStats &stats) { return stats.bundleName == name; });
+        if (statsIter == bundleStats.end() || statsIter->errCode != ERR_OK
+            || statsIter->bundleStats.size() < 5) {
+            continue;
+        }
+        std::vector<int64_t> partialStats = statsIter->bundleStats;
+        // index 4 : cache size, never computed by the batch path
+        partialStats[4] = -1;
+        BundleStatsCacheMgr::PopulateCacheAfterMiss(name, userId, 0, uidIt->second, partialStats);
+    }
 }
 
 void BundleDataMgr::GetPreBundleSize(const std::string &name, std::vector<BundleStorageStats> &bundleStats) const
@@ -6468,27 +7106,18 @@ bool BundleDataMgr::GetAllBundleStats(const int32_t userId, std::vector<int64_t>
         APP_LOGE("invalid userid :%{public}d", userId);
         return false;
     }
-    int32_t responseUserId = -1;
-    std::vector<std::string> bundleNames;
-    GetAllInstallBundleUids(userId, requestUserId, responseUserId, uids, bundleNames);
-    if (!bundleNames.empty()) {
-        std::map<std::string, std::set<int32_t>> saUidMap;
-        LoadSaUidMap(saUidMap);
-        for (const auto &bundleName : bundleNames) {
-            auto saUids = GetBindingSAUidsByBundleName(bundleName, saUidMap);
-            if (!saUids.empty()) {
-                uids.insert(saUids.begin(), saUids.end());
-            }
-        }
-    }
-    std::map<std::string, UninstallBundleInfo> uninstallBundleInfos;
-    GetAllUninstallBundleInfo(uninstallBundleInfos);
-    GetAllUnisntallBundleUids(requestUserId, uninstallBundleInfos, uids);
+    CollectAllBundleUids(userId, requestUserId, uids);
     std::vector<int32_t> uidVec(uids.begin(), uids.end());
-    // remove invaild uid
-    uidVec.erase(std::remove_if(uidVec.begin(), uidVec.end(), [](int32_t uid) { return uid < 0; }), uidVec.end());
-    if (InstalldClient::GetInstance()->GetAllBundleStats(bundleStats, uidVec) != ERR_OK) {
-        APP_LOGW("GetAllBundleStats failed, userId: %{public}d", responseUserId);
+    uidVec.erase(std::remove_if(uidVec.begin(), uidVec.end(),
+        [](int32_t uid) { return uid < 0; }), uidVec.end());
+    std::vector<std::string> bundleNamesVec = BuildParallelBundleNames(uidVec, requestUserId);
+    int64_t cachedAppDataSize = 0;
+    int64_t cachedUserDataSize = 0;
+    bool anyCacheHit = false;
+    FilterCachedEntriesFromBatch(uidVec, bundleNamesVec, requestUserId,
+        cachedAppDataSize, cachedUserDataSize, anyCacheHit);
+    if (!AssembleBatchResult(uidVec, bundleNamesVec, requestUserId,
+        cachedAppDataSize, cachedUserDataSize, anyCacheHit, bundleStats)) {
         return false;
     }
     if (bundleStats.empty()) {
@@ -6497,6 +7126,128 @@ bool BundleDataMgr::GetAllBundleStats(const int32_t userId, std::vector<int64_t>
     }
     return true;
 }
+
+void BundleDataMgr::CollectAllBundleUids(int32_t userId, int32_t requestUserId,
+    std::unordered_set<int32_t> &uids) const
+{
+    int32_t responseUserId = -1;
+    std::vector<std::string> bundleNames;
+    GetAllInstallBundleUids(userId, requestUserId, responseUserId, uids, bundleNames);
+    if (!bundleNames.empty()) {
+        std::map<std::string, std::set<int32_t>> saUidMap;
+        LoadSaUidMap(saUidMap);
+        for (const auto &bundleName : bundleNames) {
+            auto saUids = GetBindingSAUidsByBundleName(bundleName, saUidMap);
+            uids.insert(saUids.begin(), saUids.end());
+        }
+    }
+    std::map<std::string, UninstallBundleInfo> uninstallBundleInfos;
+    GetAllUninstallBundleInfo(uninstallBundleInfos);
+    GetAllUnisntallBundleUids(requestUserId, uninstallBundleInfos, uids);
+}
+
+bool BundleDataMgr::AssembleBatchResult(std::vector<int32_t> &uidVec,
+    std::vector<std::string> &bundleNamesVec, int32_t requestUserId,
+    int64_t cachedAppDataSize, int64_t cachedUserDataSize, bool anyCacheHit,
+    std::vector<int64_t> &bundleStats) const
+{
+    if (!uidVec.empty()) {
+        if (InstalldClient::GetInstance()->GetAllBundleStats(bundleStats, uidVec, bundleNamesVec,
+            requestUserId) != ERR_OK) {
+            APP_LOGW("GetAllBundleStats failed, userId: %{public}d", requestUserId);
+            return false;
+        }
+        if (bundleStats.size() > 1) {
+            bundleStats[0] += cachedAppDataSize;
+            bundleStats[1] += cachedUserDataSize;
+        }
+        PopulateCacheAfterBatchMiss(uidVec, bundleNamesVec, requestUserId);
+    } else if (anyCacheHit) {
+        // All shared entries hit the cache: construct entirely from cache.
+        bundleStats.push_back(cachedAppDataSize);
+        bundleStats.push_back(cachedUserDataSize);
+        bundleStats.push_back(0);
+        bundleStats.push_back(0);
+        bundleStats.push_back(0);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::string> BundleDataMgr::BuildParallelBundleNames(
+    const std::vector<int32_t> &uidVec, int32_t requestUserId) const
+{
+    std::unordered_map<int32_t, std::string> uidToName;
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    for (const auto &item : bundleInfos_) {
+        const InnerBundleInfo &info = item.second;
+        int32_t infoResponseUserId = info.GetResponseUserId(requestUserId);
+        if (infoResponseUserId == Constants::INVALID_USERID) {
+            continue;
+        }
+        int32_t mainUid = info.GetUid(infoResponseUserId, 0);
+        if (mainUid >= 0) {
+            uidToName[mainUid] = info.GetBundleName();
+        }
+    }
+    std::vector<std::string> names;
+    for (const auto &uid : uidVec) {
+        auto iter = uidToName.find(uid);
+        names.push_back(iter != uidToName.end() ? iter->second : "");
+    }
+    return names;
+}
+
+void BundleDataMgr::FilterCachedEntriesFromBatch(std::vector<int32_t> &uidVec,
+    std::vector<std::string> &bundleNamesVec, int32_t requestUserId,
+    int64_t &cachedAppDataSize, int64_t &cachedUserDataSize, bool &anyCacheHit) const
+{
+    if (!BundleStatsCacheMgr::IsCacheEnabled() || bundleNamesVec.empty()) {
+        return;
+    }
+    std::vector<int32_t> scanUids;
+    std::vector<std::string> scanNames;
+    for (size_t i = 0; i < bundleNamesVec.size(); ++i) {
+        const std::string &name = bundleNamesVec[i];
+        // The read side shares the write-side productivity caliber
+        // (uid == userId): a row is only served for an entry whose uid the
+        // write gate would have admitted.
+        if (!name.empty() && BundleStatsCacheMgr::ShouldWriteCache(uidVec[i], requestUserId)) {
+            BundleStatsCacheData cacheData;
+            if (BundleStatsCacheMgr::GetCachedData(name, requestUserId, 0, cacheData)
+                && cacheData.bundleStats.size() > 1
+                && BundleStatsCacheMgr::IsValidDim(cacheData.bundleStats[0])
+                && BundleStatsCacheMgr::IsValidDim(cacheData.bundleStats[1])) {
+                cachedAppDataSize += cacheData.bundleStats[0];
+                cachedUserDataSize += cacheData.bundleStats[1];
+                anyCacheHit = true;
+                BundleStatsCacheMgr::RefreshCacheAfterHit(name, requestUserId, 0);
+                continue;
+            }
+        }
+        scanUids.push_back(uidVec[i]);
+        scanNames.push_back(bundleNamesVec[i]);
+    }
+    uidVec = std::move(scanUids);
+    bundleNamesVec = std::move(scanNames);
+}
+
+void BundleDataMgr::PopulateCacheAfterBatchMiss(const std::vector<int32_t> &uidVec,
+    const std::vector<std::string> &bundleNamesVec, int32_t requestUserId) const
+{
+    if (!BundleStatsCacheMgr::IsCacheEnabled()) {
+        return;
+    }
+    for (size_t index = 0; index < bundleNamesVec.size(); ++index) {
+        if (bundleNamesVec[index].empty()
+            || !BundleStatsCacheMgr::ShouldWriteCache(uidVec[index], requestUserId)) {
+            continue;
+        }
+        BundleStatsCacheMgr::RefreshCacheAfterHit(bundleNamesVec[index], requestUserId, 0);
+    }
+}
+
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
 int64_t BundleDataMgr::GetBundleSpaceSize(const std::string &bundleName) const
 {
@@ -6745,7 +7496,7 @@ ErrCode BundleDataMgr::GetAbilityLabel(const std::string &bundleName, const std:
         if (enableAppIndex == Constants::ALL_CLONE_APP_INDEX) {
             LOG_NOFUNC_W(BMS_TAG_QUERY, "car mode: maybe all apps are disabled, bundleName:%{public}s",
                 bundleName.c_str());
-            return ERR_BUNDLE_MANAGER_ABILITY_DISABLED;
+            return ERR_BUNDLE_MANAGER_APPLICATION_DISABLED;
         }
         queryAppIndex = enableAppIndex;
         LOG_NOFUNC_D(BMS_TAG_QUERY, "car mode: use appIndex:%{public}d, bundleName:%{public}s",
@@ -7066,6 +7817,8 @@ void BundleDataMgr::DeleteBundleInfo(const std::string &bundleName, const Instal
         APP_LOGW("delete storage error name:%{public}s", bundleName.c_str());
     }
     bundleInfos_.erase(bundleName);
+    // Clean up the stats cache on uninstall regardless of keepdata.
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
     if (DeleteShortcutEnabledInfo(bundleName) != ERR_OK) {
         APP_LOGW("DeleteShortcutEnabledInfo failed, bundleName: %{public}s", bundleName.c_str());
     }
@@ -7543,17 +8296,29 @@ ErrCode BundleDataMgr::BatchSetApplicationEnabled(int32_t userId, int32_t enable
     }
 
     std::vector<NotifyBundleEvents> eventsToSend;
-    std::vector<std::tuple<std::string, int32_t, int32_t>> disabledBundles;
-    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> sysEventsToSend;
+    std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> disabledBundles;
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> sysEventsToSend;
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> exceptionEventsToSend;
 
     auto processRet = ProcessBatchForAllBundles(requestUserId, enableAppIndex, disableAppIndex, caller,
-        needSendEvent, skipDisableForbidden, eventsToSend, disabledBundles, sysEventsToSend);
+        needSendEvent, skipDisableForbidden, eventsToSend, disabledBundles, sysEventsToSend,
+        exceptionEventsToSend);
     if (processRet != ERR_OK) {
+        // Exception and rollback events are collected while bundleInfoMutex_ is held (with the
+        // dual-mode policy resolved from the in-memory record at collect time) and flushed here
+        // after the lock is released, keeping the batch critical section free of HiSysEvent IPC.
+        for (const auto &[evtBundleName, evtUserId, evtIsEnable, evtAppIndex, evtCaller, evtPolicy] :
+            exceptionEventsToSend) {
+            EventReport::SendComponentStateSysEventForException(
+                evtBundleName, "", evtUserId, evtIsEnable, evtAppIndex, evtCaller, evtPolicy);
+        }
         return processRet;
     }
 
-    for (const auto &[evtBundleName, evtUserId, evtIsEnable, evtAppIndex, evtCaller] : sysEventsToSend) {
-        EventReport::SendComponentStateSysEvent(evtBundleName, "", evtUserId, evtIsEnable, evtAppIndex, evtCaller);
+    for (const auto &[evtBundleName, evtUserId, evtIsEnable, evtAppIndex, evtCaller, evtPolicy] :
+        sysEventsToSend) {
+        EventReport::SendComponentStateSysEvent(
+            evtBundleName, "", evtUserId, evtIsEnable, evtAppIndex, evtCaller, evtPolicy);
     }
 
     if (killProcess) {
@@ -7571,8 +8336,9 @@ ErrCode BundleDataMgr::ProcessBatchForAllBundles(int32_t requestUserId, int32_t 
     int32_t disableAppIndex, const std::string &caller, bool needSendEvent,
     bool skipDisableForbidden,
     std::vector<NotifyBundleEvents> &eventsToSend,
-    std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
-    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend)
+    std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend)
 {
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
     std::vector<std::tuple<std::string, int32_t, bool, std::string>> rollbackList;
@@ -7600,7 +8366,7 @@ ErrCode BundleDataMgr::ProcessBatchForAllBundles(int32_t requestUserId, int32_t 
                 }
                 auto ret = ProcessDisableForBundle(innerBundleInfo, innerBundleUserInfoPtr, bundleName,
                     cloneAppIndex, caller, requestUserId, needSendEvent, skipDisableForbidden,
-                    eventsToSend, disabledBundles, rollbackList, sysEventsToSend);
+                    eventsToSend, disabledBundles, rollbackList, sysEventsToSend, exceptionEventsToSend);
                 if (ret != ERR_OK) {
                     return ret;
                 }
@@ -7608,14 +8374,14 @@ ErrCode BundleDataMgr::ProcessBatchForAllBundles(int32_t requestUserId, int32_t 
         } else {
             auto ret = ProcessDisableForBundle(innerBundleInfo, innerBundleUserInfoPtr, bundleName,
                 disableAppIndex, caller, requestUserId, needSendEvent, skipDisableForbidden,
-                eventsToSend, disabledBundles, rollbackList, sysEventsToSend);
+                eventsToSend, disabledBundles, rollbackList, sysEventsToSend, exceptionEventsToSend);
             if (ret != ERR_OK) {
                 return ret;
             }
         }
         auto ret = ProcessEnableForBundle(innerBundleInfo, innerBundleUserInfoPtr, bundleName,
             enableAppIndex, caller, requestUserId, needSendEvent,
-            eventsToSend, rollbackList, sysEventsToSend);
+            eventsToSend, rollbackList, sysEventsToSend, exceptionEventsToSend);
         if (ret != ERR_OK) {
             return ret;
         }
@@ -7628,10 +8394,15 @@ ErrCode BundleDataMgr::ProcessDisableForBundle(InnerBundleInfo &innerBundleInfo,
     int32_t disableAppIndex, const std::string &caller, int32_t requestUserId,
     bool needSendEvent, bool skipDisableForbidden,
     std::vector<NotifyBundleEvents> &eventsToSend,
-    std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
+    std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
     std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend)
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend)
 {
+    // Capture the dual-mode policy from the in-memory record while the batch lock is held,
+    // so the deferred event flush needs no FetchInnerBundleInfo after the lock is released.
+    int32_t deviceModeDistributionPolicy =
+        static_cast<int32_t>(innerBundleInfo.GetDeviceModeDistributionPolicy());
     auto cloneIter = innerBundleUserInfoPtr->cloneInfos.find(std::to_string(disableAppIndex));
     if (cloneIter == innerBundleUserInfoPtr->cloneInfos.end()) {
         return ERR_OK;
@@ -7648,29 +8419,33 @@ ErrCode BundleDataMgr::ProcessDisableForBundle(InnerBundleInfo &innerBundleInfo,
     if (forbidRet != ERR_OK) {
         APP_LOGE("CheckDisableForbidden failed for %{public}s appIndex %{public}d, ret=%{public}d",
             bundleName.c_str(), disableAppIndex, forbidRet);
-        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller, rollbackList);
+        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller,
+            deviceModeDistributionPolicy, rollbackList, exceptionEventsToSend);
         return forbidRet;
     }
     auto ret = innerBundleInfo.SetCloneApplicationEnabled(false, disableAppIndex, caller, requestUserId);
     if (ret != ERR_OK) {
         APP_LOGE("disable appIndex %{public}d failed for %{public}s, ret=%{public}d",
             disableAppIndex, bundleName.c_str(), ret);
-        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller, rollbackList);
+        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller,
+            deviceModeDistributionPolicy, rollbackList, exceptionEventsToSend);
         return ret;
     }
     rollbackList.emplace_back(bundleName, disableAppIndex, false, caller);
     if (!dataStorage_->SaveStorageBundleInfo(innerBundleInfo)) {
         APP_LOGE("SaveStorageBundleInfo failed for %{public}s appIndex %{public}d",
             bundleName.c_str(), disableAppIndex);
-        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller, rollbackList);
+        ReportErrorAndRollback(bundleName, requestUserId, false, disableAppIndex, caller,
+            deviceModeDistributionPolicy, rollbackList, exceptionEventsToSend);
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
-    disabledBundles.emplace_back(bundleName, requestUserId, disableAppIndex);
+    disabledBundles.emplace_back(bundleName, requestUserId, disableAppIndex, deviceModeDistributionPolicy);
     if (needSendEvent) {
         eventsToSend.push_back(BuildBatchNotifyEvent(
             innerBundleInfo, *innerBundleUserInfoPtr, bundleName, disableAppIndex, requestUserId));
     }
-    sysEventsToSend.emplace_back(bundleName, requestUserId, false, disableAppIndex, caller);
+    sysEventsToSend.emplace_back(bundleName, requestUserId, false, disableAppIndex, caller,
+        deviceModeDistributionPolicy);
     return ERR_OK;
 }
 
@@ -7680,8 +8455,13 @@ ErrCode BundleDataMgr::ProcessEnableForBundle(InnerBundleInfo &innerBundleInfo,
     bool needSendEvent,
     std::vector<NotifyBundleEvents> &eventsToSend,
     std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend)
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend)
 {
+    // Capture the dual-mode policy from the in-memory record while the batch lock is held,
+    // so the deferred event flush needs no FetchInnerBundleInfo after the lock is released.
+    int32_t deviceModeDistributionPolicy =
+        static_cast<int32_t>(innerBundleInfo.GetDeviceModeDistributionPolicy());
     auto cloneIter = innerBundleUserInfoPtr->cloneInfos.find(std::to_string(enableAppIndex));
     if (cloneIter == innerBundleUserInfoPtr->cloneInfos.end()) {
         return ERR_OK;
@@ -7695,21 +8475,24 @@ ErrCode BundleDataMgr::ProcessEnableForBundle(InnerBundleInfo &innerBundleInfo,
     if (ret != ERR_OK) {
         APP_LOGE("enable appIndex %{public}d failed for %{public}s, ret=%{public}d",
             enableAppIndex, bundleName.c_str(), ret);
-        ReportErrorAndRollback(bundleName, requestUserId, true, enableAppIndex, caller, rollbackList);
+        ReportErrorAndRollback(bundleName, requestUserId, true, enableAppIndex, caller,
+            deviceModeDistributionPolicy, rollbackList, exceptionEventsToSend);
         return ret;
     }
     rollbackList.emplace_back(bundleName, enableAppIndex, true, caller);
     if (!dataStorage_->SaveStorageBundleInfo(innerBundleInfo)) {
         APP_LOGE("SaveStorageBundleInfo failed for %{public}s appIndex %{public}d",
             bundleName.c_str(), enableAppIndex);
-        ReportErrorAndRollback(bundleName, requestUserId, true, enableAppIndex, caller, rollbackList);
+        ReportErrorAndRollback(bundleName, requestUserId, true, enableAppIndex, caller,
+            deviceModeDistributionPolicy, rollbackList, exceptionEventsToSend);
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
     if (needSendEvent) {
         eventsToSend.push_back(BuildBatchNotifyEvent(
             innerBundleInfo, *innerBundleUserInfoPtr, bundleName, enableAppIndex, requestUserId));
     }
-    sysEventsToSend.emplace_back(bundleName, requestUserId, true, enableAppIndex, caller);
+    sysEventsToSend.emplace_back(bundleName, requestUserId, true, enableAppIndex, caller,
+        deviceModeDistributionPolicy);
     return ERR_OK;
 }
 
@@ -7758,16 +8541,21 @@ NotifyBundleEvents BundleDataMgr::BuildBatchNotifyEvent(const InnerBundleInfo &i
 }
 
 void BundleDataMgr::ReportErrorAndRollback(const std::string &bundleName, int32_t userId,
-    bool isEnable, int32_t appIndex, const std::string &caller,
-    std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList)
+    bool isEnable, int32_t appIndex, const std::string &caller, int32_t deviceModeDistributionPolicy,
+    std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend)
 {
-    EventReport::SendComponentStateSysEventForException(bundleName, "", userId, isEnable, appIndex, caller);
-    RollbackBatchSetEnabled(rollbackList, userId);
+    // Defer the event: this runs inside the batch unique_lock on bundleInfoMutex_; the
+    // dual-mode policy is captured by the caller from the in-memory record at collect time.
+    exceptionEventsToSend.emplace_back(bundleName, userId, isEnable, appIndex, caller,
+        deviceModeDistributionPolicy);
+    RollbackBatchSetEnabled(rollbackList, userId, exceptionEventsToSend);
 }
 
 void BundleDataMgr::RollbackBatchSetEnabled(
     const std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-    int32_t userId)
+    int32_t userId,
+    std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend)
 {
     APP_LOGI("RollbackBatchSetEnabled rollback %{public}zu items", rollbackList.size());
     for (auto it = rollbackList.rbegin(); it != rollbackList.rend(); ++it) {
@@ -7780,14 +8568,15 @@ void BundleDataMgr::RollbackBatchSetEnabled(
         if (ret != ERR_OK) {
             APP_LOGE("rollback failed for %{public}s appIndex %{public}d, ret=%{public}d",
                 bundleName.c_str(), appIndex, ret);
-            EventReport::SendComponentStateSysEventForException(
-                bundleName, "", userId, !setEnabled, appIndex, caller + "_rollback_fail");
+            exceptionEventsToSend.emplace_back(bundleName, userId, !setEnabled, appIndex,
+                caller + "_rollback_fail", static_cast<int32_t>(infoItem->second.GetDeviceModeDistributionPolicy()));
             continue;
         }
         if (!dataStorage_->SaveStorageBundleInfo(infoItem->second)) {
             APP_LOGE("rollback SaveStorageBundleInfo failed for %{public}s", bundleName.c_str());
-            EventReport::SendComponentStateSysEventForException(
-                bundleName, "", userId, !setEnabled, appIndex, caller + "_rollback_save_fail");
+            exceptionEventsToSend.emplace_back(bundleName, userId, !setEnabled, appIndex,
+                caller + "_rollback_save_fail",
+                static_cast<int32_t>(infoItem->second.GetDeviceModeDistributionPolicy()));
         }
     }
 }
@@ -7817,7 +8606,7 @@ ErrCode BundleDataMgr::ValidateBatchSetAppIndex(int32_t enableAppIndex, int32_t 
 }
 
 void BundleDataMgr::KillDisabledBundleProcesses(
-    const std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
+    const std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
     const std::string &caller)
 {
     auto appMgrClient = DelayedSingleton<AppMgrClient>::GetInstance();
@@ -7825,7 +8614,7 @@ void BundleDataMgr::KillDisabledBundleProcesses(
         APP_LOGE("AppMgrClient is nullptr, kill app process failed");
         return;
     }
-    for (const auto &[bundleName, userId, appIndex] : disabledBundles) {
+    for (const auto &[bundleName, userId, appIndex, deviceModeDistributionPolicy] : disabledBundles) {
         APP_LOGD("kill process, -n %{public}s -u %{public}d -i %{public}d", bundleName.c_str(), userId, appIndex);
         std::string identity = IPCSkeleton::ResetCallingIdentity();
         auto ret = appMgrClient->KillApplicationWithUserId(bundleName, userId, appIndex);
@@ -7833,7 +8622,8 @@ void BundleDataMgr::KillDisabledBundleProcesses(
         if (ret != ERR_OK) {
             APP_LOGE("kill app process failed for %{public}s", bundleName.c_str());
             EventReport::SendComponentStateSysEventForException(
-                bundleName, "", userId, false, appIndex, caller + "_kill_process_fail");
+                bundleName, "", userId, false, appIndex, caller + "_kill_process_fail",
+                deviceModeDistributionPolicy);
         }
     }
 }
@@ -7871,7 +8661,7 @@ ErrCode BundleDataMgr::SetBundleFirstLaunch(const std::string &bundleName, int32
     bool isValidAppIndex = (isSecondaryMode && isSecondaryAppIndex) || (!isSecondaryMode && !isSecondaryAppIndex);
     if (!isValidAppIndex) {
         APP_LOGW("Request appIndex %{public}d is invalid", appIndex);
-        return ERR_BUNDLE_MANAGER_INVALID_APP_INDEX;
+        return ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE;
     }
     auto infoItem = bundleInfos_.find(bundleName);
     if (infoItem == bundleInfos_.end()) {
@@ -8198,13 +8988,110 @@ void BundleDataMgr::NotifyBundleEventCallback(const EventFwk::CommonEventData &e
         std::lock_guard lock(eventCallbackMutex_);
         eventCallbackListCopy = eventCallbackList_;
     }
+    bool needEventsForOtherUsers = false;
+    for (const auto &callback : eventCallbackListCopy) {
+        if (callback != nullptr && callback->IsNotifyAllUsers()) {
+            needEventsForOtherUsers = true;
+            break;
+        }
+    }
+    std::vector<EventFwk::CommonEventData> otherUserEvents;
+    if (needEventsForOtherUsers) {
+        otherUserEvents = GetEventsForOtherUsers(eventData);
+    }
     for (const auto &callback : eventCallbackListCopy) {
         if (callback == nullptr) {
             continue;
         }
         callback->OnReceiveEvent(eventData);
+        if (!callback->IsNotifyAllUsers()) {
+            continue;
+        }
+        for (const auto &otherUserEvent : otherUserEvents) {
+            callback->OnReceiveEvent(otherUserEvent);
+        }
     }
     APP_LOGD("finish to NotifyBundleEventCallback");
+}
+
+std::vector<EventFwk::CommonEventData> BundleDataMgr::GetEventsForOtherUsers(
+    const EventFwk::CommonEventData &eventData) const
+{
+    std::vector<EventFwk::CommonEventData> otherUserEvents;
+    const auto &want = eventData.GetWant();
+    const std::string &action = want.GetAction();
+    if ((action != EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_ADDED) &&
+        (action != EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_CHANGED)) {
+        return otherUserEvents;
+    }
+    // only successful operations are fanned out to other users, aligned with the
+    // resultCode gate of NotifyBundleStatus in common event flow
+    if (want.GetIntParam(RESULT_CODE, ERR_OK) != ERR_OK) {
+        return otherUserEvents;
+    }
+    // only INSTALL and UPDATE events are fanned out to other users, aligned with
+    // the NotifyType filter of ProcessBundleChangedEventForOtherUsers in common
+    // event flow; other CHANGED-mapped types (enable/disable/uninstall-state) are
+    // single-user state changes and must not be notified to other users
+    int32_t notifyType = want.GetIntParam(TYPE, static_cast<int32_t>(NotifyType::INSTALL));
+    if ((notifyType != static_cast<int32_t>(NotifyType::INSTALL)) &&
+        (notifyType != static_cast<int32_t>(NotifyType::UPDATE))) {
+        return otherUserEvents;
+    }
+    std::string bundleName = want.GetElement().GetBundleName();
+    if (bundleName.empty()) {
+        bundleName = want.GetStringParam(Constants::BUNDLE_NAME);
+    }
+    if (bundleName.empty()) {
+        LOG_NOFUNC_W(BMS_TAG_DEFAULT, "bundleName is empty when notify event callback for other users");
+        return otherUserEvents;
+    }
+    auto userIds = GetUserIds(bundleName);
+    if (userIds.size() <= 1) {
+        return otherUserEvents;
+    }
+    int32_t eventUserId = want.GetIntParam(Constants::USER_ID, Constants::INVALID_USERID);
+    if (eventUserId == Constants::INVALID_USERID) {
+        LOG_NOFUNC_W(BMS_TAG_DEFAULT,
+            "invalid event userId when notify event callback for other users, bundleName:%{public}s",
+            bundleName.c_str());
+        return otherUserEvents;
+    }
+    // skip install-by-bundle-name events (e.g. installs triggered by new user
+    // creation), recover installs and clone/sandbox events (appIndex != 0) for
+    // install-type events only, aligned with the scope of the exclusions of
+    // ProcessBundleChangedEventForOtherUsers in common event flow (update-type
+    // clone events are still fanned out)
+    if (notifyType == static_cast<int32_t>(NotifyType::INSTALL) &&
+        (want.GetBoolParam(IS_INSTALL_BY_BUNDLE_NAME, false) || want.GetBoolParam(IS_RECOVER, false) ||
+        want.GetIntParam(Constants::APP_INDEX, 0) != 0)) {
+        return otherUserEvents;
+    }
+    for (const auto &userId : userIds) {
+        if (userId == eventUserId) {
+            continue;
+        }
+        AAFwk::Want newWant = want;
+        if (action == EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_ADDED) {
+            newWant.SetAction(EventFwk::CommonEventSupport::COMMON_EVENT_PACKAGE_CHANGED);
+        }
+        ApplicationInfo appInfo;
+        if (GetApplicationInfoV9(bundleName,
+            static_cast<int32_t>(GetApplicationFlag::GET_APPLICATION_INFO_WITH_DISABLE), userId, appInfo) != ERR_OK) {
+            LOG_NOFUNC_D(BMS_TAG_DEFAULT,
+                "get appInfo failed when notify event callback for other users, bundleName:%{public}s, "
+                "userId:%{public}d", bundleName.c_str(), userId);
+            continue;
+        }
+        newWant.SetParam(Constants::UID, appInfo.uid);
+        newWant.SetParam(Constants::USER_ID, userId);
+        newWant.SetParam(ACCESS_TOKEN_ID, static_cast<int32_t>(appInfo.accessTokenId));
+        EventFwk::CommonEventData newCommonData { newWant };
+        otherUserEvents.emplace_back(newCommonData);
+    }
+    LOG_NOFUNC_I(BMS_TAG_DEFAULT, "GetEventsForOtherUsers bundleName:%{public}s, otherUserEvents size:%{public}zu",
+        bundleName.c_str(), otherUserEvents.size());
+    return otherUserEvents;
 }
 
 bool BundleDataMgr::ClearBundleStatusCallback(const sptr<IBundleStatusCallback> &bundleStatusCallback)
@@ -8264,6 +9151,7 @@ ErrCode BundleDataMgr::GenerateUidAndGid(InnerBundleUserInfo &innerBundleUserInf
         // A zero uid (corrupt record) is rejected as well: it would chown the
         // data dirs to root.
         if (innerBundleUserInfo.uid > 0) {
+            innerBundleUserInfo.appUid = innerBundleUserInfo.uid;
             if (std::find(innerBundleUserInfo.gids.begin(), innerBundleUserInfo.gids.end(),
                 innerBundleUserInfo.uid) == innerBundleUserInfo.gids.end()) {
                 innerBundleUserInfo.gids.emplace_back(innerBundleUserInfo.uid);
@@ -8284,7 +9172,11 @@ ErrCode BundleDataMgr::GenerateUidAndGid(InnerBundleUserInfo &innerBundleUserInf
 
     innerBundleUserInfo.uid = innerBundleUserInfo.bundleUserInfo.userId * Constants::BASE_USER_RANGE
         + bundleId % Constants::BASE_USER_RANGE;
-    innerBundleUserInfo.gids.emplace_back(innerBundleUserInfo.uid);
+    innerBundleUserInfo.appUid = innerBundleUserInfo.uid;
+    if (std::find(innerBundleUserInfo.gids.begin(), innerBundleUserInfo.gids.end(),
+        innerBundleUserInfo.uid) == innerBundleUserInfo.gids.end()) {
+        innerBundleUserInfo.gids.emplace_back(innerBundleUserInfo.uid);
+    }
     return ERR_OK;
 }
 
@@ -8582,6 +9474,69 @@ void BundleDataMgr::SaveLastAllocatedBundleId()
     if (bmsPara != nullptr) {
         bmsPara->SaveBmsParam(LAST_ALLOCATED_BUNDLE_ID_KEY, std::to_string(lastAllocatedBundleId_));
     }
+}
+
+ErrCode BundleDataMgr::SetAlternateModuleState(const std::string &bundleName,
+    const std::string &moduleName, int64_t versionCode, bool enabled)
+{
+    if (bundleName.empty()) {
+        APP_LOGW("bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    auto &mutex = GetBundleMutex(bundleName);
+    std::lock_guard bundleLock {mutex};
+    std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    auto it = bundleInfos_.find(bundleName);
+    if (it == bundleInfos_.end() || it->second.GetApplicationBundleType() != BundleType::SHARED) {
+        APP_LOGW("shared bundle %{private}s not found", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    bool currentEnabled = false;
+    ErrCode result = it->second.GetAlternateModuleState(moduleName, versionCode, currentEnabled);
+    if (result != ERR_OK) {
+        APP_LOGE("get alternate module state failed, errCode: %{public}d", result);
+        return result;
+    }
+    if (currentEnabled == enabled) {
+        return ERR_OK;
+    }
+    InnerBundleInfo updated = it->second;
+    result = updated.SetAlternateModuleState(moduleName, versionCode, enabled);
+    if (result != ERR_OK) {
+        APP_LOGE("set alternate module state failed, bundleName: %{private}s, moduleName: %{private}s, "
+            "versionCode: %{public}lld, errCode: %{public}d",
+            bundleName.c_str(), moduleName.c_str(), static_cast<long long>(versionCode), result);
+        return result;
+    }
+    if (dataStorage_ == nullptr || !dataStorage_->SaveStorageBundleInfo(updated)) {
+        APP_LOGE("persist alternate module state failed");
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+    it->second = updated;
+    return ERR_OK;
+}
+
+ErrCode BundleDataMgr::GetAlternateModuleState(const std::string &bundleName,
+    const std::string &moduleName, int64_t versionCode, bool &enabled) const
+{
+    enabled = false;
+    if (bundleName.empty()) {
+        APP_LOGW("bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    auto it = bundleInfos_.find(bundleName);
+    if (it == bundleInfos_.end() || it->second.GetApplicationBundleType() != BundleType::SHARED) {
+        APP_LOGW("shared bundle %{private}s not found", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    ErrCode result = it->second.GetAlternateModuleState(moduleName, versionCode, enabled);
+    if (result != ERR_OK) {
+        APP_LOGE("get alternate module state failed, bundleName: %{private}s, moduleName: %{private}s, "
+            "versionCode: %{public}lld, errCode: %{public}d",
+            bundleName.c_str(), moduleName.c_str(), static_cast<long long>(versionCode), result);
+    }
+    return result;
 }
 
 ErrCode BundleDataMgr::SetModuleUpgradeFlag(const std::string &bundleName,
@@ -9208,6 +10163,9 @@ std::shared_ptr<Global::Resource::ResourceManager> BundleDataMgr::GetResourceMan
         APP_LOGE("resConfig is nullptr");
         return nullptr;
     }
+    // A non-system manager never self-fills the device type: set it before the
+    // first UpdateResConfig so device-qualified resources match correctly.
+    resConfig->SetDeviceType(BundleUtil::GetDeviceType());
     resourceManager->UpdateResConfig(*resConfig);
     if (!resourceManager->AddResource(hapPath.c_str(), Global::Resource::SELECT_STRING)) {
         APP_LOGW("AddResource failed");
@@ -9639,13 +10597,21 @@ void BundleDataMgr::AddUserId(int32_t userId)
 
 void BundleDataMgr::RemoveUserId(int32_t userId)
 {
-    std::lock_guard<std::mutex> lock(multiUserIdSetMutex_);
-    auto item = multiUserIdsSet_.find(userId);
-    if (item == multiUserIdsSet_.end()) {
-        return;
+    bool removed = false;
+    {
+        std::lock_guard<std::mutex> lock(multiUserIdSetMutex_);
+        auto item = multiUserIdsSet_.find(userId);
+        if (item == multiUserIdsSet_.end()) {
+            return;
+        }
+        multiUserIdsSet_.erase(item);
+        removed = true;
     }
-
-    multiUserIdsSet_.erase(item);
+    if (removed) {
+        // Clean up the stats cache for the removed user (RDB delete,
+        // intentionally outside multiUserIdSetMutex_).
+        BundleStatsCacheMgr::OnUserRemoved(userId);
+    }
 }
 
 bool BundleDataMgr::HasUserId(int32_t userId) const
@@ -10974,6 +11940,9 @@ std::shared_ptr<Global::Resource::ResourceManager> BundleDataMgr::GetResourceMan
         localeInfo.empty() ? Global::I18n::LocaleConfig::GetEffectiveLanguage() : localeInfo, configs);
     resConfig->SetLocaleInfo(locale.GetLanguage().c_str(), locale.GetScript().c_str(), locale.GetRegion().c_str());
 #endif
+    // A non-system manager never self-fills the device type: set it before the
+    // first UpdateResConfig so device-qualified resources match correctly.
+    resConfig->SetDeviceType(BundleUtil::GetDeviceType());
     resourceManager->UpdateResConfig(*resConfig);
 
     for (auto hapModuleInfo : bundleInfo.hapModuleInfos) {
@@ -11399,7 +12368,8 @@ bool BundleDataMgr::GetElement(int32_t userId, const int32_t appIndex, const Ele
     AbilityInfo brokerAbilityInfo;
     auto bmsExtensionClient = std::make_shared<BmsExtensionClient>();
     ErrCode resultCode = bmsExtensionClient->QueryAbilityInfo(
-        want, AbilityInfoFlag::GET_ABILITY_INFO_WITH_FUSION, userId, brokerAbilityInfo, true);
+        want, static_cast<uint32_t>(AbilityInfoFlag::GET_ABILITY_INFO_WITH_FUSION) |
+        static_cast<uint32_t>(AbilityInfoFlag::GET_ABILITY_INFO_WITH_VM), userId, brokerAbilityInfo, true);
     if (resultCode == ERR_OK) {
         APP_LOGI("ElementName is brokerAbility");
         element.bundleName = bundleName;
@@ -11543,6 +12513,10 @@ bool BundleDataMgr::UpdateInnerBundleInfo(InnerBundleInfo &innerBundleInfo, bool
                 bundleName.c_str(), lastOdid.c_str(), odid.c_str(), lastOdidInfo.odidResetCount);
             firstInstallDataMgr_->AddFirstInstallBundleInfo(bundleName, Constants::ALL_USERID, lastOdidInfo);
         }
+    }
+    {
+        std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        AllocateIpcGroupInfos(innerBundleInfo);
     }
     if (needSaveStorage && !dataStorage_->SaveStorageBundleInfo(innerBundleInfo)) {
         APP_LOGE("to update InnerBundleInfo:%{public}s failed", bundleName.c_str());
@@ -12366,15 +13340,19 @@ std::vector<int32_t> BundleDataMgr::GetUserIds(const std::string &bundleName) co
     return userIds;
 }
 
-void BundleDataMgr::CreateAppEl5GroupDir(const std::string &bundleName, int32_t userId)
+void BundleDataMgr::CreateAppEl5GroupDir(const std::string &bundleName, int32_t userId, bool toTempBundle)
 {
     std::unordered_map<std::string, std::vector<DataGroupInfo>> dataGroupInfoMap;
     bool hasInputMethodExtension = false;
     {
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
-        auto bundleInfoItem = bundleInfos_.find(bundleName);
-        if (bundleInfoItem == bundleInfos_.end()) {
-            APP_LOGW("%{public}s not found", bundleName.c_str());
+        // dual-mode: toTempBundle targets the hidden (other-mode) variant's record —
+        // cross-mode installs persist their data group infos on tempBundleInfos_.
+        const auto &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
+        auto bundleInfoItem = targetMap.find(bundleName);
+        if (bundleInfoItem == targetMap.end()) {
+            APP_LOGW("CreateAppEl5GroupDir: %{public}s not found in %{public}s map",
+                bundleName.c_str(), toTempBundle ? "tempBundleInfos_" : "bundleInfos_");
             return;
         }
         bool needCreateEl5Dir = bundleInfoItem->second.NeedCreateEl5Dir();
@@ -12418,16 +13396,164 @@ bool BundleDataMgr::CreateAppGroupDir(
     return CreateGroupDirs(dataGroupInfos, userId, needCreateEl5Dir, dirEl, hasInputMethodExtension) == ERR_OK;
 }
 
-bool BundleDataMgr::CreateAppGroupDir(const std::string &bundleName, int32_t userId)
+ErrCode BundleDataMgr::QueryIpcGroupInfos(const std::string &bundleName, int32_t userId,
+    std::vector<IpcGroupInfo> &infos) const
+{
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    auto infoItem = bundleInfos_.find(bundleName);
+    if (infoItem == bundleInfos_.end()) {
+        APP_LOGW_NOFUNC("QueryIpcGroupInfos %{public}s is not existed", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    infos.clear();
+    std::unordered_map<std::string, IpcGroupInfo> ipcGroupInfos;
+    if (!infoItem->second.GetIpcGroupInfos(userId, ipcGroupInfos)) {
+        APP_LOGD("QueryIpcGroupInfos no user info, bundleName:%{public}s userId:%{public}d",
+            bundleName.c_str(), userId);
+        return ERR_OK;
+    }
+    for (const auto &item : ipcGroupInfos) {
+        infos.push_back(item.second);
+    }
+    return ERR_OK;
+}
+
+void BundleDataMgr::SyncIpcGroupInfos(InnerBundleInfo &info, const std::unordered_set<std::string> &validIds)
+{
+    // A group id has one index for every bundle, user and variant. Collect the indexes already in use
+    // (the target's own records first), then give every declared id the same index for every user.
+    std::map<std::string, int32_t> indexMap;
+    std::set<int32_t> usedIndexes;
+    // If an id already has an index, keep the first one collected: the target being committed first,
+    // then installed bundles, then hidden variants.
+    std::vector<const InnerBundleInfo *> sources { &info };
+    for (const auto &item : bundleInfos_) {
+        sources.push_back(&item.second);
+    }
+    for (const auto &item : tempBundleInfos_) {
+        sources.push_back(&item.second);
+    }
+    for (const InnerBundleInfo *source : sources) {
+        for (int32_t userId : source->GetUsers()) {
+            std::unordered_map<std::string, IpcGroupInfo> userInfos;
+            if (!source->GetIpcGroupInfos(userId, userInfos)) {
+                continue;
+            }
+            for (const auto &item : userInfos) {
+                int32_t index = item.second.uid - userId * Constants::BASE_USER_RANGE - IPC_GROUP_UID_OFFSET;
+                if (index >= IPC_GROUP_INDEX_START && index < IPC_GROUP_INDEX_MAX) {
+                    indexMap.emplace(item.first, index);
+                    usedIndexes.insert(index);
+                }
+            }
+        }
+    }
+    for (int32_t userId : info.GetUsers()) {
+        std::unordered_map<std::string, IpcGroupInfo> userInfos;
+        for (const std::string &groupId : validIds) {
+            auto iter = indexMap.find(groupId);
+            if (iter == indexMap.end()) {
+                int32_t index = IPC_GROUP_INDEX_START;
+                while (index < IPC_GROUP_INDEX_MAX && usedIndexes.find(index) != usedIndexes.end()) {
+                    index++;
+                }
+                if (index >= IPC_GROUP_INDEX_MAX) {
+                    APP_LOGW("skip ipcGroupId %{private}s: uniqueId pool exhausted", groupId.c_str());
+                    continue;
+                }
+                iter = indexMap.emplace(groupId, index).first;
+                usedIndexes.insert(index);
+            }
+            IpcGroupInfo ipcGroupInfo;
+            ipcGroupInfo.ipcGroupId = groupId;
+            ipcGroupInfo.uid = iter->second + userId * Constants::BASE_USER_RANGE + IPC_GROUP_UID_OFFSET;
+            ipcGroupInfo.gid = ipcGroupInfo.uid;
+            userInfos[groupId] = ipcGroupInfo;
+            APP_LOGD("SyncIpcGroupInfos bundleName:%{public}s userId:%{public}d groupId:%{private}s "
+                "index:%{public}d uid:%{public}d gid:%{public}d",
+                info.GetBundleName().c_str(), userId, groupId.c_str(), iter->second, ipcGroupInfo.uid,
+                ipcGroupInfo.gid);
+        }
+        info.SetIpcGroupInfos(userId, userInfos);
+    }
+}
+
+ErrCode BundleDataMgr::GenerateIpcGroupInfos(const std::string &bundleName,
+    const std::unordered_set<std::string> &ipcGroupIdList, int32_t userId, bool needSaveStorage,
+    bool toTempBundle)
+{
+    APP_LOGD("called for user: %{public}d", userId);
+    std::unordered_set<std::string> validIds;
+    for (const std::string &groupId : ipcGroupIdList) {
+        BundleUtil::TryAddIpcGroupId(validIds, groupId);
+    }
+    std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    std::map<std::string, InnerBundleInfo> &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
+    auto bundleInfoItem = targetMap.find(bundleName);
+    if (bundleInfoItem == targetMap.end()) {
+        APP_LOGW("%{public}s not found in %{public}s", bundleName.c_str(),
+            toTempBundle ? "tempBundleInfos_" : "bundleInfos_");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    if (validIds.empty()) {
+        // Nothing declared or granted: only clear when there is something to clear, so apps without
+        // ipc groups do not cost a persist on every boot.
+        bool hasRecords = false;
+        for (int32_t userId : bundleInfoItem->second.GetUsers()) {
+            std::unordered_map<std::string, IpcGroupInfo> userInfos;
+            if (bundleInfoItem->second.GetIpcGroupInfos(userId, userInfos) && !userInfos.empty()) {
+                hasRecords = true;
+                break;
+            }
+        }
+        if (!hasRecords) {
+            return ERR_OK;
+        }
+    }
+    // Copy -> sync -> save -> swap: a failed persist leaves both memory and DB unchanged.
+    InnerBundleInfo info = bundleInfoItem->second;
+    SyncIpcGroupInfos(info, validIds);
+    if (needSaveStorage && !dataStorage_->SaveStorageBundleInfo(info)) {
+        APP_LOGW("update storage failed bundle:%{public}s", bundleName.c_str());
+        return ERR_APPEXECFWK_ADD_BUNDLE_ERROR;
+    }
+    bundleInfoItem->second = info;
+    return ERR_OK;
+}
+
+void BundleDataMgr::AllocateIpcGroupInfos(InnerBundleInfo &innerBundleInfo)
+{
+    // Called at commit time with the lock held. The recorded ids are the declaration (install prepare
+    // already dropped undeclared ids), so syncing them only assigns the missing uids.
+    std::unordered_set<std::string> declaredIds;
+    for (int32_t userId : innerBundleInfo.GetUsers()) {
+        std::unordered_map<std::string, IpcGroupInfo> userInfos;
+        if (!innerBundleInfo.GetIpcGroupInfos(userId, userInfos)) {
+            continue;
+        }
+        for (const auto &item : userInfos) {
+            declaredIds.insert(item.first);
+        }
+    }
+    if (!declaredIds.empty()) {
+        SyncIpcGroupInfos(innerBundleInfo, declaredIds);
+    }
+}
+
+bool BundleDataMgr::CreateAppGroupDir(const std::string &bundleName, int32_t userId, bool toTempBundle)
 {
     std::unordered_map<std::string, std::vector<DataGroupInfo>> dataGroupInfoMap;
     bool needCreateEl5Dir = false;
     bool hasInputMethodExtension = false;
     {
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
-        auto bundleInfoItem = bundleInfos_.find(bundleName);
-        if (bundleInfoItem == bundleInfos_.end()) {
-            APP_LOGW("%{public}s not found", bundleName.c_str());
+        // dual-mode: toTempBundle targets the hidden (other-mode) variant's record —
+        // cross-mode installs persist their data group infos on tempBundleInfos_.
+        const auto &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
+        auto bundleInfoItem = targetMap.find(bundleName);
+        if (bundleInfoItem == targetMap.end()) {
+            APP_LOGW("CreateAppGroupDir: %{public}s not found in %{public}s map",
+                bundleName.c_str(), toTempBundle ? "tempBundleInfos_" : "bundleInfos_");
             return false;
         }
         dataGroupInfoMap = bundleInfoItem->second.GetDataGroupInfos();
@@ -12861,6 +13987,44 @@ std::string BundleDataMgr::GetProfilePath(ProfileType profileType, const InnerMo
     return profileFilePath;
 }
 
+ErrCode BundleDataMgr::GetLaunchServices(const std::string &bundleName, const std::string &moduleName,
+    int32_t userId, LaunchServicesResult &result) const
+{
+    APP_LOGD("GetLaunchServices bundleName: %{public}s, moduleName: %{public}s",
+        bundleName.c_str(), moduleName.c_str());
+    // ALL_USERID is a bundle manager internal definition and is not a valid input here.
+    if (userId == Constants::ALL_USERID) {
+        APP_LOGE("GetLaunchServices does not support ALL_USERID");
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    int32_t requestUserId = GetUserId(userId);
+    if (requestUserId == Constants::INVALID_USERID) {
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    const auto &item = bundleInfos_.find(bundleName);
+    if (item == bundleInfos_.end()) {
+        APP_LOGE("bundleName: %{public}s is not found", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    const InnerBundleInfo &bundleInfo = item->second;
+    int32_t responseUserId = bundleInfo.GetResponseUserId(requestUserId);
+    APP_LOGD("GetLaunchServices responseUserId: %{public}d", responseUserId);
+    if (responseUserId == Constants::INVALID_USERID) {
+        APP_LOGE("bundleName: %{public}s is not installed for the user", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    auto moduleInfo = bundleInfo.GetInnerModuleInfoByModuleName(moduleName);
+    if (!moduleInfo) {
+        APP_LOGE("moduleName: %{public}s is not found", moduleName.c_str());
+        return ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST;
+    }
+    result.launchServices = moduleInfo->launchServices;
+    result.developerId = bundleInfo.GetDeveloperId();
+    result.appIdentifier = bundleInfo.GetAppIdentifier();
+    return ERR_OK;
+}
+
 ErrCode BundleDataMgr::GetJsonProfile(ProfileType profileType, const std::string &bundleName,
     const std::string &moduleName, std::string &profile, int32_t userId) const
 {
@@ -13122,7 +14286,7 @@ void BundleDataMgr::GenerateDataGroupUuidAndUid(DataGroupInfo &dataGroupInfo, in
     std::unordered_set<int32_t> &uniqueIdSet) const
 {
     int32_t uniqueId = DATA_GROUP_INDEX_START;
-    for (int32_t i = DATA_GROUP_INDEX_START; i < DATA_GROUP_UID_OFFSET; i++) {
+    for (int32_t i = DATA_GROUP_INDEX_START; i < DATA_GROUP_INDEX_MAX; i++) {
         if (uniqueIdSet.find(i) == uniqueIdSet.end()) {
             uniqueId = i;
             break;
@@ -13287,6 +14451,97 @@ void BundleDataMgr::DeleteUserDataGroupInfos(const std::string &bundleName, int3
     if (result != ERR_OK) {
         APP_LOGE("delete group dir failed, err %{public}d", result);
     }
+}
+
+void BundleDataMgr::GenerateNewUserIpcGroupInfos(const std::string &bundleName, int32_t userId,
+    bool toTempBundle)
+{
+    APP_LOGD("called for -b %{public}s, -u %{public}d", bundleName.c_str(), userId);
+    if (!OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_ACROSS_APP_IPC, false)) {
+        APP_LOGW("GenerateNewUserIpcGroupInfos bundleName:%{public}s userId:%{public}d "
+            "cross app ipc disabled by system parameter, skip", bundleName.c_str(), userId);
+        return;
+    }
+    std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    std::map<std::string, InnerBundleInfo> &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
+    auto bundleInfoItem = targetMap.find(bundleName);
+    if (bundleInfoItem == targetMap.end()) {
+        APP_LOGD("%{public}s not found in %{public}s", bundleName.c_str(),
+            toTempBundle ? "tempBundleInfos_" : "bundleInfos_");
+        return;
+    }
+    InnerBundleInfo info = bundleInfoItem->second;
+    // Every existing user already holds the declared ids, so syncing them for all users adds the new one.
+    std::unordered_set<std::string> declaredIds;
+    for (int32_t existingUserId : info.GetUsers()) {
+        std::unordered_map<std::string, IpcGroupInfo> userInfos;
+        if (!info.GetIpcGroupInfos(existingUserId, userInfos)) {
+            continue;
+        }
+        for (const auto &item : userInfos) {
+            declaredIds.insert(item.first);
+        }
+    }
+    if (declaredIds.empty()) {
+        APP_LOGD("no ipc group to inherit for new user, bundleName:%{public}s", bundleName.c_str());
+        return;
+    }
+    SyncIpcGroupInfos(info, declaredIds);
+    if (!dataStorage_->SaveStorageBundleInfo(info)) {
+        APP_LOGW("update storage failed bundle:%{public}s", bundleName.c_str());
+        return;
+    }
+    bundleInfoItem->second = info;
+}
+
+ErrCode BundleDataMgr::ScanAllBundleIpcGroupInfo()
+{
+    APP_LOGI("ScanAllBundleIpcGroupInfo start");
+    const bool ipcGroupEnabled = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_ACROSS_APP_IPC, false);
+    APP_LOGI("ScanAllBundleIpcGroupInfo enable_across_app_ipc:%{public}d", ipcGroupEnabled);
+    struct ScanTarget {
+        std::string bundleName;
+        int32_t userId;
+        bool toTempBundle;
+    };
+    std::vector<ScanTarget> targets;
+    {
+        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        for (const auto &item : bundleInfos_) {
+            auto userIds = item.second.GetUsers();
+            if (!userIds.empty()) {
+                targets.push_back({item.first, *userIds.begin(), false});
+            }
+        }
+        for (const auto &item : tempBundleInfos_) {
+            auto userIds = item.second.GetUsers();
+            if (!userIds.empty()) {
+                targets.push_back({item.first, *userIds.begin(), true});
+            }
+        }
+    }
+    // The declaration is app level, so one installed user's provision info is enough.
+    ErrCode result = ERR_OK;
+    for (const ScanTarget &target : targets) {
+        std::unordered_set<std::string> ipcGroupIds;
+        if (ipcGroupEnabled) {
+            AppProvisionInfo appProvisionInfo;
+            if (GetAppProvisionInfo(target.bundleName, target.userId, appProvisionInfo) != ERR_OK) {
+                APP_LOGD("get app provision info failed, bundleName:%{public}s", target.bundleName.c_str());
+                continue;
+            }
+            std::vector<std::string> parsedIds =
+                BundleParser::ParseIpcGroupIds(appProvisionInfo.appServiceCapabilities);
+            ipcGroupIds.insert(parsedIds.begin(), parsedIds.end());
+        }
+        ErrCode ret = GenerateIpcGroupInfos(target.bundleName, ipcGroupIds, target.userId, true,
+            target.toTempBundle);
+        if (ret != ERR_OK && result == ERR_OK) {
+            result = ret;
+        }
+    }
+    APP_LOGI("ScanAllBundleIpcGroupInfo end, ret:%{public}d", result);
+    return result;
 }
 
 void BundleDataMgr::GetDataGroupIndexMap(
@@ -13516,7 +14771,8 @@ void BundleDataMgr::ScanAllBundleGroupInfo()
                 }
                 int32_t groupUidIndex = dataGroupItem.second[0].uid -
                     dataGroupItem.second[0].userId * Constants::BASE_USER_RANGE - DATA_GROUP_UID_OFFSET;
-                if (indexMap.find(groupUidIndex) == indexMap.end() &&
+                if (groupUidIndex >= DATA_GROUP_INDEX_START && groupUidIndex < DATA_GROUP_INDEX_MAX &&
+                    indexMap.find(groupUidIndex) == indexMap.end() &&
                     groupIdMap.find(dataGroupId) == groupIdMap.end()) {
                     indexMap[groupUidIndex] = dataGroupId;
                     groupIdMap[dataGroupId] = groupUidIndex;
@@ -13564,7 +14820,7 @@ void BundleDataMgr::HandleGroupIdAndIndex(
             continue;
         }
         int32_t groupIndex = DATA_GROUP_INDEX_START;
-        for (int32_t index = DATA_GROUP_INDEX_START; index < DATA_GROUP_UID_OFFSET; ++index) {
+        for (int32_t index = DATA_GROUP_INDEX_START; index < DATA_GROUP_INDEX_MAX; ++index) {
             if (indexMap.find(index) == indexMap.end()) {
                 groupIndex = index;
                 break;
@@ -13878,6 +15134,7 @@ ErrCode BundleDataMgr::SetAdditionalInfo(const std::string& bundleName,
         APP_LOGE("effectiveBundleName: %{public}s set additional info failed", effectiveBundleName.c_str());
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
+    lock.unlock();
 
     ElementName element;
     element.SetBundleName(bundleName);
@@ -13937,6 +15194,7 @@ ErrCode BundleDataMgr::SetAdditionalInfoByIndex(const std::string& bundleName,
         APP_LOGE("effectiveBundleName: %{public}s set additional info failed", effectiveBundleName.c_str());
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
+    lock.unlock();
 
     ElementName element;
     element.SetBundleName(bundleName);
@@ -14103,13 +15361,150 @@ ErrCode BundleDataMgr::CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl
     return res;
 }
 
-void BundleDataMgr::CreateEl5Dir(const std::vector<CreateDirParam> &el5Params, bool needSaveStorage)
+ErrCode BundleDataMgr::CreateBundleDataDirByBundleName(
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    LOG_I(BMS_TAG_INSTALLER, "with -n %{public}s -u %{public}d -i %{public}d begin",
+        bundleName.c_str(), userId, appIndex);
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_INSTALLER, "bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    // This is a creation-type interface: only a concrete user id is accepted.
+    // All negative ids (wildcards, UNSPECIFIED, INVALID) are rejected instead
+    // of being resolved to some other user, which would create the dirs for
+    // a user the caller never asked for.
+    if (userId < 0) {
+        LOG_E(BMS_TAG_INSTALLER, "invalid userId %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    if (appIndex < Constants::MAIN_APP_INDEX) {
+        LOG_E(BMS_TAG_INSTALLER, "invalid appIndex %{public}d", appIndex);
+        return ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE;
+    }
+    InnerBundleInfo innerBundleInfo;
+    int32_t uid = 0;
+    ErrCode ret = GetBundleDataDirInfo(bundleName, userId, appIndex, innerBundleInfo, uid);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+
+    CreateDirParam createDirParam = MakeBundleDataDirParam(
+        innerBundleInfo, bundleName, userId, appIndex, uid);
+    auto res = InstalldClient::GetInstance()->CreateBundleDataDir(createDirParam);
+    // el5 (screen lock data) and data group dirs follow the same anchors as
+    // the unlock refresh chain, so the rebuilt bundle gets the full dir set.
+    CreateEl5AndDataGroupDirs(innerBundleInfo, createDirParam, userId, appIndex, uid);
+    LOG_I(BMS_TAG_INSTALLER, "with -n %{public}s -u %{public}d -i %{public}d end, res %{public}d",
+        bundleName.c_str(), userId, appIndex, res);
+    return res;
+}
+
+ErrCode BundleDataMgr::GetBundleDataDirInfo(const std::string &bundleName, int32_t userId,
+    int32_t appIndex, InnerBundleInfo &innerBundleInfo, int32_t &uid)
+{
+    if (!HasUserId(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "user %{public}d is not existed", userId);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    if (!FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
+        LOG_E(BMS_TAG_INSTALLER, "bundle %{public}s is not exist", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    // Create the dirs only for the requested user; never fall back to another
+    // installed user (e.g. user 0) silently.
+    if (!innerBundleInfo.HasInnerBundleUserInfo(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "bundle %{public}s is not installed in user %{public}d",
+            bundleName.c_str(), userId);
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    }
+    uid = innerBundleInfo.GetUid(userId, appIndex);
+    // A zero uid means a corrupt record; reject it as well, otherwise installd
+    // would chown the data dirs to root (aligned with the installer-side check).
+    if (uid <= 0) {
+        LOG_E(BMS_TAG_INSTALLER,
+            "bundle %{public}s with appIndex %{public}d in user %{public}d has invalid uid %{public}d",
+            bundleName.c_str(), appIndex, userId, uid);
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    return ERR_OK;
+}
+
+CreateDirParam BundleDataMgr::MakeBundleDataDirParam(const InnerBundleInfo &innerBundleInfo,
+    const std::string &bundleName, int32_t userId, int32_t appIndex, int32_t uid)
+{
+    CreateDirParam createDirParam;
+    if (appIndex == Constants::MAIN_APP_INDEX) {
+        // dual-mode: use the effective (prefixed) name for directories, aligned with the install chain
+        createDirParam.bundleName = innerBundleInfo.IsDualModeCloneApp()
+            ? DualModeHelper::GetDualModeBundleName(innerBundleInfo.GetBundleName())
+            : innerBundleInfo.GetBundleName();
+        createDirParam.extensionDirs = innerBundleInfo.GetAllExtensionDirs();
+    } else {
+        // clone or sandbox app data dir is decorated with the clone prefix
+        createDirParam.bundleName = BundleCloneCommonHelper::GetCloneDataDir(bundleName, appIndex);
+    }
+    createDirParam.userId = userId;
+    createDirParam.uid = uid;
+    createDirParam.gid = uid;
+    createDirParam.apl = innerBundleInfo.GetAppPrivilegeLevel();
+    createDirParam.isPreInstallApp = innerBundleInfo.IsPreInstallApp();
+    createDirParam.debug =
+        innerBundleInfo.GetBaseApplicationInfo().appProvisionType == Constants::APP_PROVISION_TYPE_DEBUG;
+    createDirParam.hasDriverExtension = innerBundleInfo.HasDriverExtension();
+    createDirParam.extensionDirs = innerBundleInfo.GetAllExtensionDirs();
+    return createDirParam;
+}
+
+void BundleDataMgr::CreateEl5AndDataGroupDirs(const InnerBundleInfo &innerBundleInfo,
+    const CreateDirParam &createDirParam, int32_t userId, int32_t appIndex, int32_t uid)
+{
+    std::vector<CreateDirParam> el5Params;
+    std::vector<RequestPermission> reqPermissions = innerBundleInfo.GetAllRequestPermissions();
+    auto it = std::find_if(reqPermissions.begin(), reqPermissions.end(), [](const RequestPermission& permission) {
+        return permission.name == ServiceConstants::PERMISSION_PROTECT_SCREEN_LOCK_DATA;
+    });
+    if (it != reqPermissions.end()) {
+        if (appIndex == Constants::MAIN_APP_INDEX) {
+            // main identity reuses the dir param, same as the unlock refresh
+            // (InnerCreateEl5Dir uses the dir name as-is)
+            el5Params.emplace_back(createDirParam);
+        } else {
+            // clones (including dual-mode 10000) use the original name +
+            // appIndex, same as BundleCloneInstaller::CreateEl5Dir;
+            // InnerCreateEl5Dir decorates the name exactly once
+            CreateDirParam el5Param;
+            el5Param.bundleName = innerBundleInfo.GetBundleName();
+            el5Param.userId = userId;
+            el5Param.uid = uid;
+            el5Param.gid = uid;
+            el5Param.apl = innerBundleInfo.GetAppPrivilegeLevel();
+            el5Param.isPreInstallApp = innerBundleInfo.IsPreInstallApp();
+            el5Param.debug =
+                innerBundleInfo.GetBaseApplicationInfo().appProvisionType == Constants::APP_PROVISION_TYPE_DEBUG;
+            el5Param.appIndex = appIndex;
+            el5Params.emplace_back(el5Param);
+        }
+    }
+    if (!el5Params.empty()) {
+        CreateEl5Dir(el5Params, true);
+    }
+    if (appIndex == Constants::MAIN_APP_INDEX) {
+        // data group dirs are only created for the main identity, aligned
+        // with the clone chains which never create them
+        (void)CreateAppGroupDir(innerBundleInfo.GetDataGroupInfos(), userId,
+            innerBundleInfo.NeedCreateEl5Dir(), DataDirEl::NONE, innerBundleInfo.HasInputMethodExtension());
+    }
+}
+
+void BundleDataMgr::CreateEl5Dir(const std::vector<CreateDirParam> &el5Params,
+    bool needSaveStorage, bool toTempBundle)
 {
     for (const auto &el5Param : el5Params) {
         APP_LOGI("-n %{public}s -u %{public}d -i %{public}d",
             el5Param.bundleName.c_str(), el5Param.userId, el5Param.appIndex);
         InnerCreateEl5Dir(el5Param);
-        SetEl5DirPolicy(el5Param, needSaveStorage);
+        SetEl5DirPolicy(el5Param, needSaveStorage, toTempBundle);
     }
 }
 
@@ -14197,7 +15592,7 @@ void BundleDataMgr::InnerCreateEl5Dir(const CreateDirParam &el5Param)
     }
 }
 
-void BundleDataMgr::SetEl5DirPolicy(const CreateDirParam &el5Param, bool needSaveStorage)
+void BundleDataMgr::SetEl5DirPolicy(const CreateDirParam &el5Param, bool needSaveStorage, bool toTempBundle)
 {
     InnerBundleInfo info;
     // dual-mode: el5Param.bundleName may be the effective (prefixed) name; fetch by the original name.
@@ -14207,8 +15602,13 @@ void BundleDataMgr::SetEl5DirPolicy(const CreateDirParam &el5Param, bool needSav
     if (BundleCloneCommonHelper::ParseCloneDataDir(fetchName, originalName, parsedAppIndex)) {
         fetchName = originalName;
     }
-    if (!FetchInnerBundleInfo(fetchName, info)) {
-        LOG_E(BMS_TAG_INSTALLER, "get bundle %{public}s failed", fetchName.c_str());
+    // dual-mode: toTempBundle resolves the record from tempBundleInfos_ (the other-mode
+    // variant's own record), so the hidden variants' el5 dirs get the encryption policy too.
+    bool fetched = toTempBundle ? FetchTempBundleInfo(fetchName, info)
+        : FetchInnerBundleInfo(fetchName, info);
+    if (!fetched) {
+        LOG_E(BMS_TAG_INSTALLER, "get bundle %{public}s failed in %{public}s map",
+            fetchName.c_str(), toTempBundle ? "tempBundleInfos_" : "bundleInfos_");
         return;
     }
     std::string keyId = "";
@@ -14761,6 +16161,9 @@ ErrCode BundleDataMgr::RemoveCloneBundle(const std::string &bundleName, const in
         APP_LOGE("DeleteShortcutVisibleInfo failed, bundleName: %{public}s, userId: %{public}d, appIndex: %{public}d",
             bundleName.c_str(), userId, appIndex);
     }
+    // The base app and other clones stay installed: drop only this
+    // (bundleName, userId, appIndex) stats-cache row.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 
@@ -14829,6 +16232,9 @@ ErrCode BundleDataMgr::RemoveCliSandboxBundle(const std::string &bundleName, con
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     innerBundleInfo.SetBundleStatus(nowBundleStatus);
+    // The base app stays installed: drop only this (bundleName, userId,
+    // appIndex) stats-cache row of the removed CLI sandbox app.
+    BundleStatsCacheMgr::OnBundleAppIndexRemoved(bundleName, userId, appIndex);
     return ERR_OK;
 }
 
@@ -16079,6 +17485,57 @@ ErrCode BundleDataMgr::GetDirByBundleNameAndAppIndex(const std::string &bundleNa
     return ERR_OK;
 }
 
+ErrCode BundleDataMgr::GetExtensionSandboxDataDir(const std::string &bundleName,
+    const std::string &extensionName, int32_t appIndex, std::string &dir)
+{
+    dir.clear();
+    const bool isDualModeCloneIndex = (appIndex == ServiceConstants::DUAL_MODE_CLONE_APP_INDEX);
+    const bool isCloneIndex = !isDualModeCloneIndex && appIndex >= ServiceConstants::CLONE_APP_INDEX_MIN &&
+        appIndex <= BundleFileUtil::GetCloneMaxCount();
+    const bool isCliSandboxIndex = appIndex >= Constants::CLI_SANDBOX_APP_INDEX_MIN &&
+        appIndex <= Constants::CLI_SANDBOX_APP_INDEX_MAX;
+    const bool isValidAppIndex = appIndex == Constants::MAIN_APP_INDEX || isCloneIndex || isCliSandboxIndex ||
+        (isDualModeCloneIndex && DualModeHelper::IsDualModeDevice());
+    if (!isValidAppIndex) {
+        APP_LOGE("invalid appIndex: %{public}d", appIndex);
+        return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+    }
+    if (isCloneIndex || isCliSandboxIndex) {
+        APP_LOGE("extension sandbox dir unavailable for clone or CLI sandbox appIndex=%{public}d code=%{public}d",
+            appIndex, ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST);
+        return ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST;
+    }
+    if (bundleName.empty()) {
+        APP_LOGW("bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    std::string dataDir;
+    const auto ret = GetDirByBundleNameAndAppIndex(bundleName, appIndex, dataDir);
+    if (ret != ERR_OK) {
+        APP_LOGE("GetDirByBundleNameAndAppIndex failed appIndex=%{public}d code=%{public}d", appIndex, ret);
+        return ret;
+    }
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    const auto infoItem = bundleInfos_.find(bundleName);
+    // A missing dual-mode bundle can be reported as an invalid index by the directory lookup.
+    if (infoItem == bundleInfos_.end()) {
+        APP_LOGW("bundle not found");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    const auto &info = infoItem->second;
+    if (isDualModeCloneIndex) {
+        if (!info.IsDualModeCloneApp()) {
+            APP_LOGE("invalid dual-mode clone appIndex=%{public}d code=%{public}d", appIndex,
+                ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX);
+            return ERR_BUNDLE_MANAGER_GET_DIR_INVALID_APP_INDEX;
+        }
+        APP_LOGE("extension sandbox dir unavailable for dual-mode clone appIndex=%{public}d code=%{public}d",
+            appIndex, ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST);
+        return ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST;
+    }
+    return info.GetExtensionSandboxDataDir(extensionName, dataDir, dir);
+}
+
 std::vector<int32_t> BundleDataMgr::GetCloneAppIndexesByInnerBundleInfo(const InnerBundleInfo &innerBundleInfo,
     int32_t userId) const
 {
@@ -17187,7 +18644,7 @@ ErrCode BundleDataMgr::AddDynamicShortcutInfos(const std::vector<ShortcutInfo> &
     commonEventMgr->NotifyDynamicShortcutChanged(
         bundleName, ids, userId, appIndex, SHORTCUT_OPERATION_CREATE);
     EventReport::SendDynamicShortcutEvent(
-        bundleName, userId, ids, SHORTCUT_OPERATION_CREATE, IPCSkeleton::GetCallingUid());
+        bundleName, userId, ids, SHORTCUT_OPERATION_CREATE, appIndex, IPCSkeleton::GetCallingUid());
     return ERR_OK;
 }
 
@@ -17236,7 +18693,7 @@ ErrCode BundleDataMgr::DeleteDynamicShortcutInfos(const std::string &bundleName,
     std::shared_ptr<BundleCommonEventMgr> commonEventMgr = std::make_shared<BundleCommonEventMgr>();
     commonEventMgr->NotifyDynamicShortcutChanged(bundleName, ids, userId, appIndex, SHORTCUT_OPERATION_DELETE);
     EventReport::SendDynamicShortcutEvent(
-        bundleName, userId, ids, SHORTCUT_OPERATION_DELETE, IPCSkeleton::GetCallingUid());
+        bundleName, userId, ids, SHORTCUT_OPERATION_DELETE, appIndex, IPCSkeleton::GetCallingUid());
     return ERR_OK;
 }
 
@@ -17265,12 +18722,14 @@ ErrCode BundleDataMgr::GetAllCloneAppIndexesAndUidsByInnerBundleInfo(const int32
     return ERR_OK;
 }
 
-ErrCode BundleDataMgr::SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled)
+ErrCode BundleDataMgr::SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled,
+    std::map<std::string, std::vector<std::string>> &invalidShortcuts)
 {
     APP_LOGD("SetShortcutsEnabled begin");
     std::string bundleName;
     std::string shortcutId;
     std::vector<ShortcutInfo> shortcutInfosInBundle;
+    std::vector<ShortcutInfo> validShortcutInfos;
     bool isShortcutIdExist = false;
     for (const auto& shortcutinfo : shortcutInfos) {
         bundleName = shortcutinfo.bundleName;
@@ -17295,16 +18754,23 @@ ErrCode BundleDataMgr::SetShortcutsEnabled(const std::vector<ShortcutInfo> &shor
         }
         if (!isShortcutIdExist) {
             APP_LOGE("shortcut id %{public}s not exist", shortcutId.c_str());
-            return ERR_SHORTCUT_MANAGER_SHORTCUT_ID_ILLEGAL;
+            invalidShortcuts[bundleName].push_back(shortcutId);
+            continue;
         }
+        validShortcutInfos.push_back(shortcutinfo);
     }
 
-    if (!(shortcutEnabledStorage_->SaveStorageShortcutEnabledInfos(shortcutInfos, isEnabled))) {
-        APP_LOGE("SaveStorageShortcutEnabledInfos failed");
-        return ERR_APPEXECFWK_DB_INSERT_ERROR;
+    if (!validShortcutInfos.empty()) {
+        if (!(shortcutEnabledStorage_->SaveStorageShortcutEnabledInfos(validShortcutInfos, isEnabled))) {
+            APP_LOGE("SaveStorageShortcutEnabledInfos failed");
+            return ERR_APPEXECFWK_DB_INSERT_ERROR;
+        }
+        std::shared_ptr<BundleCommonEventMgr> commonEventMgr = std::make_shared<BundleCommonEventMgr>();
+        commonEventMgr->NotifyShortcutsEnabledChanged(validShortcutInfos, isEnabled);
     }
-    std::shared_ptr<BundleCommonEventMgr> commonEventMgr = std::make_shared<BundleCommonEventMgr>();
-    commonEventMgr->NotifyShortcutsEnabledChanged(shortcutInfos, isEnabled);
+    if (!invalidShortcuts.empty()) {
+        return ERR_SHORTCUT_MANAGER_SHORTCUT_ID_ILLEGAL;
+    }
     return ERR_OK;
 }
 
@@ -17681,6 +19147,7 @@ ErrCode BundleDataMgr::GetPluginExtensionInfo(
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
     extensionInfo.applicationInfo.uid = innerBundleUserInfoPtr->uid;
+    extensionInfo.applicationInfo.appUid = innerBundleUserInfoPtr->appUid;
     return ERR_OK;
 }
 

@@ -35,9 +35,12 @@ public:
      * @brief Extract to dest stream by file name.
      * @param fileName Indicates the file name.
      * @param dest Indicates the obtained std::ostream object.
+     * @param maxUncompressedSize Indicates the cumulative uncompressed output cap of
+     *        this entry; 0 means unlimited, an output above the cap aborts with false.
      * @return Returns true if the file extracted successfully; returns false otherwise.
      */
-    virtual bool ExtractByName(const std::string &fileName, std::ostream &dest) const;
+    virtual bool ExtractByName(const std::string &fileName, std::ostream &dest,
+        size_t maxUncompressedSize = 0) const;
     /**
      * @brief Extract to dest path on filesystem.
      * @param fileName Indicates the file name.
@@ -60,7 +63,7 @@ public:
     bool IsDirExist(const std::string &dir) const;
     bool IsStageBasedModel(std::string abilityName);
     bool IsNewVersion() const;
-    bool GetFileInfo(const std::string &fileName, uint32_t &offset, uint32_t &length) const;
+    bool GetFileInfo(const std::string &fileName, uint64_t &offset, uint64_t &length) const;
 
 protected:
     bool initial_ = false;

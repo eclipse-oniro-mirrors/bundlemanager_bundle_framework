@@ -108,7 +108,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     manager->ProcessResourceInfoWhenParseFailed(resourceInfo3);
     manager->ProcessResourceInfoWhenParseFailed(resourceInfo4);
     manager->GetDefaultIcon(resourceInfo);
-    manager->SendBundleResourcesChangedEvent(userId, type);
+    manager->SendBundleResourcesChangedEvent(userId, type, fdp.ConsumeIntegral<int64_t>());
     std::string targetBundleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
     manager->GetTargetBundleName(bundleName, targetBundleName);
     manager->GetBundleResourceInfoForCloneBundle(bundleName, appIndex,
@@ -172,6 +172,34 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     std::vector<BundleResourceInfo> bundleResourceInfos;
     bundleResourceInfos.push_back(bundleResourceInfo);
     manager->GetAllUninstallBundleResourceInfo(userId, flags, bundleResourceInfos);
+    // Cover remaining uncovered public methods declared in the header.
+    manager->UpdateAlternateResourceInfo(bundleName);
+    AlternateIconInfo alternateIconInfo;
+    alternateIconInfo.alternateIconName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    alternateIconInfo.filePath = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    alternateIconInfo.userId = userId;
+    alternateIconInfo.iconId = fdp.ConsumeIntegral<uint32_t>();
+    alternateIconInfo.enabled = fdp.ConsumeBool();
+    manager->ParseAndAddAlternateIconResource(bundleName, alternateIconInfo,
+        IconResourceType::ALTERNATE_ICON);
+    manager->ParseAndAddAlternateIconResource(bundleName, alternateIconInfo, IconResourceType::UNKNOWN);
+    InnerBundleInfo innerBundleInfo;
+    manager->DeleteBundleResourceInfo(innerBundleInfo, userId, isExistInOtherUser);
+    manager->AddUninstallBundleResource(innerBundleInfo, userId, appIndex);
+    int64_t themeTimestamp = fdp.ConsumeIntegral<int64_t>();
+    manager->SaveThemeTimestamp(userId, themeTimestamp);
+    int64_t gotTimestamp = 0;
+    manager->GetThemeTimestamp(userId, gotTimestamp);
+    manager->DeleteThemeTimestamp(userId);
+    std::set<std::string> updateBundleNames;
+    updateBundleNames.insert(bundleName);
+    updateBundleNames.insert(fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH));
+    manager->ProcessThemeAndDynamicIconWhenOta(updateBundleNames);
+    BundleResourceManager::NormalizeDualModeUninstallResourceInfos(bundleResourceInfos);
+    manager->MigrateUninstallBundleResource();
+    manager->RefreshPreCompressBundleResource();
+    manager->GetAllUninstallPreCompressBundleResourceInfo(userId, flags, bundleResourceInfos);
+    manager->RebuildResourceDb();
     return true;
 }
 }

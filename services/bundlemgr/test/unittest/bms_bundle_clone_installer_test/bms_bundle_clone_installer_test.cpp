@@ -15,7 +15,9 @@
 
 #define private public
 
+#include <cstdlib>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include "bundle_clone_installer.h"
 
@@ -60,7 +62,7 @@ public:
     static void TearDownTestCase();
     void SetUp() override;
     void TearDown() override;
-    void SetInnerBundleInfo(const std::string &bundleName);
+    void SetInnerBundleInfo(const std::string &bundleName, const std::string &hapPath = "");
     void SetInnerBundleInfoWithPolicy(const std::string &bundleName, DeviceModeDistributionPolicy policy);
     BundlePackInfo CreateBundlePackInfo(const std::string &bundleName);
     void DeleteBundle(const std::string &bundleName);
@@ -104,7 +106,7 @@ BundlePackInfo BmsBundleCloneInstallerTest::CreateBundlePackInfo(const std::stri
     return packInfo;
 }
 
-void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleName)
+void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleName, const std::string &hapPath)
 {
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
     if (dataMgr == nullptr) {
@@ -127,6 +129,7 @@ void BmsBundleCloneInstallerTest::SetInnerBundleInfo(const std::string &bundleNa
     moduleInfo.moduleName = MODULE_NAME_TEST;
     moduleInfo.name = MODULE_NAME_TEST;
     moduleInfo.modulePackage = MODULE_NAME_TEST;
+    moduleInfo.hapPath = hapPath;
 
     std::map<std::string, InnerModuleInfo> innerModuleInfoMap;
     innerModuleInfoMap[MODULE_NAME_TEST] = moduleInfo;
@@ -235,6 +238,44 @@ void BmsBundleCloneInstallerTest::SetUserIdToDataMgr(const std::int32_t userId)
     }
     dataMgr->AddUserId(userId);
 }
+/**
+ * @tc.number: CloneInstall_PackageSizeError_0100
+ * @tc.name: Distinguish an oversized clone host package from a missing package
+ * @tc.desc: Reject a package above 4 GiB as unsupported and propagate stat failures.
+ */
+HWTEST_F(BmsBundleCloneInstallerTest, CloneInstall_PackageSizeError_0100, TestSize.Level1)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char hapPath[] = "/data/local/tmp/bms_clone_size_XXXXXX.hap";
+    const int fd = mkstemps(hapPath, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(hapPath);
+    });
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+
+    SetBundleDataMgr();
+    SetInnerBundleInfo(BUNDLE_NAME, hapPath);
+    ScopeGuard deleteGuard([this] { DeleteBundle(BUNDLE_NAME); });
+    SetUserIdToDataMgr(installer);
+
+    int32_t appIndex = -1;
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_CLONE_INSTALL_INVALID_APP_INDEX);
+
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    appIndex = 0;
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE);
+    EXPECT_EQ(appIndex, 0);
+
+    ASSERT_EQ(unlink(hapPath), 0);
+    EXPECT_EQ(bundleCloneInstall_->ProcessCloneBundleInstall(BUNDLE_NAME, installer, appIndex),
+        ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED);
+    EXPECT_EQ(appIndex, 0);
+}
+
 /**
  * @tc.number: BmsBundleCloneInstallerTest_001
  * @tc.name: BmsBundleCloneInstallerTest
@@ -677,6 +718,30 @@ HWTEST_F(BmsBundleCloneInstallerTest, RecoverHapToken_0400, Function | SmallTest
     } else {
         EXPECT_TRUE(res);
     }
+    EXPECT_TRUE(dataMgr->DeleteUninstallCloneBundleInfo(BUNDLE_NAME, userId_, 1));
+}
+
+/**
+ * @tc.number: UninstallBundleInfo_CloneIdentity_0100
+ * @tc.name: test clone uninstall identity storage
+ * @tc.desc: clone key record keeps developerId and assetAccessGroups
+*/
+HWTEST_F(BmsBundleCloneInstallerTest, UninstallBundleInfo_CloneIdentity_0100, Function | SmallTest | Level1)
+{
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    std::string key = std::to_string(userId_) + "_" + std::to_string(1);
+    UninstallBundleInfo uninstallBundleInfo;
+    uninstallBundleInfo.developerId = "cloneDeveloper";
+    uninstallBundleInfo.assetAccessGroups.push_back("cloneGroup");
+    uninstallBundleInfo.userInfos[key] = UninstallDataUserInfo();
+    EXPECT_TRUE(dataMgr->UpdateUninstallBundleInfo(BUNDLE_NAME, uninstallBundleInfo));
+
+    UninstallBundleInfo storedInfo;
+    ASSERT_TRUE(dataMgr->GetUninstallBundleInfo(BUNDLE_NAME, storedInfo));
+    EXPECT_EQ(storedInfo.developerId, "cloneDeveloper");
+    ASSERT_EQ(storedInfo.assetAccessGroups.size(), 1);
+    EXPECT_EQ(storedInfo.assetAccessGroups[0], "cloneGroup");
     EXPECT_TRUE(dataMgr->DeleteUninstallCloneBundleInfo(BUNDLE_NAME, userId_, 1));
 }
 

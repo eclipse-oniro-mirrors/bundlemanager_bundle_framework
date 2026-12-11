@@ -590,6 +590,17 @@ public:
     virtual ErrCode GetBundleResourceArchiveInfo(const std::string &filePath, const uint32_t flags,
         BundleResourceInfo &bundleResourceInfo) override;
     /**
+     * @brief Checks whether an application exists by developerId, assetAccessGroup and userId
+     *        through the proxy object.
+     * @param developerId Indicates the developer id.
+     * @param assetAccessGroup Indicates the asset access group.
+     * @param userId Indicates the user id.
+     * @param isExist Indicates whether a matching application or retained data exists.
+     * @return Returns ERR_OK if this function is successfully called; returns errCode otherwise.
+     */
+    virtual ErrCode CheckBundleExistByDeveloperIdAndAssetGroup(const std::string &developerId,
+        const std::string &assetAccessGroup, int32_t userId, bool &isExist) override;
+    /**
      * @brief Obtain the HAP module info of a specific ability through the proxy object.
      * @param abilityInfo Indicates the ability.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
@@ -1110,9 +1121,6 @@ public:
     virtual bool GetBundleStats(const std::string &bundleName, int32_t userId,
         std::vector<int64_t> &bundleStats, int32_t appIndex = 0, uint32_t statFlag = 0) override;
 
-    virtual ErrCode GetBundleStatsAsync(const std::string &bundleName, int32_t userId, int32_t appIndex,
-        uint32_t statFlag, const sptr<IBundleStatsCallback> &callback) override;
-
     virtual ErrCode GetTopNLargestItemsInAppDataDir(const std::string &bundleName, const int32_t appIndex,
         const int32_t userId, const sptr<IGetLargestItemsCallback> getLargestItemsCallback) override;
 
@@ -1165,6 +1173,11 @@ public:
         std::vector<AppInstallExtendedInfo> &appInstallExtendedInfos) override;
 
     virtual ErrCode GetAllSharedBundleInfo(std::vector<SharedBundleInfo> &sharedBundles) override;
+    ErrCode SetAlternateModuleEnabled(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool isEnabled) override;
+    ErrCode GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool &enabled) override;
+
     virtual ErrCode GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,
         std::vector<SharedBundleInfo> &sharedBundles) override;
 
@@ -1244,6 +1257,9 @@ public:
     virtual bool QueryDataGroupInfos(const std::string &bundleName, int32_t userId,
         std::vector<DataGroupInfo> &infos) override;
 
+    virtual ErrCode QueryIpcGroupInfos(const std::string &bundleName, int32_t userId,
+        std::vector<IpcGroupInfo> &infos) override;
+
     virtual bool GetGroupDir(const std::string &dataGroupId, std::string &dir) override;
 
     virtual bool QueryAppGalleryBundleName(std::string &bundleName) override;
@@ -1280,6 +1296,9 @@ public:
     virtual ErrCode GetJsonProfileForSelf(ProfileType profileType, const std::string &moduleName,
         std::string &profile) override;
 
+    virtual ErrCode GetLaunchServices(const std::string &bundleName, const std::string &moduleName,
+        int32_t userId, LaunchServicesResult &result) override;
+
     virtual sptr<IBundleResource> GetBundleResourceProxy() override;
 
     virtual sptr<IBundleSkillManager> GetSkillManagerProxy() override;
@@ -1298,6 +1317,9 @@ public:
     virtual ErrCode CreateBundleDataDir(int32_t userId) override;
 
     virtual ErrCode CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl) override;
+
+    virtual ErrCode CreateBundleDataDirByBundleName(
+        const std::string &bundleName, int32_t userId, int32_t appIndex) override;
 
     virtual ErrCode UpdateAppEncryptedStatus(const std::string &bundleName,
         bool isExisted, int32_t appIndex = 0) override;
@@ -1462,6 +1484,7 @@ public:
         std::string &dataDir) override;
 
     virtual ErrCode GetAllBundleDirs(int32_t userId, std::vector<BundleDir> &bundleDirs) override;
+    virtual ErrCode GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir) override;
 
     virtual ErrCode SetAppDistributionTypes(std::set<AppDistributionTypeEnum> &appDistributionTypeEnums) override;
 
@@ -1474,7 +1497,8 @@ public:
 
     virtual ErrCode SetShortcutVisibleForSelf(const std::string &shortcutId, bool visible) override;
 
-    virtual ErrCode SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled) override;
+    virtual ErrCode SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled,
+        std::map<std::string, std::vector<std::string>> &invalidShortcuts) override;
 
     virtual bool GreatOrEqualTargetAPIVersion(const int32_t platformVersion,
         const int32_t minorVersion, const int32_t patchVersion) override;
@@ -1649,7 +1673,7 @@ private:
     template<typename T>
     ErrCode WriteVectorToParcel(const std::vector<T> &parcelVector, MessageParcel &reply);
 
-    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, void *&data);
+    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data);
 
     static void StopCache();
 };

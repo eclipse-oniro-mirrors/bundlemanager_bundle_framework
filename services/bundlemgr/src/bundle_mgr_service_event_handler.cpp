@@ -65,6 +65,7 @@
 #include "inner_bundle_clone_common.h"
 #include "inner_patch_info.h"
 #include "installd_client.h"
+#include "reconcile_cache_helper.h"
 #include "install_exception_mgr.h"
 #include "memory/memory_compactor.h"
 #include "module_json_updater.h"
@@ -113,6 +114,10 @@ constexpr const char* MODULE_UPDATE_PARAM_EMPTY = "";
 constexpr const char* FINGERPRINT = "fingerprint";
 constexpr const char* UNKNOWN = "";
 constexpr const char* VALUE_TRUE = "true";
+// Cleanup recovery flag: written to bms_param.bmsCleanRecovery by OnClean. Read only inside the
+// IsSystemUpgrade() OTA block below; cleared after OnBundleRebootStart completes to avoid re-triggering
+// the same-version reinstall on a later real OTA.
+constexpr const char* CLEANUP_RECOVERY_FLAG = "bmsCleanRecovery";
 constexpr const char* HAP_PATH_DATA_AREA = "/data/app/el1/bundle/public";
 constexpr const char* DEVICE_TYPE_PHONE = "phone";
 
@@ -127,7 +132,7 @@ const std::vector<std::string> FINGERPRINTS = {
     "const.comp.hl.product_base_version.real"
 };
 constexpr const char* OTA_FLAG = "otaFlag";
-constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshed";
+constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshedV2";
 // pre bundle profile
 constexpr const char* DEFAULT_PRE_BUNDLE_ROOT_DIR = "/system";
 constexpr const char* MODULE_UPDATE_PRODUCT_SUFFIX = "/etc/app/module_update";
@@ -170,6 +175,7 @@ constexpr const char* OTA_SHARED_HSP_TASK = "OTA_SHARED_HSP_TASK";
 constexpr const char* OTA_PREINSTALL_BUNDLE_TASK = "OTA_PREINSTALL_BUNDLE_TASK";
 constexpr const char* OTA_PATCH_BUNDLE_TASK = "OTA_PATCH_BUNDLE_TASK";
 constexpr int64_t SCAN_TIMEOUT_MS = 5 * 60 * 1000;
+constexpr const char* DUAL_BUNDLE_PREFIX = "+clone-10000";
 
 std::set<PreScanInfo> installList_;
 std::set<PreScanInfo> onDemandInstallList_;
@@ -327,6 +333,13 @@ void BMSEventHandler::OnBmsStarting()
 {
     LOG_NOFUNC_I(BMS_TAG_DEFAULT, "BMSEventHandler OnBmsStarting start");
     ProcessCheckSystemOptimizeDir();
+    // Cleanup-mode guard: skip install/rebuild paths when ohos.boot.cleanup.mode == "true".
+    // register.ready is sent from RegisterService after AddSystemAbility succeeds.
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    if (dataMgr != nullptr && dataMgr->IsCleanupModeEnabled()) {
+        LOG_NOFUNC_I(BMS_TAG_DEFAULT, "OnBmsStarting in cleanup mode, skip install/rebuild");
+        return;
+    }
     // Judge whether there is install info in the persistent Db
     if (LoadInstallInfosFromDb()) {
         LOG_NOFUNC_I(BMS_TAG_DEFAULT, "OnBmsStarting Load install info from db success");
@@ -447,8 +460,9 @@ void BMSEventHandler::AfterBmsStart()
 #endif
     if (OHOS::system::GetBoolParameter(ServiceConstants::BMS_RELABEL_PARAM, false) ||
         OHOS::system::GetBoolParameter(ServiceConstants::BMS_SCAN_APP_DATA_PARAM, false) ||
-        OHOS::system::GetBoolParameter(ServiceConstants::BMS_SCAN_FILE_CATEGORY_PARAM, false)) {
-        APP_LOGI_NOFUNC("relabel or scan_app_data or scan_file_category is true");
+        OHOS::system::GetBoolParameter(ServiceConstants::BMS_SCAN_FILE_CATEGORY_PARAM, false) ||
+        OHOS::system::GetBoolParameter(ServiceConstants::BMS_SCAN_BUNDLE_STATS_PARAM, false)) {
+        APP_LOGI_NOFUNC("relabel or scan_app_data or scan_file_category or scan_bundle_stats is true");
         RegisterIdleConditionEvent();
     }
     MemoryCompactor::RegisterScreenOffListener();
@@ -529,6 +543,10 @@ void BMSEventHandler::MarkRebuildStart()
     if (!bmsPara->SaveBmsParam(ServiceConstants::DB_REBUILD_MARK,
         ServiceConstants::DB_REBUILD_MARK_DOING)) {
         LOG_E(BMS_TAG_DEFAULT, "save db rebuild mark failed");
+        // SaveBmsParam does not expose the rdb error code, the generic sql error
+        // stands in as the proxy so the failed mark write stays countable
+        EventReport::SendDbErrorEvent(ServiceConstants::BUNDLE_RDB_NAME,
+            static_cast<int32_t>(DB_OPERATION_TYPE::INSERT), NativeRdb::E_SQLITE_ERROR);
     }
 }
 
@@ -591,9 +609,15 @@ void BMSEventHandler::BundleBootStartEvent()
     UpdateOtaFlag(OTAFlag::ADD_IDLE_INFO);
     UpdateOtaFlag(OTAFlag::UPDATE_ALTERNATE_ICONS);
     UpdateOtaFlag(OTAFlag::UPDATE_MODULE_JSON_EXTEND_FIELDS);
+    UpdateOtaFlag(OTAFlag::UPDATE_KEEP_DATA_ON_UNINSTALL);
     UpdateOtaFlag(OTAFlag::DELETE_RESOURCE_SLAVE_DB);
     UpdateOtaFlag(OTAFlag::MIGRATE_UNINSTALL_BUNDLE_RESOURCE);
     UpdateOtaFlag(OTAFlag::MIGRATE_SKILL_DIR);
+    UpdateOtaFlag(OTAFlag::UPDATE_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST);
+    // First boot (NO_INSTALLED_DATA) has built the full cache set through the
+    // real install pipeline: mark the one-shot OTA rebuild as done so the
+    // next OTA upgrade skips the redundant stock rebuild.
+    UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
     (void)SaveUpdatePermissionsFlag();
     PerfProfile::GetInstance().Dump();
 }
@@ -608,7 +632,10 @@ void BMSEventHandler::BundleRebootStartEvent()
     if (IsSystemUpgrade()) {
         EventReport::SendCpuSceneEvent(FOUNDATION_PROCESS_NAME, SCENE_ID_OTA_INSTALL);
         ProcessAccessTokenMigration();
+        // Read the cleanup recovery flag to force same-version reinstall of pre-install apps.
+        cleanupRecoveryFlagSet_ = IsCleanupRecoveryFlagSet();
         OnBundleRebootStart();
+        ClearCleanupRecoveryIfNeeded();
         HandlePreInstallException(false);
         HandleOTACodeEncryption();
         HandleDetermineCloneNumList();
@@ -618,6 +645,11 @@ void BMSEventHandler::BundleRebootStartEvent()
         ModuleJsonUpdater::UpdateModuleJsonAsync();
         ProcessDeleteResourceSlaveDb();
         ProcessMigrateUninstallBundleResource();
+        // Rebuild the bundle-level reconcile cache for every installed bundle
+        // after the OTA state settles: idempotent, failures never block the
+        // boot (v16: runs inline — the rebuild and the flag write complete
+        // before this branch returns, so no update hook can race them).
+        ProcessReconcileCacheForOTA();
     } else {
         if (BundleSpmManager::IsEnabled() && !IsAccessTokenMigrationFinished()) {
             LOG_I(BMS_TAG_DEFAULT, "Non-OTA reboot: ensure atm migration finished before SPM operations");
@@ -941,6 +973,7 @@ bool BMSEventHandler::AnalyzeUserData(
     innerBundleUserInfo.bundleName = userDataBundleName;
     innerBundleUserInfo.bundleUserInfo.userId = userId;
     innerBundleUserInfo.uid = fileStat.uid;
+    innerBundleUserInfo.appUid = fileStat.uid;
     innerBundleUserInfo.gids.emplace_back(fileStat.gid);
     innerBundleUserInfo.installTime = fileStat.lastModifyTime;
     innerBundleUserInfo.updateTime = innerBundleUserInfo.installTime;
@@ -965,6 +998,7 @@ bool BMSEventHandler::AnalyzeUserData(
     for (auto &existing : userIter->second) {
         if (existing.bundleUserInfo.userId == userId) {
             existing.uid = innerBundleUserInfo.uid;
+            existing.appUid = innerBundleUserInfo.appUid;
             existing.gids = innerBundleUserInfo.gids;
             existing.installTime = innerBundleUserInfo.installTime;
             existing.updateTime = innerBundleUserInfo.updateTime;
@@ -1026,6 +1060,7 @@ bool BMSEventHandler::AnalyzeCloneUserData(
         .userId = userId,
         .appIndex = appIndex,
         .uid = fileStat.uid,
+        .appUid = fileStat.uid,
         .accessTokenId = accessTokenIdEx.tokenIdExStruct.tokenID,
         .installTime = fileStat.lastModifyTime,
         .accessTokenIdEx = accessTokenIdEx.tokenIDEx,
@@ -1921,6 +1956,7 @@ void BMSEventHandler::ProcessRebootBundle()
     XCollieHelper::ResumeFoundationWatchdog();
     ProcessBundleResourceInfo();
     ProcessAllBundleDataGroupInfo();
+    ProcessAllBundleIpcGroupInfo();
 #ifdef CHECK_ELDIR_ENABLED
     ProcessCheckAppDataDir();
 #endif
@@ -2623,7 +2659,7 @@ bool BMSEventHandler::NeedProcessOtaNewPreloadInstall(const std::string &bundleN
         std::vector<std::string> filePaths;
         ErrCode checkRet = IsPreInstallCompressed(scanPath) ?
             PreCompressHandler::GetCompressedArchivesFromBundlePath(scanPath, filePaths) :
-            BundleUtil::CheckFilePath({scanPath}, filePaths);
+            BundleUtil::CheckFilePath({scanPath}, filePaths, false, PackageCheckMode::PREINSTALL);
         if (checkRet != ERR_OK || filePaths.empty()) {
             LOG_NOFUNC_W(BMS_TAG_DEFAULT, "obtain real path failed : %{public}s", bundleName.c_str());
             return false;
@@ -2979,6 +3015,13 @@ void BMSEventHandler::InnerProcessRebootBundleInstall(
             if (hasInstalledInfo.versionCode == hapVersionCode) {
                 LOG_NOFUNC_W(BMS_TAG_DEFAULT, "versionCode same -n %{public}s -v %{public}d",
                     bundleName.c_str(), hapVersionCode);
+                // Cleanup recovery: force same-version reinstall of pre-install apps.
+                if (cleanupRecoveryFlagSet_ && hasInstalledInfo.isPreInstallApp) {
+                    LOG_NOFUNC_I(BMS_TAG_DEFAULT, "cleanup recovery force update: %{public}s",
+                        bundleName.c_str());
+                    updateBundle = true;
+                    break;
+                }
                 InnerBundleInfo info;
                 if (dataMgr->FetchInnerBundleInfo(bundleName, info) &&
                     info.GetInstallMark().status != InstallExceptionStatus::INSTALL_FINISH) {
@@ -3227,7 +3270,7 @@ std::vector<std::string> BMSEventHandler::ObtainRealPath(const std::vector<std::
         std::vector<std::string> realHapPaths;
         for (const auto &path : filePaths) {
             std::vector<std::string> hapFilePathVec = {path};
-            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths);
+            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths, false, PackageCheckMode::PREINSTALL);
         }
         filePaths = realHapPaths.empty() ? filePaths : realHapPaths;
     }
@@ -4241,6 +4284,40 @@ std::string BMSEventHandler::GetOldSystemFingerprint()
     return oldSystemFingerprint;
 }
 
+bool BMSEventHandler::IsCleanupRecoveryFlagSet()
+{
+    std::string value;
+    auto bmsPara = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    if (bmsPara == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "bmsPara is nullptr");
+        return false;
+    }
+    bmsPara->GetBmsParam(CLEANUP_RECOVERY_FLAG, value);
+    return value == std::string{ VALUE_TRUE };
+}
+
+void BMSEventHandler::ClearCleanupRecoveryFlag()
+{
+    // Clear the flag after the OnBundleRebootStart scan so a later real OTA does not re-trigger the same-version
+    // reinstall at this branch.
+    auto bmsPara = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
+    if (bmsPara == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "bmsPara is nullptr");
+        return;
+    }
+    if (!bmsPara->DeleteBmsParam(CLEANUP_RECOVERY_FLAG)) {
+        LOG_W(BMS_TAG_DEFAULT, "clear cleanup recovery flag failed");
+    }
+}
+
+void BMSEventHandler::ClearCleanupRecoveryIfNeeded()
+{
+    if (cleanupRecoveryFlagSet_) {
+        ClearCleanupRecoveryFlag();
+        cleanupRecoveryFlagSet_ = false;
+    }
+}
+
 void BMSEventHandler::AddParseInfosToMap(
     const std::string &bundleName, const std::unordered_map<std::string, InnerBundleInfo> &infos)
 {
@@ -4282,6 +4359,9 @@ void BMSEventHandler::ProcessRebootBundleUninstall()
             }
             auto bundlePaths = loadIter.second.GetBundlePaths();
             if (!bundlePaths.empty() && bundlePaths.front().find(ServiceConstants::DATA_PRELOAD_APP) == 0) {
+                continue;
+            }
+            if (bundleName.find(DUAL_BUNDLE_PREFIX) == 0) {
                 continue;
             }
             LOG_I(BMS_TAG_DEFAULT, "ProcessRebootBundleUninstall OTA uninstall app(%{public}s)", bundleName.c_str());
@@ -4893,7 +4973,8 @@ bool BMSEventHandler::CheckAndParseHapFiles(
 {
     std::vector<std::string> hapFilePathVec { hapFilePath };
     std::vector<std::string> realPaths;
-    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths);
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths, false, mode);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "File path %{public}s invalid", hapFilePath.c_str());
         return false;
@@ -5521,6 +5602,7 @@ void BMSEventHandler::PatchSystemHspInstall(const std::string &path, bool isOta)
         if ((versionCode <= hasInstalledInfo.GetVersionCode()) && IsHspPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s downgrade",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         }
         InstallParam installParam;
@@ -5571,6 +5653,7 @@ void BMSEventHandler::PatchSharedHspInstall(const std::string &path)
         if ((versionCode <= hasInstalledInfo.GetVersionCode()) && IsHspPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s downgrade",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         }
         InstallParam installParam;
@@ -5625,6 +5708,7 @@ void BMSEventHandler::PatchSystemBundleInstall(const std::string &path, bool isO
         if ((hapVersionCode <= hasInstalledInfo.versionCode) && IsHapPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s: hapVersionCode is less than old hap versionCode",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         } else if (hapVersionCode <= hasInstalledInfo.versionCode) {
             EventReport::SendTriggerFallbackEvent(HighRiskOperationType::PATCH_INSTALL_MISSING_HAP, bundleName,
@@ -5851,12 +5935,33 @@ void BMSEventHandler::ProcessAllBundleDataGroupInfo()
     LOG_I(BMS_TAG_DEFAULT, "end");
 }
 
+void BMSEventHandler::ProcessAllBundleIpcGroupInfo()
+{
+    LOG_I(BMS_TAG_DEFAULT, "start");
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "dataMgr is nullptr");
+        return;
+    }
+    ErrCode ret = dataMgr->ScanAllBundleIpcGroupInfo();
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_DEFAULT, "scan ipc group infos failed, ret:%{public}d", ret);
+    }
+    LOG_I(BMS_TAG_DEFAULT, "end");
+}
+
 void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo)
 {
     SendBundleUpdateFailedEvent(bundleInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE);
 }
 
 void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode)
+{
+    SendBundleUpdateFailedEvent(bundleInfo, errorCode, false);
+}
+
+void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode,
+    bool isPatch)
 {
     LOG_I(BMS_TAG_DEFAULT, "SendBundleUpdateFailedEvent start, bundleName:%{public}s", bundleInfo.name.c_str());
     EventInfo eventInfo;
@@ -5865,12 +5970,30 @@ void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, 
     eventInfo.versionCode = bundleInfo.versionCode;
     eventInfo.errCode = errorCode;
     eventInfo.isPreInstallApp = bundleInfo.isPreInstallApp;
+    eventInfo.isPatch = isPatch;
     eventInfo.callingUid = IPCSkeleton::GetCallingUid();
+    // Dual-mode fields: CURRENT_MODE (-1 on non-dual-mode devices) plus DEVICE_MODE_DISTRIBUTION_POLICY
+    // and APP_INDEX (DUAL_MODE_CLONE_APP_INDEX=10000 for the secondary clone variant) distinguish the
+    // same-name-different-package app's primary/secondary package body in the UPDATE exception event.
+    eventInfo.currentMode = DualModeHelper::IsDualModeDevice() ? DualModeHelper::GetSysMode() : -1;
+    eventInfo.deviceModeDistributionPolicy = static_cast<int32_t>(bundleInfo.deviceModeDistributionPolicy);
+    eventInfo.appIndex = bundleInfo.applicationInfo.appIndex;
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr != nullptr) {
         dataMgr->GetOdidByBundleName(bundleInfo.name, eventInfo.odid);
     }
     EventReport::SendBundleSystemEvent(BundleEventType::UPDATE, eventInfo);
+}
+
+void BMSEventHandler::SendBundleUpdateFailedEvent(const InnerBundleInfo &innerBundleInfo, const int32_t errorCode,
+    bool isPatch)
+{
+    BundleInfo bundleInfo = innerBundleInfo.GetBaseBundleInfo();
+    // GetBaseBundleInfo does not populate the dual-mode clone appIndex; resolve it from the
+    // InnerBundleInfo so the secondary clone variant is reported with DUAL_MODE_CLONE_APP_INDEX.
+    bundleInfo.applicationInfo.appIndex = innerBundleInfo.IsDualModeCloneApp()
+        ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX : Constants::INITIAL_APP_INDEX;
+    SendBundleUpdateFailedEvent(bundleInfo, errorCode, isPatch);
 }
 
 void BMSEventHandler::UpdatePreinstallDB(
@@ -7020,6 +7143,105 @@ void BMSEventHandler::ProcessMigrateUninstallBundleResource()
     }
 }
 
+void BMSEventHandler::ProcessReconcileCacheForOTA()
+{
+    // One-shot per device: once the first post-OTA rebuild completes the flag
+    // is set and later upgrades skip the walk entirely — from then on the
+    // install/update/uninstall hooks keep every record fresh.
+    bool isHandled = false;
+    (void)CheckOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE, isHandled);
+    if (isHandled) {
+        APP_LOGI_NOFUNC("reconcile cache rebuild already done, skip");
+        return;
+    }
+
+    // v16: run inline on the calling boot-event thread (no detached worker).
+    // The v15 batch transfer (one IPC + installd's FFRT fan-out) keeps the
+    // wall time bounded, and finishing before the OTA boot branch returns
+    // closes the async window in which a post-OTA update hook could write a
+    // fresh record that this walk's stale snapshot would later overwrite —
+    // the installd-side striped locks guarantee per-file atomicity, not
+    // cross-writer ordering. The walk only touches static entry points, so
+    // no lifetime is carried across the call.
+    InnerProcessReconcileCacheForOTA();
+    // Set the flag once the walk completes (per-pair failures included):
+    // stragglers are repaired by that bundle's own install/update hooks.
+    (void)UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
+}
+
+void BMSEventHandler::InnerProcessReconcileCacheForOTA()
+{
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records start");
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
+        return;
+    }
+    // Full enumeration over the settled post-OTA state: one record per
+    // bundle (v11: a single shared copy under the public directory — the
+    // record content is bundle-level and identical for every user, so no
+    // user-dimension derivation, cross-user types included). Idempotent: a
+    // same-name atomic replace, so a retried pass (flag not yet set) is
+    // harmless; per-bundle failures never block the walk.
+    int32_t total = 0;
+    int32_t failed = 0;
+    // v15 batch: records are collected across both maps and handed to
+    // installd in one transfer (per-bundle failures were one IPC each
+    // before — the batch call collapses the transfer count to one and the
+    // fan-out runs installd-side).
+    std::vector<ReconcileCacheParam> params;
+    // Loop body shared by both maps: same-name occupants of bundleInfos_ and
+    // tempBundleInfos_ are independent variants (primary app vs its
+    // +clone-10000+ clone), each record rebuilding its own cache file through
+    // its own clone flag — no key-based dedup.
+    auto collectRecords = [&total, &failed, &params](const std::map<std::string, InnerBundleInfo> &infos) {
+        for (const auto &infoPair : infos) {
+            const InnerBundleInfo &info = infoPair.second;
+            ReconcileCacheParam param;
+            if (!ReconcileCacheHelper::BuildParam(info, param)) {
+                ++failed;
+                APP_LOGW_NOFUNC("build reconcile cache param failed, bundleName: %{public}s",
+                    info.GetBundleName().c_str());
+                continue;
+            }
+            ++total;
+            params.push_back(param);
+        }
+    };
+    collectRecords(dataMgr->GetAllInnerBundleInfos());
+    // Dual-mode: the other mode's different-package apps live hidden in
+    // tempBundleInfos_ (classified at boot) and, when upgrading from a
+    // version without the cache mechanism, carry no historical write point —
+    // the walk covers them too. Gated the same way as the classification
+    // itself: tempBundleInfos_ is never populated on non-dual-mode devices.
+    if (DualModeHelper::IsDualModeDevice()) {
+        collectRecords(dataMgr->GetAllTempInnerBundleInfos());
+    }
+    if (params.empty()) {
+        // Nothing settled to rebuild (or every BuildParam failed): skip the
+        // batch transfer entirely — an empty list is a legal no-op either way.
+        APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+            total, failed);
+        return;
+    }
+    int32_t batchFailed = 0;
+    ErrCode ret = InstalldClient::GetInstance()->BatchCreateReconcileCache(params, batchFailed);
+    if (ret != ERR_OK) {
+        // Transfer-level failure: the whole batch went unprocessed — count
+        // every record as failed (the OTA flag is still set below, so each
+        // bundle's own install/update hooks repair its straggler record).
+        failed += static_cast<int32_t>(params.size());
+        APP_LOGW_NOFUNC("batch create reconcile cache failed, errCode=%{public}d, records: "
+            "%{public}zu", ret, params.size());
+    } else {
+        // Per-record failures never blocked the batch (best-effort): only
+        // the failed share is counted back.
+        failed += batchFailed;
+    }
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+        total, failed);
+}
+
 DualModePackageInfo BMSEventHandler::ParseDualModePackageInfo(
     const std::string &bundleName,
     const std::string &scanPathIter,
@@ -7089,11 +7311,10 @@ void BMSEventHandler::HandleDualModeNewInstall(
     if (!pkgInfo.isDiffPackage) {
         if (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
             pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY) {
-            // MAIN_ONLY/SUB_ONLY package: matching the current mode installs directly; otherwise cross-mode.
-            bool matchCurrentMode =
-                (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && !isCurrentSecondary) ||
-                (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && isCurrentSecondary);
-            if (matchCurrentMode) {
+            // MAIN_ONLY/SUB_ONLY package: the current mode's persisted policy set decides (the
+            // same source as the boot policy-driven classification). The set displays this
+            // policy type -> install directly into bundleInfos_; otherwise cross-mode (hidden).
+            if (DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
                 dualModePolicyForNewMap[bundleName] = pkgInfo.policy;
                 needInstallSysMap[bundleName] = std::make_pair(std::vector<std::string>{scanPathIter}, removable);
                 LOG_I(BMS_TAG_DEFAULT, "dual-mode new install (single-mode, current mode): %{public}s",
@@ -7163,8 +7384,8 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
     // a) same-name-different-package (policies 4/6/8): the other mode's package needs an update with the
     //    opposite-side haps; when that side is not installed (legacy devices upgraded from a build without
     //    the dual-mode mechanism), re-install it unless the user uninstalled it;
-    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the policy does not match the
-    //    current mode, the hidden side also needs a cross-mode update;
+    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the current mode's persisted
+    //    policy set does not display the policy type, the hidden side also needs a cross-mode update;
     // c) IDENTICAL same-name-same-package (3/5/7): one package serves both modes, no counterpart exists,
     //    the current-mode flow handles it; skipped here.
     const bool isDiffPackage = pkgInfo.isDiffPackage;
@@ -7175,11 +7396,10 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
         return;
     }
     const bool singleModeMismatch =
-        isSingleMode &&
-        ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-         (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary));
+        isSingleMode && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy);
     if (isSingleMode && !singleModeMismatch) {
-        // MAIN_ONLY/SUB_ONLY matching the current mode: normal current-mode update, no cross task.
+        // MAIN_ONLY/SUB_ONLY displayed by the current mode's policy set: normal current-mode
+        // update, no cross task.
         return;
     }
     // Cross-mode task haps: the opposite-side list for different-package; for a mismatched single-mode
@@ -7330,13 +7550,13 @@ bool BMSEventHandler::IsSkipNormalOtaFlow(const DualModePackageInfo &pkgInfo)
     if (!DualModeHelper::IsDualModeDevice()) {
         return false;
     }
-    bool isCurrentSecondary = DualModeHelper::IsSecondaryMode();
-    // MAIN_ONLY in secondary mode / SUB_ONLY in primary mode: the current-mode flow does nothing
-    // (their cross-mode install/update is decided separately in HandleDualModeNewInstall /
-    // ProcessDualModeCrossUpdateIfNeeded).
-    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-        (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary)) {
-        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not for current mode");
+    // MAIN_ONLY/SUB_ONLY not displayed by the current mode's persisted policy set: the
+    // current-mode flow does nothing (their cross-mode install/update is decided separately
+    // in HandleDualModeNewInstall / ProcessDualModeCrossUpdateIfNeeded).
+    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY)
+        && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
+        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not displayed in current mode");
         return true;
     }
     return false;
@@ -7513,6 +7733,118 @@ bool BMSEventHandler::InnerProcessAccessTokenMigration()
     return true;
 }
 
+bool ParseUninstallUserIdStr(const std::string &userIdStr,
+    int32_t &userId, int32_t &appIndex)
+{
+    auto underscorePos = userIdStr.find(Constants::FILE_UNDERLINE);
+    if (underscorePos == std::string::npos) {
+        return OHOS::StrToInt(userIdStr, userId) &&
+            userId != Constants::UNSPECIFIED_USERID;
+    }
+    if (!OHOS::StrToInt(userIdStr.substr(0, underscorePos), userId)) {
+        return false;
+    }
+    if (!OHOS::StrToInt(userIdStr.substr(underscorePos + 1), appIndex)) {
+        return false;
+    }
+    return true;
+}
+
+bool IsHapBaseInfoDuplicate(
+    const std::vector<Security::AccessToken::HapBaseInfo> &hapBaseInfoList,
+    const std::string &bn, int32_t userId, int32_t appIndex)
+{
+    return std::any_of(hapBaseInfoList.begin(), hapBaseInfoList.end(),
+        [&bn, userId, appIndex](const auto &hapInfo) {
+            return hapInfo.bundleName == bn && hapInfo.userID == userId &&
+                hapInfo.instIndex == appIndex;
+        });
+}
+
+// Resolve an uninstall DB key into the names needed by the migration/fallback
+// collectors. A dual-mode clone record is keyed by the prefixed name
+// "+clone-10000+{original}"; the in-memory bundleInfos_/tempBundleInfos_ and
+// the token identity (HapBaseInfo) use the ORIGINAL name, while the migratedMap
+// key uses the prefixed name (to match what the installed path produces via
+// GetDualModeBundleName). Non-clone records use the plain name everywhere.
+struct UninstallKeyInfo {
+    std::string lookupName;      // original name, for FetchInnerBundleInfo/FetchTempBundleInfo
+    std::string mapKey;          // prefixed name for migratedMap (= lookupName for non-clone)
+    bool isDualModeClone;        // whether the key is a dual-mode clone prefixed key
+};
+
+UninstallKeyInfo ResolveUninstallKey(const std::string &dbKey)
+{
+    UninstallKeyInfo info;
+    if (DualModeHelper::IsDualModeCloneKey(dbKey)) {
+        std::string originalName;
+        DualModeHelper::ParseDualModeBundleName(dbKey, originalName);
+        info.lookupName = originalName;
+        info.mapKey = dbKey;  // already the prefixed name == GetDualModeBundleName(original)
+        info.isDualModeClone = true;
+    } else {
+        info.lookupName = dbKey;
+        info.mapKey = dbKey;
+        info.isDualModeClone = false;
+    }
+    return info;
+}
+
+// Fetch the installed info for the variant identified by (lookupName, isDualModeClone).
+// In secondary mode bundleInfos_ holds the clone and tempBundleInfos_ holds the
+// primary (vice-versa in primary mode), so the clone flag must be verified to
+// avoid matching the wrong variant. Falls back to tempBundleInfos_ for variants
+// hidden in the current mode. Sets fromTemp so callers can write back correctly.
+bool FetchVariantInfo(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::string &lookupName, bool isDualModeClone,
+    InnerBundleInfo &innerBundleInfo, bool &fromTemp)
+{
+    fromTemp = false;
+    if (dataMgr->FetchInnerBundleInfo(lookupName, innerBundleInfo) &&
+        innerBundleInfo.IsDualModeCloneApp() == isDualModeClone) {
+        return true;
+    }
+    fromTemp = true;
+    return dataMgr->FetchTempBundleInfo(lookupName, innerBundleInfo) &&
+        innerBundleInfo.IsDualModeCloneApp() == isDualModeClone;
+}
+
+bool CleanSingleUninstallUserEntry(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::string &bundleName, const InnerBundleInfo &innerBundleInfo,
+    const std::string &userIdStr)
+{
+    int32_t userId = 0;
+    int32_t appIndex = 0;
+    if (!ParseUninstallUserIdStr(userIdStr, userId, appIndex)) {
+        LOG_D(BMS_TAG_DEFAULT,
+            "CleanDirtyUninstallData: bundle=%{public}s userIdStr=%{public}s parse failed, skip",
+            bundleName.c_str(), userIdStr.c_str());
+        return false;
+    }
+    // Check the specific (userId, appIndex) identity, not just userId:
+    // HasInnerBundleUserInfo only checks the main user exists, but clone entries
+    // (appIndex > 0) need to verify cloneInfos has that specific appIndex.
+    // GetUid returns INVALID_UID when the exact (userId, appIndex) is not installed.
+    if (innerBundleInfo.GetUid(userId, appIndex) == Constants::INVALID_UID) {
+        LOG_D(BMS_TAG_DEFAULT,
+            "CleanDirtyUninstallData: bundle=%{public}s userId=%{public}d appIndex=%{public}d "
+            "still uninstalled, keep",
+            bundleName.c_str(), userId, appIndex);
+        return false;
+    }
+    LOG_I(BMS_TAG_DEFAULT,
+        "CleanDirtyUninstallData: bundle=%{public}s userId=%{public}d appIndex=%{public}d "
+        "reinstalled, delete dirty uninstall data",
+        bundleName.c_str(), userId, appIndex);
+    if (appIndex == 0) {
+        dataMgr->DeleteUninstallBundleInfo(bundleName, userId);
+    } else {
+        dataMgr->DeleteUninstallCloneBundleInfo(bundleName, userId, appIndex);
+    }
+    BundleResourceHelper::DeleteUninstallBundleResource(bundleName, userId, appIndex);
+    return true;
+}
+
 void BMSEventHandler::CleanDirtyUninstallData()
 {
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
@@ -7521,44 +7853,30 @@ void BMSEventHandler::CleanDirtyUninstallData()
     }
     std::map<std::string, UninstallBundleInfo> uninstallBundleInfos;
     dataMgr->GetAllUninstallBundleInfo(uninstallBundleInfos);
-    int32_t cleanCount = 0;
+    int32_t bundleCount = 0;
+    int32_t deletedUidCount = 0;
     for (const auto &[bundleName, info] : uninstallBundleInfos) {
+        UninstallKeyInfo keyInfo = ResolveUninstallKey(bundleName);
         InnerBundleInfo innerBundleInfo;
-        if (!dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
+        bool fromTemp = false;
+        if (!FetchVariantInfo(dataMgr, keyInfo.lookupName, keyInfo.isDualModeClone,
+            innerBundleInfo, fromTemp)) {
+            LOG_D(BMS_TAG_DEFAULT, "CleanDirtyUninstallData: bundle=%{public}s not installed, skip",
+                bundleName.c_str());
             continue;
         }
         LOG_I(BMS_TAG_DEFAULT, "Clean dirty uninstall data for installed bundle: %{public}s",
             bundleName.c_str());
         for (const auto &[userIdStr, dui] : info.userInfos) {
-            int32_t userId = 0;
-            int32_t appIndex = 0;
-            auto underscorePos = userIdStr.find(Constants::FILE_UNDERLINE);
-            if (underscorePos != std::string::npos) {
-                if (!OHOS::StrToInt(userIdStr.substr(0, underscorePos), userId)) {
-                    continue;
-                }
-                if (!OHOS::StrToInt(userIdStr.substr(underscorePos + 1), appIndex)) {
-                    LOG_E(BMS_TAG_DEFAULT, "CleanDirtyUninstallData appIndex parse failed, key=%{public}s skip",
-                        userIdStr.c_str());
-                    continue;
-                }
-            } else {
-                if (!OHOS::StrToInt(userIdStr, userId)) {
-                    continue;
-                }
+            if (CleanSingleUninstallUserEntry(dataMgr, bundleName, innerBundleInfo, userIdStr)) {
+                ++deletedUidCount;
             }
-            if (appIndex == 0) {
-                dataMgr->DeleteUninstallBundleInfo(bundleName, userId);
-            } else {
-                dataMgr->DeleteUninstallCloneBundleInfo(bundleName, userId, appIndex);
-            }
-            BundleResourceHelper::DeleteUninstallBundleResource(bundleName, userId, appIndex);
         }
-        ++cleanCount;
+        ++bundleCount;
     }
-    if (cleanCount > 0) {
-        LOG_I(BMS_TAG_DEFAULT, "CleanDirtyUninstallData cleaned %{public}d dirty records", cleanCount);
-    }
+    LOG_I(BMS_TAG_DEFAULT,
+        "CleanDirtyUninstallData cleaned %{public}d dirty records, scanned=%{public}zu deletedUid=%{public}d",
+        bundleCount, uninstallBundleInfos.size(), deletedUidCount);
 }
 
 void BMSEventHandler::BuildMigrationData(
@@ -7597,6 +7915,26 @@ struct UpdatePayload {
     uint64_t existingTokenIdEx;
     bool uidChanged;
 };
+
+void DedupGids(std::vector<int32_t> &gids)
+{
+    std::set<int32_t> seen;
+    gids.erase(std::remove_if(gids.begin(), gids.end(),
+        [&seen](int32_t gid) { return !seen.insert(gid).second; }), gids.end());
+}
+
+void UpdateUidAndGids(int32_t &uid, std::vector<int32_t> &gids, const UpdatePayload &payload)
+{
+    auto oldUid = uid;
+    uid = payload.resolvedUid;
+    DedupGids(gids);
+    auto gidIt = std::find(gids.begin(), gids.end(), oldUid);
+    if (gidIt != gids.end()) {
+        *gidIt = payload.resolvedUid;
+    } else {
+        gids.emplace_back(payload.resolvedUid);
+    }
+}
 
 void UpdateSandboxTokenIfChanged(const std::shared_ptr<BundleDataMgr> &dataMgr,
     const Security::AccessToken::HapBaseInfo &hapBaseInfo,
@@ -7762,62 +8100,42 @@ void BMSEventHandler::BuildFromSandbox(const std::shared_ptr<BundleDataMgr> &dat
     LOG_D(BMS_TAG_DEFAULT, "Migration: built from sandbox, added %{public}zu uid entries", addedCount);
 }
 
-bool ParseUninstallUserIdStr(const std::string &userIdStr,
-    int32_t &userId, int32_t &appIndex)
-{
-    auto underscorePos = userIdStr.find(Constants::FILE_UNDERLINE);
-    if (underscorePos == std::string::npos) {
-        return OHOS::StrToInt(userIdStr, userId) &&
-            userId != Constants::UNSPECIFIED_USERID;
-    }
-    if (!OHOS::StrToInt(userIdStr.substr(0, underscorePos), userId)) {
-        return false;
-    }
-    if (!OHOS::StrToInt(userIdStr.substr(underscorePos + 1), appIndex)) {
-        return false;
-    }
-    return true;
-}
-
-bool IsHapBaseInfoDuplicate(
-    const std::vector<Security::AccessToken::HapBaseInfo> &hapBaseInfoList,
-    const std::string &bn, int32_t userId, int32_t appIndex)
-{
-    return std::any_of(hapBaseInfoList.begin(), hapBaseInfoList.end(),
-        [&bn, userId, appIndex](const auto &hapInfo) {
-            return hapInfo.bundleName == bn && hapInfo.userID == userId &&
-                hapInfo.instIndex == appIndex;
-        });
-}
-
 void AppendUninstallUidEntries(const std::string &bn,
     const UninstallBundleInfo &uninstInfo,
     std::map<std::string, Security::AccessToken::MigratedInfo> &migratedMap)
 {
+    // A dual-mode clone record is keyed by the prefixed name "+clone-10000+...";
+    // detect it from the DB key (not the userInfo appIndex, which is 0 for
+    // dual-mode clone records) and resolve the original name / mapKey once.
+    UninstallKeyInfo keyInfo = ResolveUninstallKey(bn);
     for (const auto &[userIdStr, dui] : uninstInfo.userInfos) {
         int32_t userId = 0;
         int32_t appIndex = 0;
         if (!ParseUninstallUserIdStr(userIdStr, userId, appIndex)) {
             continue;
         }
-        bool isClone = appIndex ==
-            ServiceConstants::DUAL_MODE_CLONE_APP_INDEX;
-        std::string mapKey = isClone
-            ? DualModeHelper::GetDualModeBundleName(bn) : bn;
-        auto &m = migratedMap[mapKey];
+        // For a dual-mode clone record the token identity uses the original
+        // bundle name and appIndex DUAL_MODE_CLONE_APP_INDEX, regardless of
+        // the appIndex (0) carried in the plain userIdStr. Non-clone records
+        // keep the parsed appIndex (0 for main, 1~10 for normal clones).
+        const std::string &hapBundleName = keyInfo.lookupName;
+        int32_t hapAppIndex = keyInfo.isDualModeClone
+            ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX : appIndex;
+        bool isClone = (hapAppIndex == ServiceConstants::DUAL_MODE_CLONE_APP_INDEX);
+        auto &m = migratedMap[keyInfo.mapKey];
         if (m.bundleName.empty()) {
-            m.bundleName = bn;
+            m.bundleName = hapBundleName;
             m.pathList.userIdForEnterpriseSign = Constants::DEFAULT_USERID;
             m.mode = isClone
                 ? Security::AccessToken::MultipleMode::SUB_MODE
                 : Security::AccessToken::MultipleMode::DEFAULT_OR_MAIN_MODE;
         }
-        if (IsHapBaseInfoDuplicate(m.hapBaseInfoList, bn, userId, appIndex)) {
+        if (IsHapBaseInfoDuplicate(m.hapBaseInfoList, hapBundleName, userId, hapAppIndex)) {
             continue;
         }
         m.uidList.emplace_back(dui.uid);
         m.hapBaseInfoList.emplace_back(
-            Security::AccessToken::HapBaseInfo{userId, bn, appIndex});
+            Security::AccessToken::HapBaseInfo{userId, hapBundleName, hapAppIndex});
         m.reservedTypeList.emplace_back(
             Security::AccessToken::ReservedType::RESERVED_DATA);
     }
@@ -7996,7 +8314,11 @@ void MarkSingleBundleCheckBySpm(
     const std::shared_ptr<BundleDataMgr> &dataMgr,
     const std::string &bundleName, bool isDualModeClone)
 {
-    dataMgr->UpdateUninstallBundleCheckBySpm(bundleName, true);
+    // bundleName is the original name (from MigratedInfo.bundleName); the
+    // uninstall record for a dual-mode clone is keyed by the prefixed name.
+    std::string dbKey = isDualModeClone
+        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    dataMgr->UpdateUninstallBundleCheckBySpm(dbKey, true);
     InnerBundleInfo info;
     if (dataMgr->FetchInnerBundleInfo(bundleName, info) &&
         info.IsDualModeCloneApp() == isDualModeClone) {
@@ -8721,14 +9043,8 @@ void UpdateSandboxTokenIfChanged(const std::shared_ptr<BundleDataMgr> &dataMgr,
 void UpdateMainUserInfo(InnerBundleUserInfo &userInfo, const UpdatePayload &payload)
 {
     if (payload.uidChanged) {
-        auto oldUid = userInfo.uid;
-        userInfo.uid = payload.resolvedUid;
-        auto gidIt = std::find(userInfo.gids.begin(), userInfo.gids.end(), oldUid);
-        if (gidIt != userInfo.gids.end()) {
-            *gidIt = payload.resolvedUid;
-        } else {
-            userInfo.gids.emplace_back(payload.resolvedUid);
-        }
+        UpdateUidAndGids(userInfo.uid, userInfo.gids, payload);
+        userInfo.appUid = payload.resolvedUid;
     }
     userInfo.accessTokenId = payload.existingTokenId;
     userInfo.accessTokenIdEx = payload.existingTokenIdEx;
@@ -8742,14 +9058,8 @@ void UpdateCloneUserInfo(int32_t instIndex,
         return;
     }
     if (payload.uidChanged) {
-        auto oldUid = cloneIt->second.uid;
-        cloneIt->second.uid = payload.resolvedUid;
-        auto gidIt = std::find(cloneIt->second.gids.begin(), cloneIt->second.gids.end(), oldUid);
-        if (gidIt != cloneIt->second.gids.end()) {
-            *gidIt = payload.resolvedUid;
-        } else {
-            cloneIt->second.gids.emplace_back(payload.resolvedUid);
-        }
+        UpdateUidAndGids(cloneIt->second.uid, cloneIt->second.gids, payload);
+        cloneIt->second.appUid = payload.resolvedUid;
     }
     cloneIt->second.accessTokenId = payload.existingTokenId;
     cloneIt->second.accessTokenIdEx = payload.existingTokenIdEx;
@@ -8763,15 +9073,8 @@ void UpdateCliSandboxUserInfo(int32_t instIndex,
         return;
     }
     if (payload.uidChanged) {
-        auto oldUid = sandboxIt->second.uid;
-        sandboxIt->second.uid = payload.resolvedUid;
-        auto gidIt = std::find(sandboxIt->second.gids.begin(),
-            sandboxIt->second.gids.end(), oldUid);
-        if (gidIt != sandboxIt->second.gids.end()) {
-            *gidIt = payload.resolvedUid;
-        } else {
-            sandboxIt->second.gids.emplace_back(payload.resolvedUid);
-        }
+        UpdateUidAndGids(sandboxIt->second.uid, sandboxIt->second.gids, payload);
+        sandboxIt->second.appUid = payload.resolvedUid;
     }
     sandboxIt->second.accessTokenId = payload.existingTokenId;
     sandboxIt->second.accessTokenIdEx = payload.existingTokenIdEx;
@@ -8780,14 +9083,8 @@ void UpdateCliSandboxUserInfo(int32_t instIndex,
 void UpdateSandboxUserInfo(InnerBundleUserInfo &sandboxUserInfo, const UpdatePayload &payload)
 {
     if (payload.uidChanged) {
-        auto oldUid = sandboxUserInfo.uid;
-        sandboxUserInfo.uid = payload.resolvedUid;
-        auto gidIt = std::find(sandboxUserInfo.gids.begin(), sandboxUserInfo.gids.end(), oldUid);
-        if (gidIt != sandboxUserInfo.gids.end()) {
-            *gidIt = payload.resolvedUid;
-        } else {
-            sandboxUserInfo.gids.emplace_back(payload.resolvedUid);
-        }
+        UpdateUidAndGids(sandboxUserInfo.uid, sandboxUserInfo.gids, payload);
+        sandboxUserInfo.appUid = payload.resolvedUid;
     }
     sandboxUserInfo.accessTokenId = payload.existingTokenId;
     sandboxUserInfo.accessTokenIdEx = payload.existingTokenIdEx;
@@ -8888,10 +9185,35 @@ void BuildModulePathMap(const Security::AccessToken::MigratedInfo *migratedInfo,
     }
 }
 
+// Check whether the variant identified by (bundleName, isDualModeClone) has
+// uninstall-retained data whose checkBySpm is still false (not yet migrated).
+// The primary variant's record is keyed by the plain bundleName; the dual-mode
+// clone variant's record is keyed by the prefixed name. The two variants are
+// independent — each has its own checkBySpm — so only the matching key is probed.
+bool HasUnmigratedUninstallData(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::string &bundleName, bool isDualModeClone)
+{
+    std::string dbKey = isDualModeClone
+        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    UninstallBundleInfo uninstInfo;
+    return dataMgr->GetUninstallBundleInfo(dbKey, uninstInfo) && !uninstInfo.checkBySpm;
+}
+
 void MarkBundleCheckBySpm(const std::shared_ptr<BundleDataMgr> &dataMgr,
     const std::string &bundleName, bool isDualModeClone)
 {
-    dataMgr->UpdateUninstallBundleCheckBySpm(bundleName, true);
+    // The uninstall-retained data for this variant can't be resolved in the
+    // fallback (no UpdateHapPolicy for uninstalled entries). If it is still
+    // unmigrated (checkBySpm=false on the variant's own uninstall record),
+    // keep checkBySpm=false to protect the retained data from being cleaned
+    // during reinstall. Each variant is checked independently.
+    if (HasUnmigratedUninstallData(dataMgr, bundleName, isDualModeClone)) {
+        LOG_I(BMS_TAG_DEFAULT,
+            "Fallback: bundle=%{public}s isDualModeClone=%{public}d has unmigrated "
+            "uninstall-retained data, keep checkBySpm=false",
+            bundleName.c_str(), isDualModeClone);
+        return;
+    }
     InnerBundleInfo updateInfo;
     if (dataMgr->FetchInnerBundleInfo(bundleName, updateInfo) &&
         updateInfo.IsDualModeCloneApp() == isDualModeClone) {
@@ -8919,9 +9241,13 @@ void GroupFailedByBundle(const std::shared_ptr<BundleDataMgr> &dataMgr,
         InnerBundleInfo info;
         if (!dataMgr->FetchInnerBundleInfo(failedHapList[i].bundleName, info)) {
             if (!dataMgr->FetchTempBundleInfo(failedHapList[i].bundleName, info)) {
-                LOG_W(BMS_TAG_DEFAULT, "Fallback: bundle=%{public}s uninstalled, mark checkBySpm=false",
+                LOG_W(BMS_TAG_DEFAULT, "Fallback: bundle=%{public}s uninstalled, skip",
                     failedHapList[i].bundleName.c_str());
-                dataMgr->UpdateUninstallBundleCheckBySpm(failedHapList[i].bundleName, false);
+                // The uninstall record's checkBySpm is managed solely by the
+                // migration path (MarkSingleBundleCheckBySpm). The fallback
+                // never writes it — HasUnmigratedUninstallData in
+                // MarkBundleCheckBySpm is the guard that prevents premature
+                // marking while retained data is still unmigrated.
                 ++uninstalledCount;
                 continue;
             }
@@ -9069,6 +9395,7 @@ void BMSEventHandler::CheckAndFallbackUnmigratedBundles()
     std::vector<int32_t> failedErrCodeList;
     std::map<std::string, Security::AccessToken::MigratedInfo> failedMigratedMap;
 
+    CleanDirtyUninstallData();
     CollectUnmigratedMainAndClone(dataMgr, failedHapList, failedUidList, failedErrCodeList, failedMigratedMap);
     CollectUnmigratedSandbox(dataMgr, failedHapList, failedUidList, failedErrCodeList, failedMigratedMap);
 

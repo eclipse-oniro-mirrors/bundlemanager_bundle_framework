@@ -54,6 +54,7 @@ constexpr int8_t DEFAULT_APP_INDEX = 0;
 constexpr int16_t MAX_FILE_NAME_LENGTH = 256;
 constexpr int16_t BMS_MAX_PATH_LENGTH = 4096;
 constexpr int16_t MAX_UNINSTALL_PREINSTALLED_APP_NUM = 200;
+constexpr int32_t MAX_ENTERPRISE_RESIGN_CERT_NUM = 10;
 constexpr int32_t MAX_INSTALL_PARAM_SIZE = 128;
 constexpr int32_t MAX_INSTALL_PARAM_KEY_LENGTH = 128;
 constexpr int32_t MAX_INSTALL_PARAM_VALUE_LENGTH = 1024;
@@ -98,6 +99,7 @@ constexpr int16_t MAX_CACHE_DIR_SIZE = 774;
 constexpr const char* PERMISSION_INSTALL_ALLOW_DOWNGRADE = "ohos.permission.INSTALL_ALLOW_DOWNGRADE";
 constexpr const char* PERMISSION_U1_ENABLED = "ohos.permission.SUPPORT_INSTALL_ON_U1";
 constexpr const char* PERMISSION_INSTALL_BUNDLE = "ohos.permission.INSTALL_BUNDLE";
+constexpr const char* PERMISSION_INSTALL_EXISTED_BUNDLE = "ohos.permission.INSTALL_EXISTED_BUNDLE";
 constexpr const char* PERMISSION_UNINSTALL_BUNDLE = "ohos.permission.UNINSTALL_BUNDLE";
 constexpr const char* PERMISSION_UNINSTALL_CLONE_BUNDLE = "ohos.permission.UNINSTALL_CLONE_BUNDLE";
 constexpr const char* PERMISSION_GET_BUNDLE_INFO = "ohos.permission.GET_BUNDLE_INFO";
@@ -135,6 +137,7 @@ constexpr const char* PERMISSION_MANAGE_SKILL_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS
     "and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 constexpr const char* PERMISSION_ALLOW_USE_BM = "ohos.permission.ALLOW_USE_BM";
 constexpr const char* SANDBOX_SKILL_PATH_PREFIX = "/data/skills";
+constexpr const char* SANDBOX_SKILL_PATH_FOR_SELF_PREFIX = "/data/storage/el1/skills";
 constexpr const char* PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
     "ohos.permission.GET_BUNDLE_INFO_PRIVILEGED or "
     "(ohos.permission.GET_BUNDLE_INFO_PRIVILEGED and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
@@ -257,6 +260,8 @@ constexpr int32_t CLI_SANDBOX_APP_INDEX_MAX = 3000;
 //param key-value
 constexpr const char* VERIFY_UNINSTALL_RULE_KEY = "ohos.bms.param.verifyUninstallRule";
 constexpr const char* VERIFY_UNINSTALL_RULE_VALUE = "true";
+constexpr const char* VERIFY_RECOVER_RULE_KEY = "ohos.bms.param.verifyRecoverRule";
+constexpr const char* VERIFY_RECOVER_RULE_VALUE = "true";
 
 constexpr const char* DISABLE_INSTALL_EVENT_REPORT_KEY = "ohos.bms.param.disableInstallEventReport";
 constexpr const char* BUNDLE_ENABLE_STATE_KEY = "ohos.bms.param.bundleEnableState";

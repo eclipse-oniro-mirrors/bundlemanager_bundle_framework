@@ -20,6 +20,7 @@
 bool g_isSystemApp = true;
 bool g_isNativeTokenType = true;
 bool g_verifyPermission = true;
+bool g_verifyAcrossUserPermission = true;
 bool g_verifyCallingBundleSdkVersion  = true;
 bool g_isBundleSelfCalling = true;
 bool g_checkUserFromShell = true;
@@ -74,9 +75,24 @@ bool GetPermissionsResultForTest(const std::vector<std::string> &permissionNames
 }
 } // namespace
 
+void SetVerifyAcrossUserPermissionForTest(bool value)
+{
+    g_verifyAcrossUserPermission = value;
+}
+
+bool GetVerifyAcrossUserPermissionForTest()
+{
+    return g_verifyAcrossUserPermission;
+}
+
 void SetSystemAppForTest(bool value)
 {
     g_isSystemApp = value;
+}
+
+bool IsSystemAppForTest()
+{
+    return g_isSystemApp;
 }
 
 void SetNativeTokenTypeForTest(bool value)
@@ -87,6 +103,11 @@ void SetNativeTokenTypeForTest(bool value)
 void SetVerifyCallingPermissionForTest(bool value)
 {
     g_verifyPermission = value;
+}
+
+bool GetVerifyCallingPermissionForTest()
+{
+    return g_verifyPermission;
 }
 
 void SetHapApiVersion(int32_t version)
@@ -254,6 +275,10 @@ void ResetTestValues()
 }
 namespace OHOS {
 int32_t g_testVerifyPermission = 0;
+void SetVerifyPermissionForTest(int32_t value)
+{
+    g_testVerifyPermission = value;
+}
 // Test knobs for BundleSpmManager::CreateBundlePolicy branch coverage.
 bool g_defaultPermissionRet = true;
 AppExecFwk::DefaultPermission g_mockDefaultPermission;
@@ -368,9 +393,16 @@ int32_t BundlePermissionMgr::DeleteAccessTokenId(const AccessTokenID tokenId, bo
     g_deleteAccessTokenIdReserved = isTokenReserved;
     return -1;
 }
-bool BundlePermissionMgr::VerifyAcrossUserPermission(int userId)
+bool BundlePermissionMgr::VerifyAcrossUserPermission(const int32_t userId)
 {
     return false;
+}
+bool BundlePermissionMgr::VerifyExemptedCrossUserPermission(int32_t userId)
+{
+    if (userId == Constants::DEFAULT_USERID) {
+        return true;
+    }
+    return BundlePermissionMgr::VerifyAcrossUserPermission(userId);
 }
 #else
 int32_t BundlePermissionMgr::DeleteAccessTokenId(const AccessTokenID tokenId, bool isTokenReserved)
@@ -458,9 +490,20 @@ bool BundlePermissionMgr::IsBundleSelfCalling(const std::string &bundleName, con
 {
     return true;
 }
-bool BundlePermissionMgr::VerifyAcrossUserPermission(int userId)
+bool BundlePermissionMgr::VerifyAcrossUserPermission(const int32_t userId)
 {
-    return true;
+    return g_verifyPermission && g_verifyAcrossUserPermission;
+}
+bool BundlePermissionMgr::VerifyExemptedCrossUserPermission(int32_t userId)
+{
+    if (userId == Constants::DEFAULT_USERID) {
+        return true;
+    }
+    if (BundlePermissionMgr::IsNativeTokenType()) {
+        return true;
+    }
+    return BundlePermissionMgr::VerifyCallingPermissionForAll(
+        Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS);
 }
 #endif
 

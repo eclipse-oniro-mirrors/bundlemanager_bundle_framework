@@ -75,6 +75,7 @@ constexpr const char* BAP_SUFFIX = ".bap";
 constexpr const char* BAP_DIR = "resources/rawfile/baseline_profile/";
 const char FILE_SEPARATOR_CHAR = '/';
 constexpr const char* CURRENT_DEVICE_ID = "PHONE-001";
+constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
 constexpr const char* HAP_COPY_PATH = "/data/service/el1/public/bms/bundle_manager_service";
 constexpr const char* ENTERPRISE_CERT_PATH = "/certificates/enterprise/";
 // backup config json keys (backup_config.conf v2)
@@ -89,6 +90,34 @@ constexpr const char* BACKUP_DEFAULT_APPS_KEY = "defaultApps";
 constexpr const char* BACKUP_DEFAULT_APP_USER_ID_KEY = "userId";
 constexpr const char* BACKUP_DEFAULT_APP_INFOS_KEY = "infos";
 constexpr const char* TMP_SUFFIX = "_tmp";
+// The installd LinkDedupedSo step rotates a stale placeholder at the so link
+// position to <position> + this marker + "." + an unpredictable token before
+// calling musl, so a failed link can be restored by renaming the backup back;
+// the token keeps a zip-carried entry from occupying the slot by name, and a
+// leftover backup of an interrupted attempt stays an inert orphan until the
+// directory-level cleanup. The parser rejects dedup manifest entries carrying
+// the marker (an entry must never fall into another entry's backup name
+// family). Keep the value in sync with the fixture generator
+// (test/sceneProject/unittest/parse_bundle/dedup_so/gen_dedup_haps.py).
+constexpr const char* DEDUP_SO_BACKUP_SUFFIX = ".bms_dedup_bak";
+// The dedup manifest (dedupfiles.json) schema keys and bounds, single-sourced
+// for the strict parser gate and the loose abi-prefix probe: a drift between
+// the two validators silently turns every dedup install into a zero-match
+// skip. Keep the values in sync with the fixture generator
+// (test/sceneProject/unittest/parse_bundle/dedup_so/gen_dedup_haps.py).
+constexpr const char* DEDUP_FILES_NAME = "dedupfiles.json";
+constexpr const char* DEDUP_REMOVED_SO_FILES_KEY = "removedSoFiles";
+constexpr const char* DEDUP_ORIGINAL_PATH_KEY = "originalPathInHap";
+constexpr const char* DEDUP_ORIGINAL_SHA256_KEY = "originalSha256";
+// The max allowed uncompressed manifest size (the legal peak is 65535 entries
+// of ~200 bytes).
+constexpr uint32_t MAX_DEDUP_FILES_SIZE = 16 * 1024 * 1024;
+// The bracket nesting depth limit of the manifest (a legal manifest peaks at
+// depth 3); the string-aware depth scan counts no bracket inside a quoted
+// string.
+constexpr int32_t MAX_DEDUP_FILES_DEPTH = 4;
+// The max allowed removedSoFiles entry count.
+constexpr size_t MAX_DEDUP_SO_FILES = 65535;
 constexpr const char* BUNDLE_APP_DATA_BASE_DIR = "/data/app/";
 constexpr const char* BASE = "/base/";
 constexpr const char* CLONE = "clone";
@@ -103,6 +132,11 @@ constexpr const char* EXTENSION_DIR = "+extension-";
 constexpr const char* FILE_SEPARATOR_LINE = "-";
 constexpr const char* FILE_SEPARATOR_PLUS = "+";
 constexpr const char* BUNDLE_MANAGER_SERVICE_PATH = "/data/service/el1/public/bms/bundle_manager_service";
+// Root dir of the reconcile cache; runtime layout is "<root>/public/<bundleName>.cache"
+// (v11: one shared copy per bundle, no per-user dimension; both levels 0700).
+constexpr const char* BUNDLE_RECONCILE_CACHE_ROOT_DIR = "/data/service/el1/public/bms/bundle_cache";
+constexpr const char* RECONCILE_CACHE_FILE_SUFFIX = ".cache";
+constexpr const char* RECONCILE_CACHE_TMP_SUFFIX = ".tmp";
 constexpr const char* ALLOW_OTA_NEW_INSTALL_WHITELIST_PATH =
     "/sys_prod/etc/app/allow_ota_new_install_whitelist.json";
 constexpr const char* SANDBOX_DATA_PATH = "/data/storage/el2/base";
@@ -131,6 +165,9 @@ constexpr int32_t API_VERSION_FIFTEEN = 15;
 constexpr int32_t API_VERSION_MOD = 1000;
 constexpr int32_t API_VERSION_MAX = 999;
 constexpr int32_t BACKUP_DEFAULT_APP_KEY = -2;
+// Intentionally parallel to Constants::MAX_ENTERPRISE_RESIGN_CERT_NUM in inner_api
+// (bundle_constants.h); the two sides are kept in sync by unit test
+// BmsEnterpriseCertBackupTest_ConstantsSync_0100.
 constexpr int32_t MAX_ENTERPRISE_RESIGN_CERT_NUM = 10;
 // native so
 constexpr const char* ABI_DEFAULT = "default";
@@ -184,6 +221,15 @@ constexpr const char* PERMISSION_UNINSTALL_QUICK_FIX_BUNDLE = "ohos.permission.U
 constexpr const char* PERMISSION_CHANGE_BUNDLE_UNINSTALL_STATE = "ohos.permission.CHANGE_BUNDLE_UNINSTALL_STATE";
 constexpr const char* PERMISSION_PROTECT_SCREEN_LOCK_DATA = "ohos.permission.PROTECT_SCREEN_LOCK_DATA";
 constexpr const char* PERMISSION_SUPPORT_PLUGIN = "ohos.permission.kernel.SUPPORT_PLUGIN";
+constexpr const char* ALLOW_CROSS_APP_IPC_CAPABILITY_KEY = "ALLOW_CROSS_APP_IPC";
+constexpr const char* APP_SERVICES_CAPABILITIES = "app-services-capabilities";
+constexpr const char* IPC_GROUP_IDS_KEY = "ipcGroupIds";
+// Same convention as dataGroupId: non-empty teamId + exactly 4 decimal digits, total length <= 1024.
+constexpr uint32_t MAX_IPC_GROUP_IDS_COUNT = 150;
+constexpr uint32_t IPC_GROUP_ID_DIGIT_SUFFIX_LEN = 4;
+constexpr uint32_t IPC_GROUP_ID_MAX_LEN = 1024;
+// System parameter to enable cross app IPC group feature.
+constexpr const char* ENABLE_ACROSS_APP_IPC = "persist.bms.enable_across_app_ipc";
 constexpr const char* PERMISSION_SUPPORT_NP_PLUGIN_FOR_WEB = "ohos.permission.SUPPORT_NP_PLUGIN_FOR_WEB";
 constexpr const char* PERMISSION_MANAGE_STORAGE = "ohos.permission.atomicService.MANAGE_STORAGE";
 constexpr const char* PERMISSION_MANAGE_AGING = "ohos.permission.atomicService.MANAGE_AGING";
@@ -288,10 +334,15 @@ constexpr const char* BMS_SCAN_FILE_CATEGORY_PARAM = "const.bms.scan_file_catego
 constexpr const char* SCAN_FILE_CATEGORY_TEST_PARAM = "persist.bms.test.scan_file_category";
 constexpr const char* SCAN_DIR_SIZES_FAIL_TEST_PARAM = "persist.bms.test.scan_dir_sizes_fail";
 constexpr const char* LARGE_FILES_REPORT_COOLDOWN_TEST_PARAM = "persist.bms.test.large_files_report_cooldown";
+constexpr const char* BMS_SCAN_BUNDLE_STATS_PARAM = "const.bms.scan_bundle_stats";
+constexpr const char* BMS_TEST_STATS_CACHE_DISABLED_PARAM = "persist.bms.test.stats_cache_disabled";
+constexpr const char* BMS_TEST_STATS_SCAN_COOLDOWN_DISABLED_PARAM = "persist.bms.test.stats_scan_cooldown_disabled";
+constexpr const char* BMS_TEST_SHARED_UID_PARAM = "persist.bms.test.shared_uid";
 constexpr const char* HAP_BIN_INSTALL_ENABLE = "const.bms.bin_install";
 constexpr const char* KEEP_DATA_PRELOAD_HAP = "const.vendor.atcmd.cust_preload_flag";
 constexpr const char* ENABLE_HMOS_SERVICE_BROKER = "persist.hmos_fusion_mgr.ctl.support_hmos";
 constexpr const char* ENABLE_FUSION = "persist.win_service_broker.ctl.bms_vm_enable";
+constexpr const char* ENABLE_VM = "persist.linux_fusion_service.ctl.bms_vm_enable";
 constexpr const char* IS_OVERSEA = "const.cust.is_oversea";
 //extResource
 constexpr const char* EXT_RESOURCE_FILE_PATH = "ext_resource";
@@ -320,7 +371,25 @@ constexpr int32_t DUAL_MODE_VALUE_2IN1 = 1;
 // (ascending unique DeviceModeDistributionPolicy values joined by ",", e.g. "1,2,3,4,5,6,7,8").
 constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY =
     "DualModeDeviceModeDistributionPolicies";
+// System parameter configuring the per-mode DEFAULT policy CSVs of a dual-mode device, in the
+// format "pcmode:0,1,3,4,5,6,7,8;padmode:0,2,3,4,5,6,7,8;" (pcmode=2in1, padmode=tablet).
+// When the key above was never persisted, the current system mode's CSV is seeded from this
+// parameter as the default value of DualModeDeviceModeDistributionPolicies.
+constexpr const char* DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICY_PARAM =
+    "const.bms.devicemodedistributionpolicy";
 constexpr const char* BMS_TRUE = "true";
+// user isolate installation: capability-gate switch (bool value "true"/"false"). Default
+// "false" = the device does not support isolation; the per-request intent gate is the
+// InstallParam marker (InstallParam::USER_ISOLATE_INSTALL_KEY). Read directly on each call,
+// no cache/watcher. "const." prefix: build-time capability defined by the product parameter
+// file (.para), read-only at runtime; an absent parameter keeps the default "false"
+// (fail-closed). Named const.bms.supportBundleIsolation.
+constexpr const char* PARAM_BUNDLE_ISOLATION = "const.bms.supportBundleIsolation";
+// user-record key layout: "u" + <decimal userId> + "+" + <bundleName>, e.g. "u100+com.example.x".
+// Never collides with a legal bundleName (letter-first, "+" outside the charset - see
+// CheckBundleNameIsValid) and is distinguishable from dual-mode keys ("+clone-...": first char).
+constexpr const char* USER_RECORD_KEY_PREFIX = "u";
+constexpr const char* USER_RECORD_KEY_SEPARATOR = "+";
 // cli sandbox application
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MIN = 2000;
 constexpr int32_t CLI_SANDBOX_APP_INDEX_MAX = 3000;
@@ -427,6 +496,8 @@ const std::set<int32_t> EXPECTED_ERROR = {
     ERR_APPEXECFWK_INSTALL_APP_IN_PRIVATE_SPACE_BLACK_LIST,
     // pc sub user black list
     ERR_APPEXECFWK_INSTALL_APP_IN_SUB_USER_BLACK_LIST,
+    // install third party bundle not allowed in bopd mode
+    ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED,
     ERR_APPEXECFWK_INSTALL_FAILED_AND_RESTORE_TO_PREINSTALLED,
     ERR_APPEXECFWK_CLONE_INSTALL_APP_INDEX_EXISTED,
     ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_EXISTED,

@@ -15,6 +15,8 @@
 
 #include "bundle_common_event_mgr.h"
 
+#include "bundle_resource_change_type.h"
+
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -68,6 +70,7 @@ constexpr const char* MANAGE_SHORTCUTS = "ohos.permission.MANAGE_SHORTCUTS";
 constexpr const char* IS_BUNDLE_EXIST = "isBundleExist";
 constexpr const char* CROSS_APP_SHARED_CONFIG = "crossAppSharedConfig";
 constexpr const char* IS_RECOVER = "isRecover";
+constexpr const char* IS_INSTALL_BY_BUNDLE_NAME = "isInstallByBundleName";
 constexpr const char* IS_ENABLED = "isEnabled";
 constexpr const char* APP_ENABLED = "enable";
 constexpr const char* PACKAGE_UNINSTALLED_DATA_CLEARED = "usual.event.PACKAGE_UNINSTALLED_DATA_CLEARED";
@@ -342,6 +345,7 @@ void BundleCommonEventMgr::SetNotifyWant(OHOS::AAFwk::Want& want, const NotifyBu
     want.SetParam(IS_BUNDLE_EXIST, installResult.isBundleExist);
     want.SetParam(CROSS_APP_SHARED_CONFIG, installResult.crossAppSharedConfig);
     want.SetParam(IS_RECOVER, installResult.isRecover);
+    want.SetParam(IS_INSTALL_BY_BUNDLE_NAME, installResult.isInstallByBundleName);
     want.SetParam(CHANGE_TYPE, static_cast<int32_t>(installResult.changeType));
     want.SetParam(DEVICE_MODE_DISTRIBUTION_POLICY, static_cast<int32_t>(installResult.deviceModeDistributionPolicy));
     want.SetParam(CURRENT_MODE, installResult.currentMode);
@@ -518,12 +522,23 @@ void BundleCommonEventMgr::NotifyDynamicIconEvent(
     IPCSkeleton::SetCallingIdentity(identity);
 }
 
-void BundleCommonEventMgr::NotifyBundleResourcesChanged(const int32_t userId, const uint32_t type)
+OHOS::AAFwk::Want BundleCommonEventMgr::CreateBundleResourcesChangedWant(
+    int32_t userId, uint32_t type, int64_t themeTimestamp)
 {
     OHOS::AAFwk::Want want;
     want.SetAction(BUNDLE_RESOURCES_CHANGED);
     want.SetParam(Constants::USER_ID, userId);
     want.SetParam(BUNDLE_RESOURCE_CHANGE_TYPE, static_cast<int32_t>(type));
+    if ((type & static_cast<uint32_t>(BundleResourceChangeType::SYSTEM_THEME_CHANGE)) != 0) {
+        want.SetParam("themeTimestamp", std::to_string(themeTimestamp));
+    }
+    return want;
+}
+
+void BundleCommonEventMgr::NotifyBundleResourcesChanged(
+    const int32_t userId, const uint32_t type, int64_t themeTimestamp)
+{
+    auto want = CreateBundleResourcesChangedWant(userId, type, themeTimestamp);
     EventFwk::CommonEventData commonData { want };
     EventFwk::CommonEventPublishInfo publishInfo;
     std::vector<std::string> permissionVec { ServiceConstants::PERMISSION_GET_BUNDLE_RESOURCES };
@@ -701,6 +716,8 @@ void BundleCommonEventMgr::NotifyUninstalledBundleCleared(const NotifyBundleEven
     want.SetParam(RESULT_CODE, installResult.resultCode);
     want.SetParam(ACCESS_TOKEN_ID, static_cast<int32_t>(installResult.accessTokenId));
     want.SetParam(Constants::UID, installResult.uid);
+    want.SetParam(DEVELOPERID, installResult.developerId);
+    want.SetParam(ASSET_ACCESS_GROUPS, installResult.assetAccessGroups);
     want.SetParam(BUNDLE_TYPE, installResult.bundleType);
     want.SetParam(APP_ID, installResult.appId);
     want.SetParam(APP_IDENTIFIER, installResult.appIdentifier);

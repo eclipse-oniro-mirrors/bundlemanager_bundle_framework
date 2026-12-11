@@ -26,8 +26,10 @@
 
 #include "app_log_wrapper.h"
 #include "appexecfwk_errors.h"
+#include "bundle_constants.h"
 #include "mock_status_receiver.h"
 #include "if_system_ability_manager.h"
+#include "ipc_object_stub.h"
 #include "iservice_registry.h"
 #include "system_ability_definition.h"
 
@@ -35,6 +37,28 @@ using namespace testing::ext;
 
 namespace OHOS {
 namespace AppExecFwk {
+
+class MockCertInfoReplyStub : public IPCObjectStub {
+public:
+    explicit MockCertInfoReplyStub(const std::vector<int32_t> &replyInts)
+        : IPCObjectStub(u""), replyInts_(replyInts) {}
+    ~MockCertInfoReplyStub() override = default;
+    int32_t OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply,
+        MessageOption &option) override
+    {
+        (void)code;
+        (void)data;
+        (void)option;
+        for (const int32_t value : replyInts_) {
+            if (!reply.WriteInt32(value)) {
+                return ERR_APPEXECFWK_IPC_REPLY_ERROR;
+            }
+        }
+        return ERR_OK;
+    }
+private:
+    std::vector<int32_t> replyInts_;
+};
 
 class BmsBundleInstallerProxyTest : public testing::Test {
 public:
@@ -1181,6 +1205,104 @@ HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCert_0200, Functio
 }
 
 /**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0100
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. userId error
+ *           2. test GetEnterpriseReSignatureCertInfo
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0100, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object;
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 0;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0200
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. send request failed
+ *           2. test GetEnterpriseReSignatureCertInfo
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0200, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object;
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 100;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_SEND_REQUEST_ERROR);
+}
+
+/**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0300
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. reply cert info size exceeds the maximum limit
+ *           2. test GetEnterpriseReSignatureCertInfo
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0300, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object(new MockCertInfoReplyStub(
+        {ERR_OK, Constants::MAX_ENTERPRISE_RESIGN_CERT_NUM + 1}));
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 100;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR);
+}
+
+/**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0400
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. reply cert info size is negative
+ *           2. test GetEnterpriseReSignatureCertInfo
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0400, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object(new MockCertInfoReplyStub({ERR_OK, -1}));
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 100;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR);
+}
+
+/**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0500
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. reply carries a business errcode
+ *           2. test GetEnterpriseReSignatureCertInfo passes the errcode through
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0500, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object(new MockCertInfoReplyStub(
+        {ERR_APPEXECFWK_ENTERPRISE_CERT_DEVICE_ERROR}));
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 100;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_DEVICE_ERROR);
+}
+
+/**
+ * @tc.number: GetEnterpriseReSignatureCertInfo_0600
+ * @tc.name: test the GetEnterpriseReSignatureCertInfo
+ * @tc.desc: 1. reply announces one cert but carries no parcelable payload
+ *           2. test GetEnterpriseReSignatureCertInfo returns read parcel error
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, GetEnterpriseReSignatureCertInfo_0600, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object(new MockCertInfoReplyStub({ERR_OK, 1}));
+    BundleInstallerProxy bundleInstallerProxy(object);
+    int32_t userId = 100;
+    std::vector<EnterpriseCertInfo> certInfos;
+    auto res = bundleInstallerProxy.GetEnterpriseReSignatureCertInfo(userId, certInfos);
+    EXPECT_EQ(res, ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR);
+}
+
+/**
  * @tc.number: UninstallNewPreinstalledApps_0100
  * @tc.name: test the UninstallNewPreinstalledApps
  * @tc.desc: 1. bundleNames size exceeds the maximum limit
@@ -1276,6 +1398,38 @@ HWTEST_F(BmsBundleInstallerProxyTest, CreateCliSandboxApp_0300, Function | Mediu
     auto res = bundleInstallerProxy.CreateCliSandboxApp(
         creatorBundleName, envCreatorBundleName, bundleName, userId, appIndex);
     EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0100
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: 1. remote object is nullptr
+ *           2. test InstallExistedBundleByBundleName returns write/send parcel error
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, InstallExistedBundleByBundleName_0100, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object;
+    BundleInstallerProxy bundleInstallerProxy(object);
+    std::string bundleName = "com.example.test";
+    int32_t userId = 100;
+    auto res = bundleInstallerProxy.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0200
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: 1. remote object is nullptr (empty bundleName still written to parcel)
+ *           2. test InstallExistedBundleByBundleName returns write/send parcel error
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, InstallExistedBundleByBundleName_0200, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> object;
+    BundleInstallerProxy bundleInstallerProxy(object);
+    std::string bundleName = "";
+    int32_t userId = 100;
+    auto res = bundleInstallerProxy.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR);
 }
 }
 }

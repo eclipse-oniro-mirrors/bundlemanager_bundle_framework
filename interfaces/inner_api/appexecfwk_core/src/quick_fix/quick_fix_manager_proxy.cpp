@@ -32,6 +32,40 @@ namespace AppExecFwk {
 namespace {
 const std::string SEPARATOR = "/";
 const int32_t DEFAULT_BUFFER_SIZE = 65536;
+
+ssize_t ReadWithRetry(int32_t fd, char *buffer, size_t size)
+{
+    ssize_t ret = -1;
+    do {
+        ret = read(fd, buffer, size);
+    } while (ret < 0 && errno == EINTR);
+    return ret;
+}
+
+ErrCode CopyFileContent(int32_t sourceFd, int32_t destFd)
+{
+    char buffer[DEFAULT_BUFFER_SIZE] = {0};
+    ssize_t offset = -1;
+    while ((offset = ReadWithRetry(sourceFd, buffer, sizeof(buffer))) > 0) {
+        ssize_t written = 0;
+        while (written < offset) {
+            ssize_t writeRet = write(destFd, buffer + written, static_cast<size_t>(offset - written));
+            if (writeRet < 0 && errno == EINTR) {
+                continue;
+            }
+            if (writeRet <= 0) {
+                LOG_E(BMS_TAG_DEFAULT, "write file to the temp dir failed, errno %{public}d", errno);
+                return ERR_BUNDLEMANAGER_QUICK_FIX_WRITE_FILE_FAILED;
+            }
+            written += writeRet;
+        }
+    }
+    if (offset < 0) {
+        LOG_E(BMS_TAG_DEFAULT, "read source file failed, errno %{public}d", errno);
+        return ERR_BUNDLEMANAGER_QUICK_FIX_OPEN_SOURCE_FILE_FAILED;
+    }
+    return ERR_OK;
+}
 }
 
 QuickFixManagerProxy::QuickFixManagerProxy(const sptr<IRemoteObject> &object) : IRemoteProxy<IQuickFixManager>(object)
@@ -265,19 +299,19 @@ ErrCode QuickFixManagerProxy::CopyFiles(
             (void)fclose(sourceFp);
             return ret;
         }
-        char buffer[DEFAULT_BUFFER_SIZE] = {0};
-        int offset = -1;
-        while ((offset = read(sourceFd, buffer, sizeof(buffer))) > 0) {
-            if (write(destFd, buffer, offset) < 0) {
-                LOG_E(BMS_TAG_DEFAULT, "write file to the temp dir failed, errno %{public}d", errno);
-                (void)fclose(sourceFp);
-                fdsan_close_with_tag(destFd, BMS_FDSAN_QUICK_FIX_TAG);
-                return ERR_BUNDLEMANAGER_QUICK_FIX_WRITE_FILE_FAILED;
-            }
+        ErrCode copyRet = CopyFileContent(sourceFd, destFd);
+        if (copyRet != ERR_OK) {
+            (void)fclose(sourceFp);
+            fdsan_close_with_tag(destFd, BMS_FDSAN_QUICK_FIX_TAG);
+            return copyRet;
+        }
+        (void)fclose(sourceFp);
+        if (fsync(destFd) != 0) {
+            LOG_E(BMS_TAG_DEFAULT, "fsync dest file failed, errno %{public}d", errno);
+            fdsan_close_with_tag(destFd, BMS_FDSAN_QUICK_FIX_TAG);
+            return ERR_BUNDLEMANAGER_QUICK_FIX_WRITE_FILE_FAILED;
         }
         destFiles.emplace_back(destPath);
-        (void)fclose(sourceFp);
-        fsync(destFd);
         fdsan_close_with_tag(destFd, BMS_FDSAN_QUICK_FIX_TAG);
     }
     LOG_D(BMS_TAG_DEFAULT, "copy files success");

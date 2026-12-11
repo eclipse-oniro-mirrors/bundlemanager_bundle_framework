@@ -14,6 +14,7 @@
  */
 
 #include <ani_signature_builder.h>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -46,7 +47,7 @@ namespace {
 constexpr uint8_t INSTALLER_METHOD_COUNTS = 14;
 constexpr const char* INNERINSTALLER_CLASSNAME = "@ohos.bundle.installerInner.BundleInstallerInner";
 } // namespace
-static bool g_isSystemApp = false;
+static std::atomic<bool> g_isSystemApp { false };
 using namespace arkts::ani_signature;
 static bool GetNativeInstallerWithDeathRecpt(InstallResult& installResult,
     sptr<IBundleInstaller>& iBundleInstaller, sptr<InstallerCallback>& callback)
@@ -141,7 +142,7 @@ static void ProcessResult(ani_env* env, InstallResult& result, const InstallOpti
                     RESOURCE_NAME_OF_INSTALL, INSTALL_PERMISSION);
                 break;
             case InstallOption::RECOVER:
-                BusinessErrorAni::ThrowCommonError(env, result.resultCode,
+                BusinessErrorAni::ThrowInstallError(env, result.resultCode, result.innerCode,
                     RESOURCE_NAME_OF_RECOVER, RECOVER_PERMISSION);
                 break;
             case InstallOption::UNINSTALL:
@@ -176,6 +177,7 @@ static void UninstallOrRecoverExecuter(std::string& bundleName, InstallParam& in
     }
     if (option == InstallOption::RECOVER) {
         iBundleInstaller->Recover(bundleName, installParam, callback);
+        installResult.innerCode = callback->GetInnerCode();
     } else if (option == InstallOption::UNINSTALL) {
         iBundleInstaller->Uninstall(bundleName, installParam, callback);
     } else if (option == InstallOption::UNINSTALL_AND_RECOVER) {
@@ -556,14 +558,14 @@ static ani_object AniGetBundleInstaller(ani_env* env, ani_boolean aniIsSync)
         return nullptr;
     }
     bool isSync = CommonFunAni::AniBooleanToBool(aniIsSync);
-    if (!g_isSystemApp && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
+    if (!g_isSystemApp.load() && !iBundleMgr->VerifySystemApi(Constants::INVALID_API_VERSION)) {
         APP_LOGE("non-system app calling system api");
         BusinessErrorAni::ThrowCommonError(env, ERROR_NOT_SYSTEM_APP,
             isSync ? RESOURCE_NAME_OF_GET_BUNDLE_INSTALLER_SYNC : RESOURCE_NAME_OF_GET_BUNDLE_INSTALLER,
             INSTALL_PERMISSION);
         return nullptr;
     }
-    g_isSystemApp = true;
+    g_isSystemApp.store(true);
     static const std::string installerClzName = Builder::BuildClass(INNERINSTALLER_CLASSNAME).Descriptor();
     ani_class installerClz = CommonFunAni::CreateClassByName(env, installerClzName);
     RETURN_NULL_IF_NULL(installerClz);

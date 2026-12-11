@@ -72,13 +72,14 @@ bool BaseExtractor::IsDirExist(const std::string &dir) const
     return zipFile_.IsDirExist(dir);
 }
 
-bool BaseExtractor::ExtractByName(const std::string &fileName, std::ostream &dest) const
+bool BaseExtractor::ExtractByName(const std::string &fileName, std::ostream &dest,
+    size_t maxUncompressedSize) const
 {
     if (!initial_) {
         APP_LOGE("extractor is not initial");
         return false;
     }
-    if (!zipFile_.ExtractFile(fileName, dest)) {
+    if (!zipFile_.ExtractFile(fileName, dest, maxUncompressedSize)) {
         APP_LOGE("extractor is not ExtractFile");
         return false;
     }
@@ -149,7 +150,7 @@ bool BaseExtractor::IsNewVersion() const
     return isNewVersion_;
 }
 
-bool BaseExtractor::GetFileInfo(const std::string &fileName, uint32_t &offset, uint32_t &length) const
+bool BaseExtractor::GetFileInfo(const std::string &fileName, uint64_t &offset, uint64_t &length) const
 {
     if (!initial_) {
         APP_LOGE("extractor is not initial");
@@ -160,11 +161,7 @@ bool BaseExtractor::GetFileInfo(const std::string &fileName, uint32_t &offset, u
         APP_LOGE("GetDataOffsetRelative failed");
         return false;
     }
-    if (tmpOffset > std::numeric_limits<uint32_t>::max()) {
-        APP_LOGE("offset too large");
-        return false;
-    }
-    offset = static_cast<uint32_t>(tmpOffset);
+    offset = tmpOffset;
     return true;
 }
 }  // namespace AppExecFwk

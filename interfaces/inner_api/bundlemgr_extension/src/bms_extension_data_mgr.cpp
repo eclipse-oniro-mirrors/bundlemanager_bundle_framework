@@ -151,7 +151,9 @@ ErrCode BmsExtensionDataMgr::QueryAbilityInfos(const Want &want, int32_t userId,
             LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
             return ERR_APPEXECFWK_NULL_PTR;
         }
-        return bundleMgrExtPtr->QueryAbilityInfos(want, userId, abilityInfos);
+        ErrCode ret = bundleMgrExtPtr->QueryAbilityInfos(want, userId, abilityInfos);
+        APP_LOGI_NOFUNC("EXT QueryAbilityInfos size:%{public}zu ret:%{public}d", abilityInfos.size(), ret);
+        return ret;
     }
     LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
     return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
@@ -167,7 +169,9 @@ ErrCode BmsExtensionDataMgr::QueryAbilityInfosWithFlag(const Want &want, int32_t
             LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
             return ERR_APPEXECFWK_NULL_PTR;
         }
-        return bundleMgrExtPtr->QueryAbilityInfosWithFlag(want, flags, userId, abilityInfos, isNewVersion);
+        ErrCode ret = bundleMgrExtPtr->QueryAbilityInfosWithFlag(want, flags, userId, abilityInfos, isNewVersion);
+        APP_LOGI_NOFUNC("EXT QueryAbilityInfosWithFlag size:%{public}zu ret:%{public}d", abilityInfos.size(), ret);
+        return ret;
     }
     LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
     return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
@@ -910,6 +914,62 @@ ErrCode BmsExtensionDataMgr::ConvertShortcutInfosErrCode(ErrCode ret)
     }
 }
 
+ErrCode BmsExtensionDataMgr::ConvertAddDesktopShortcutErrCode(ErrCode ret)
+{
+    switch (ret) {
+        case ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED:
+            return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+        case ERR_BUNDLE_MANAGER_EXTENSION_PARCEL_FAILED:
+        case ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM:
+        case ERR_BUNDLE_MANAGER_EXTENSION_SHORTCUT_UPDATE_FAIL:
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+        case ERR_BUNDLE_MANAGER_EXTENSION_INVALID_USER_ID:
+            return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+        case ERR_BUNDLE_MANAGER_EXTENSION_BUNDLE_NOT_EXIST:
+            return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+        default:
+            LOG_E(BMS_TAG_EXT, "Unknown extension error code: %{public}d, return param error", ret);
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+}
+
+ErrCode BmsExtensionDataMgr::ConvertDeleteDesktopShortcutErrCode(ErrCode ret)
+{
+    switch (ret) {
+        case ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED:
+            return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+        case ERR_BUNDLE_MANAGER_EXTENSION_PARCEL_FAILED:
+        case ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM:
+        case ERR_BUNDLE_MANAGER_EXTENSION_SHORTCUT_DELETE_FAIL:
+        case ERR_BUNDLE_MANAGER_EXTENSION_SHORTCUT_NOT_EXIST:
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+        case ERR_BUNDLE_MANAGER_EXTENSION_INVALID_USER_ID:
+            return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+        default:
+            LOG_E(BMS_TAG_EXT, "Unknown extension error code: %{public}d, return param error", ret);
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+}
+
+ErrCode BmsExtensionDataMgr::ConvertGetAllDesktopShortcutErrCode(ErrCode ret)
+{
+    switch (ret) {
+        case ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED:
+            return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+        case ERR_BUNDLE_MANAGER_EXTENSION_PARCEL_FAILED:
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+        case ERR_BUNDLE_MANAGER_EXTENSION_INVALID_USER_ID:
+            return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+        case ERR_BUNDLE_MANAGER_EXTENSION_QUERY_EMPTY:
+            // BMSExt returns QUERY_EMPTY when the result set is empty.
+            // Convert it to ERR_OK so the result can be merged with the outer query result.
+            return ERR_OK;
+        default:
+            LOG_E(BMS_TAG_EXT, "Unknown extension error code: %{public}d, return param error", ret);
+            return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+}
+
 ErrCode BmsExtensionDataMgr::GetShortcutInfos(const std::string &bundleName, int32_t userId,
     std::vector<ShortcutInfo> &shortcutInfos)
 {
@@ -938,6 +998,96 @@ ErrCode BmsExtensionDataMgr::GetShortcutInfos(const std::string &bundleName, int
         LOG_E(BMS_TAG_EXT, "GetShortcutInfos from ext failed, bundleName:%{public}s, ret:%{public}d",
             bundleName.c_str(), ret);
         ret = ConvertShortcutInfosErrCode(ret);
+    }
+    return ret;
+}
+
+ErrCode BmsExtensionDataMgr::GetAllDesktopShortcutInfos(int32_t userId, std::vector<ShortcutInfo> &shortcutInfos)
+{
+    ErrCode initRet = Init();
+    if (initRet != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "GetAllDesktopShortcutInfos Init failed, initRet:%{public}d", initRet);
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    if (handler_ == nullptr) {
+        LOG_E(BMS_TAG_EXT, "GetAllDesktopShortcutInfos handler_ is null");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    auto bundleMgrExtPtr =
+        BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+    if (bundleMgrExtPtr == nullptr) {
+        LOG_E(BMS_TAG_EXT, "GetBundleMgrExt failed");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    LOG_I(BMS_TAG_EXT, "EXT GetAllDesktopShortcutInfos -u %{public}d", userId);
+    ErrCode ret = bundleMgrExtPtr->GetAllDesktopShortcutInfos(userId, shortcutInfos);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "GetAllDesktopShortcutInfos from ext failed, ret:%{public}d", ret);
+        ret = ConvertGetAllDesktopShortcutErrCode(ret);
+    }
+    return ret;
+}
+
+ErrCode BmsExtensionDataMgr::AddDesktopShortcutInfo(const ShortcutInfo &shortcutInfo, int32_t userId)
+{
+    if (shortcutInfo.bundleName.empty()) {
+        LOG_E(BMS_TAG_EXT, "bundleName is empty");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    ErrCode initRet = Init();
+    if (initRet != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "AddDesktopShortcutInfo Init failed, initRet:%{public}d", initRet);
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    if (handler_ == nullptr) {
+        LOG_E(BMS_TAG_EXT, "AddDesktopShortcutInfo handler_ is null");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    auto bundleMgrExtPtr =
+        BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+    if (bundleMgrExtPtr == nullptr) {
+        LOG_E(BMS_TAG_EXT, "GetBundleMgrExt failed");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    LOG_I(BMS_TAG_EXT, "EXT AddDesktopShortcutInfo -n %{public}s -u %{public}d",
+        shortcutInfo.bundleName.c_str(), userId);
+    ErrCode ret = bundleMgrExtPtr->AddDesktopShortcutInfo(shortcutInfo, userId);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "AddDesktopShortcutInfo from ext failed, bundleName:%{public}s, ret:%{public}d",
+            shortcutInfo.bundleName.c_str(), ret);
+        ret = ConvertAddDesktopShortcutErrCode(ret);
+    }
+    return ret;
+}
+
+ErrCode BmsExtensionDataMgr::DeleteDesktopShortcutInfo(const ShortcutInfo &shortcutInfo, int32_t userId)
+{
+    if (shortcutInfo.bundleName.empty()) {
+        LOG_E(BMS_TAG_EXT, "bundleName is empty");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    ErrCode initRet = Init();
+    if (initRet != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "DeleteDesktopShortcutInfo Init failed, initRet:%{public}d", initRet);
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    if (handler_ == nullptr) {
+        LOG_E(BMS_TAG_EXT, "DeleteDesktopShortcutInfo handler_ is null");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    auto bundleMgrExtPtr =
+        BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+    if (bundleMgrExtPtr == nullptr) {
+        LOG_E(BMS_TAG_EXT, "GetBundleMgrExt failed");
+        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+    }
+    LOG_I(BMS_TAG_EXT, "EXT DeleteDesktopShortcutInfo -n %{public}s -u %{public}d",
+        shortcutInfo.bundleName.c_str(), userId);
+    ErrCode ret = bundleMgrExtPtr->DeleteDesktopShortcutInfo(shortcutInfo, userId);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_EXT, "DeleteDesktopShortcutInfo from ext failed, bundleName:%{public}s, ret:%{public}d",
+            shortcutInfo.bundleName.c_str(), ret);
+        ret = ConvertDeleteDesktopShortcutErrCode(ret);
     }
     return ret;
 }

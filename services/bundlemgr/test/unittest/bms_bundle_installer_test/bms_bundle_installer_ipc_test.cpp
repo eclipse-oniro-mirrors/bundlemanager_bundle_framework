@@ -2171,7 +2171,7 @@ HWTEST_F(BmsBundleInstallerIPCTest, OnRemoteRequestTest_8500, Function | SmallTe
 /**
  * @tc.number: HandleProcessBundleInstallNative_0100
  * @tc.name: HandleProcessBundleInstallNative
- * @tc.desc: test HandleProcessBundleInstallNative of InstalldHost
+ * @tc.desc: test HandleProcessBundleInstallNative rejects an invalid parcel
  */
 HWTEST_F(BmsBundleInstallerIPCTest, HandleProcessBundleInstallNative_0100, Function | SmallTest | Level0)
 {
@@ -2183,7 +2183,7 @@ HWTEST_F(BmsBundleInstallerIPCTest, HandleProcessBundleInstallNative_0100, Funct
     datas.RewindRead(0);
     MessageParcel reply;
     bool res = host.HandleProcessBundleInstallNative(datas, reply);
-    EXPECT_EQ(res, true);
+    EXPECT_EQ(res, false);
 }
 
 /**

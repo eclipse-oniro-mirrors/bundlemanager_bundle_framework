@@ -29,6 +29,7 @@
 #include "common_event_info.h"
 #include "common_profile.h"
 #include "data_group_info.h"
+#include "ipc_group_info.h"
 #include "data/inner_ability_info.h"
 #include "data/inner_extension_info.h"
 #include "distributed_bundle_info.h"
@@ -41,6 +42,7 @@
 #include "inner_bundle_user_info.h"
 #include "ipc/check_encryption_param.h"
 #include "json_util.h"
+#include "launch_service.h"
 #include "plugin/plugin_bundle_info.h"
 #include "preinstalled_application_info.h"
 #include "quick_fix/app_quick_fix.h"
@@ -89,6 +91,7 @@ struct InnerModuleInfo {
     bool isModuleJson = false;
     bool isStageBasedModel = false;
     bool isLibIsolated = false;
+    bool alternateModule = false;
     bool compressNativeLibs = true;
     bool isSoStoredCompressed = false;
     bool extractNativeLibs = true;
@@ -168,6 +171,7 @@ struct InnerModuleInfo {
     std::vector<std::string> preloads;
     std::vector<HnpPackage> hnpPackages;
     std::vector<ExecutableBinaryPath> executableBinaryPaths;
+    std::vector<LaunchService> launchServices;
     // new version fields
     std::vector<DefinePermission> definePermissions;
     // permissions stored compactly to reduce memory, see bundle_permissions.h
@@ -1453,10 +1457,7 @@ public:
     {
         return baseBundleInfo_->isPreInstallApp;
     }
-    void SetBundleCheckBySpm(bool checked)
-    {
-        checkBySpm_ = checked;
-    }
+    void SetBundleCheckBySpm(bool checked);
     bool IsBundleCheckBySpm() const
     {
         return checkBySpm_;
@@ -2112,6 +2113,14 @@ public:
         return provisionMetadatas_;
     }
 
+    // Alternate selection is provider/module/version scoped; HSP version selection is unchanged.
+    const InnerModuleInfo *FindSharedModule(const std::string &moduleName, int64_t versionCode,
+        bool alternateModule) const;
+    const InnerModuleInfo *SelectSharedModule(const InnerModuleInfo &businessModule) const;
+    ErrCode SetAlternateModuleState(const std::string &moduleName, int64_t versionCode, bool enabled);
+    ErrCode GetAlternateModuleState(const std::string &moduleName, int64_t versionCode, bool &enabled) const;
+    void ResetAlternateModuleState(const std::string &moduleName, uint32_t versionCode);
+
     const std::map<std::string, std::vector<InnerModuleInfo>> &GetInnerSharedModuleInfos() const
     {
         return innerSharedModuleInfos_;
@@ -2133,7 +2142,8 @@ public:
         std::vector<std::string> hspModuleNames;
         for (const auto &[moduleName, modules] : innerSharedModuleInfos_) {
             for (const auto &item : modules) {
-                if (item.versionCode == versionCode) {
+                if (item.versionCode == versionCode &&
+                    std::find(hspModuleNames.begin(), hspModuleNames.end(), moduleName) == hspModuleNames.end()) {
                     hspModuleNames.emplace_back(moduleName);
                 }
             }
@@ -2212,6 +2222,66 @@ public:
         }
     }
 
+    // Merge one user's ipc group infos (module-update path). An empty map means "no change":
+    // the new info restored from old info only carries AppCodePath, so wiping here would lose data.
+    void UpdateIpcGroupInfos(int32_t userId, const std::unordered_map<std::string, IpcGroupInfo> &ipcGroupInfos)
+    {
+        if (ipcGroupInfos.empty()) {
+            return;
+        }
+        InnerBundleUserInfo userInfo;
+        if (!GetInnerBundleUserInfo(userId, userInfo)) {
+            return;
+        }
+        userInfo.ipcGroupInfos = ipcGroupInfos;
+        AddInnerBundleUserInfo(userInfo);
+    }
+
+    bool GetIpcGroupInfos(int32_t userId, std::unordered_map<std::string, IpcGroupInfo> &ipcGroupInfos) const
+    {
+        InnerBundleUserInfo userInfo;
+        if (!GetInnerBundleUserInfo(userId, userInfo)) {
+            return false;
+        }
+        ipcGroupInfos = userInfo.ipcGroupInfos;
+        return true;
+    }
+
+    // Replace one user's ipc group infos; an empty map clears them (install/update declaration change).
+    bool SetIpcGroupInfos(int32_t userId, const std::unordered_map<std::string, IpcGroupInfo> &ipcGroupInfos)
+    {
+        InnerBundleUserInfo userInfo;
+        if (!GetInnerBundleUserInfo(userId, userInfo)) {
+            return false;
+        }
+        userInfo.ipcGroupInfos = ipcGroupInfos;
+        AddInnerBundleUserInfo(userInfo);
+        return true;
+    }
+
+    bool AddIpcGroupInfo(int32_t userId, const std::string &ipcGroupId, const IpcGroupInfo &info)
+    {
+        InnerBundleUserInfo userInfo;
+        if (!GetInnerBundleUserInfo(userId, userInfo)) {
+            return false;
+        }
+        userInfo.ipcGroupInfos[ipcGroupId] = info;
+        AddInnerBundleUserInfo(userInfo);
+        return true;
+    }
+
+    // Marks that the ipc group map was produced by the install path (declaration fully resolved), so
+    // the update merge may replace it even when it is empty. Not persisted.
+    void SetIpcGroupsPrepared(bool prepared)
+    {
+        ipcGroupsPrepared_ = prepared;
+    }
+
+    bool IsIpcGroupsPrepared() const
+    {
+        return ipcGroupsPrepared_;
+    }
+
     void SetApplicationReservedFlag(uint32_t flag)
     {
         baseApplicationInfo_->applicationReservedFlag |= flag;
@@ -2285,6 +2355,16 @@ public:
     std::vector<std::string> GetAllowListenBundleChangedEvent() const
     {
         return baseApplicationInfo_->allowListenBundleChangedEvent;
+    }
+
+    std::vector<std::string> GetNativeChildProcessPreloadSoList() const
+    {
+        return baseApplicationInfo_->nativeChildProcessPreloadSoList;
+    }
+
+    void SetNativeChildProcessPreloadSoList(const std::vector<std::string> &nativeChildProcessPreloadSoList)
+    {
+        baseApplicationInfo_->nativeChildProcessPreloadSoList = nativeChildProcessPreloadSoList;
     }
 
     std::string GetDeveloperId() const
@@ -2370,6 +2450,8 @@ public:
     void UpdateExtensionSandboxInfo(const std::vector<std::string> &typeList);
     std::vector<std::string> GetAllExtensionDirsInSpecifiedModule(const std::string &moduleName) const;
     std::vector<std::string> GetAllExtensionDirs() const;
+    ErrCode GetExtensionSandboxDataDir(const std::string &extensionName,
+        const std::string &sandboxDataDir, std::string &dir) const;
     void UpdateExtensionDataGroupInfo(const std::string &key, const std::vector<std::string> &dataGroupIds);
     void SetAppDistributionType(const std::string &appDistributionType);
 
@@ -2575,6 +2657,14 @@ public:
     {
         return isCompressedPreload_;
     }
+    void SetRecordUserId(int32_t recordUserId)
+    {
+        recordUserId_ = recordUserId;
+    }
+    int32_t GetRecordUserId() const
+    {
+        return recordUserId_;
+    }
     bool isAbilityNameExist(const std::string &moduleName, const std::string &abilityName) const;
     bool GetPluginBundleInfoByName(
         const int32_t userId, const std::string pluginBundleName, PluginBundleInfo &pluginBundleInfo) const;
@@ -2631,6 +2721,10 @@ private:
     // Dual-mode: true if installed as secondary-mode different-package app (DB key + dir prefixed).
     bool isDualModeCloneApp_ = false;
 
+    // User-isolate: owner user of this record; INVALID_USERID means a shared-layer record
+    // (states of all installing users aggregated in innerBundleUserInfos_).
+    int32_t recordUserId_ = Constants::INVALID_USERID;
+
     bool isCompressedPreload_ = false;
     BundleStatus bundleStatus_ = BundleStatus::ENABLED;
     int32_t appIndex_ = Constants::INITIAL_APP_INDEX;
@@ -2680,6 +2774,7 @@ private:
 
     // shared module info
     std::map<std::string, std::vector<InnerModuleInfo>> innerSharedModuleInfos_ ;
+    std::map<std::string, std::set<uint32_t>> alternateModuleState_;
 
     // key:moduleName value:ExtendResourceInfo
     std::map<std::string, ExtendResourceInfo> extendResourceInfos_;
@@ -2690,6 +2785,8 @@ private:
     // pluginBundleName -> pluginBundleInfo
     std::unordered_map<std::string, PluginBundleInfo> pluginBundleInfos_;
     bool checkBySpm_ = false;
+    // Transient (not persisted): the ipc group map came from the install-time declaration.
+    bool ipcGroupsPrepared_ = false;
 };
 
 void from_json(const nlohmann::json &jsonObject, InnerModuleInfo &info);

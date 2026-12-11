@@ -51,7 +51,13 @@ enum class ResultCode : uint8_t {
 
 enum OTAFlag : uint32_t {
     CHECK_ELDIR = 0x00000001,
+    UPDATE_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST = 0x00000004,
     CHECK_LOG_DIR = 0x00000010,
+    // Free low bit: no OTAFlag member has ever used it across the full git
+    // history, and unlike the top bit its decimal value stays <= INT32_MAX
+    // so the existing signed parsing in CheckOtaFlag/UpdateOtaFlag carries
+    // it without change.
+    REBUILD_RECONCILE_CACHE = 0x00000020,
     CHECK_FILE_MANAGER_DIR = 0x00000100,
     CHECK_SHADER_CAHCE_DIR = 0x00000200,  // deprecated: no longer used
     CHECK_PREINSTALL_DATA = 0x00000400,
@@ -75,6 +81,7 @@ enum OTAFlag : uint32_t {
     CHECK_PRINT_SERVICE_DIR = 0x10000000,
     MIGRATE_SKILL_DIR = 0x20000000,
     MIGRATE_UID_TO_ATM = 0x40000000,
+    UPDATE_KEEP_DATA_ON_UNINSTALL = 0x00000002,
 };
 
 enum class ScanResultCode : uint8_t {
@@ -781,6 +788,12 @@ private:
     static std::string GetOldSystemFingerprint();
     bool GetSystemParameter(const std::string &key, std::string &value);
     void SaveSystemFingerprint();
+    // Cleanup recovery flag (bms_param.bmsCleanRecovery, written by OnClean).
+    bool IsCleanupRecoveryFlagSet();
+    void ClearCleanupRecoveryFlag();
+    // Clears the DB row and resets the member so a later real OTA does not re-trigger.
+    void ClearCleanupRecoveryIfNeeded();
+    bool cleanupRecoveryFlagSet_ = false;
     void HandlePreInstallException(bool needDeleteRecord = true);
     static bool IsHapPathExist(const BundleInfo &bundleInfo);
     static bool IsHspPathExist(const InnerBundleInfo &innerBundleInfo);
@@ -870,9 +883,13 @@ private:
     void static ProcessPreCompressBundleResource();
     // scan all bundle data group info
     void ProcessAllBundleDataGroupInfo();
+    void ProcessAllBundleIpcGroupInfo();
     // Used to send update failed event
     void SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo);
     void SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode);
+    static void SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode, bool isPatch);
+    static void SendBundleUpdateFailedEvent(const InnerBundleInfo &innerBundleInfo, const int32_t errorCode,
+        bool isPatch);
     void ProcessAppTmpPath();
     void UpdatePreinstallDB(
         const std::unordered_map<std::string, std::pair<std::vector<std::string>, bool>> &otaMultiProcessUpgradeMap);
@@ -929,6 +946,8 @@ private:
     bool ProcessIdleInfo();
     void ProcessDeleteResourceSlaveDb();
     void ProcessMigrateUninstallBundleResource();
+    void ProcessReconcileCacheForOTA();
+    static void InnerProcessReconcileCacheForOTA();
     static bool GetBundleNameAndUserIdFromPath(const std::string &path, std::vector<int32_t> &userIds,
         std::string &bundleName);
     void LoadPreInstallWhiteList();

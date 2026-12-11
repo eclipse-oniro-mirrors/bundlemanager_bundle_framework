@@ -42,6 +42,7 @@ public:
     bool DeleteData(const std::string &key);
     bool QueryData(const std::string &key, std::string &value);
     bool QueryAllData(std::map<std::string, std::string> &datas);
+    bool QueryAllData(std::map<std::string, std::string> &datas, bool allowEmpty);
 
     bool BatchInsert(int64_t &outInsertNum, const std::vector<NativeRdb::ValuesBucket> &valuesBuckets);
     bool UpdateData(const NativeRdb::ValuesBucket &valuesBucket,
@@ -68,6 +69,11 @@ public:
 
     void SendDbErrorEvent(const std::string &dbName, int32_t operationType, int32_t errorCode);
 
+    // only the integrity check corruption detail uses the HIGH_RISK_EVENT
+    // channel; every other db operation reports through SendDbErrorEvent
+    void SendDbHighRiskEvent(const std::string &dbName, int32_t operationType, int32_t errorCode,
+        const std::string &msg);
+
     void ReportRdbLostEvent(HighRiskOperationType operation, int32_t userId);
 
     bool ExecuteSql();
@@ -77,6 +83,8 @@ public:
     void CheckDbError();
 
 private:
+    bool ReadAllDataFromResultSet(const std::shared_ptr<NativeRdb::ResultSet> &resultSet,
+        std::map<std::string, std::string> &datas, bool allowEmpty);
     std::shared_ptr<NativeRdb::RdbStore> GetRdbStore(ErrCode &result);
     ErrCode GetRdbStoreFromNative();
     int32_t InsertWithRetry(std::shared_ptr<NativeRdb::RdbStore> rdbStore, int64_t &rowId,

@@ -19,6 +19,7 @@
 #include "bundle_user_info.h"
 #include "inner_bundle_clone_info.h"
 #include "inner_cli_sandbox_info.h"
+#include "ipc_group_info.h"
 #include "json_util.h"
 #include "plugin/plugin_bundle_info.h"
 
@@ -31,6 +32,7 @@ struct InnerBundleUserInfo {
     bool isBundleFirstLaunched = false;
 
     int32_t uid = Constants::INVALID_UID;
+    int32_t appUid = Constants::INVALID_UID;
     uint32_t accessTokenId = 0;
     uint64_t accessTokenIdEx = 0;
 
@@ -62,6 +64,10 @@ struct InnerBundleUserInfo {
 
     // use to record plugin that exist in current user
     std::unordered_set<std::string> installedPluginSet;
+
+    // ipcGroupId -> group identity (uid/gid) allocated for this user
+    std::unordered_map<std::string, IpcGroupInfo> ipcGroupInfos;
+
     BundleUserInfo bundleUserInfo;
 
     bool operator() (const InnerBundleUserInfo& info) const

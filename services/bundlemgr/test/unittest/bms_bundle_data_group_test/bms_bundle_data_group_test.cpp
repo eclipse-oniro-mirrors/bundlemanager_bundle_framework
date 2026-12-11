@@ -59,6 +59,7 @@ constexpr int32_t TEST_GROUP_INDEX_FORE = 4;
 const int32_t WAIT_TIME = 2;
 constexpr int32_t DATA_GROUP_INDEX_START = 1;
 constexpr int32_t DATA_GROUP_UID_OFFSET = 100000;
+constexpr int32_t DATA_GROUP_INDEX_MAX = 50000;
 // Legal data group uid encoding for userId=100, uniqueId=1:
 // userId * BASE_USER_RANGE(200000) + uniqueId + DATA_GROUP_UID_OFFSET.
 constexpr int32_t TEST_GROUP_UID = 20100001;
@@ -693,8 +694,8 @@ HWTEST_F(BmsBundleDataGroupTest, GenerateDataGroupUuidAndUid_0020, Function | Sm
         dataGroupInfo.gid = 0;
         dataGroupInfo.uuid = "";
         std::unordered_set<int32_t> uniqueIdSet;
-        // Fill all available IDs (from DATA_GROUP_INDEX_START to DATA_GROUP_UID_OFFSET - 1)
-        for (int32_t i = DATA_GROUP_INDEX_START; i < DATA_GROUP_UID_OFFSET; i++) {
+        // Fill all available IDs (from DATA_GROUP_INDEX_START to DATA_GROUP_INDEX_MAX - 1)
+        for (int32_t i = DATA_GROUP_INDEX_START; i < DATA_GROUP_INDEX_MAX; i++) {
             uniqueIdSet.insert(i);
         }
         dataMgr->GenerateDataGroupUuidAndUid(dataGroupInfo, USERID, uniqueIdSet);
@@ -3572,5 +3573,95 @@ HWTEST_F(BmsBundleDataGroupTest, UpdateBaseBundleInfoIntoOld_CompressedPreload_0
     newInfo.SetCompressedPreload(false);
     dataMgr->UpdateBaseBundleInfoIntoOld(newInfo, oldInfo);
     EXPECT_FALSE(oldInfo.IsCompressedPreload());
+}
+
+/**
+ * @tc.number: GetApplicationInfoAdaptClone_AppUid
+ * @tc.name: test appUid of GetApplicationInfoAdaptBundleClone
+ * @tc.desc: 1.the main form (appIndex 0) takes appUid from the main user record
+ *           2.the clone form (appIndex 1) takes appUid from the clone record
+ *           3.a missing clone appIndex keeps the default appUid sentinel
+ *           4.the dual-mode clone appIndex is rejected for a non dual-mode clone app
+ */
+HWTEST_F(BmsBundleDataGroupTest, GetApplicationInfoAdaptClone_AppUid, Function | SmallTest | Level1)
+{
+    InnerBundleInfo bundleInfo;
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.uid = 20020155;
+    innerBundleUserInfo.appUid = 20020155;
+    std::map<std::string, InnerBundleCloneInfo> cloneInfos;
+    InnerBundleCloneInfo innerBundleCloneInfo;
+    innerBundleCloneInfo.appIndex = 1;
+    innerBundleCloneInfo.uid = 12501;
+    innerBundleCloneInfo.appUid = 12500;
+    cloneInfos.insert(std::make_pair("1", innerBundleCloneInfo));
+    innerBundleUserInfo.cloneInfos = cloneInfos;
+    bundleInfo.innerBundleUserInfos_.insert(std::make_pair("_1", innerBundleUserInfo));
+
+    ApplicationInfo mainAppInfo;
+    auto ret = bundleInfo.GetApplicationInfoAdaptBundleClone(innerBundleUserInfo, 0, mainAppInfo);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(mainAppInfo.appUid, 20020155);
+    EXPECT_EQ(mainAppInfo.appUid, mainAppInfo.uid);
+
+    ApplicationInfo cloneAppInfo;
+    ret = bundleInfo.GetApplicationInfoAdaptBundleClone(innerBundleUserInfo, 1, cloneAppInfo);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(cloneAppInfo.appUid, 12500);
+
+    ApplicationInfo missedAppInfo;
+    ret = bundleInfo.GetApplicationInfoAdaptBundleClone(innerBundleUserInfo, 2, missedAppInfo);
+    EXPECT_EQ(ret, false);
+    EXPECT_EQ(missedAppInfo.appUid, Constants::INVALID_UID);
+
+    ApplicationInfo dualModeAppInfo;
+    ret = bundleInfo.GetApplicationInfoAdaptBundleClone(innerBundleUserInfo, 10000, dualModeAppInfo);
+    EXPECT_EQ(ret, false);
+    EXPECT_EQ(dualModeAppInfo.appUid, Constants::INVALID_UID);
+}
+
+/**
+ * @tc.number: GetBundleInfoAdaptClone_AppUid
+ * @tc.name: test appUid of GetBundleInfoAdaptBundleClone
+ * @tc.desc: 1.the main form (appIndex 0) takes appUid from the main user record
+ *           2.the clone form (appIndex 1) takes appUid from the clone record
+ *           3.a missing clone appIndex keeps the default appUid sentinel
+ *           4.the dual-mode clone appIndex is rejected for a non dual-mode clone app
+ */
+HWTEST_F(BmsBundleDataGroupTest, GetBundleInfoAdaptClone_AppUid, Function | SmallTest | Level1)
+{
+    InnerBundleInfo bundleInfo;
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.uid = 20020155;
+    innerBundleUserInfo.appUid = 20020155;
+    std::map<std::string, InnerBundleCloneInfo> cloneInfos;
+    InnerBundleCloneInfo innerBundleCloneInfo;
+    innerBundleCloneInfo.appIndex = 1;
+    innerBundleCloneInfo.uid = 12501;
+    innerBundleCloneInfo.appUid = 12500;
+    cloneInfos.insert(std::make_pair("1", innerBundleCloneInfo));
+    innerBundleUserInfo.cloneInfos = cloneInfos;
+    bundleInfo.innerBundleUserInfos_.insert(std::make_pair("_1", innerBundleUserInfo));
+
+    BundleInfo mainBundleInfo;
+    auto ret = bundleInfo.GetBundleInfoAdaptBundleClone(innerBundleUserInfo, 0, mainBundleInfo);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(mainBundleInfo.appUid, 20020155);
+    EXPECT_EQ(mainBundleInfo.appUid, mainBundleInfo.uid);
+
+    BundleInfo cloneBundleInfo;
+    ret = bundleInfo.GetBundleInfoAdaptBundleClone(innerBundleUserInfo, 1, cloneBundleInfo);
+    EXPECT_EQ(ret, true);
+    EXPECT_EQ(cloneBundleInfo.appUid, 12500);
+
+    BundleInfo missedBundleInfo;
+    ret = bundleInfo.GetBundleInfoAdaptBundleClone(innerBundleUserInfo, 2, missedBundleInfo);
+    EXPECT_EQ(ret, false);
+    EXPECT_EQ(missedBundleInfo.appUid, Constants::INVALID_UID);
+
+    BundleInfo dualModeBundleInfo;
+    ret = bundleInfo.GetBundleInfoAdaptBundleClone(innerBundleUserInfo, 10000, dualModeBundleInfo);
+    EXPECT_EQ(ret, false);
+    EXPECT_EQ(dualModeBundleInfo.appUid, Constants::INVALID_UID);
 }
 } // OHOS

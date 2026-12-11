@@ -17,6 +17,7 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <memory>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -564,16 +565,17 @@ ErrCode BundleInstallerProxy::WriteFile(const std::string &path, int32_t outputF
     }
 
     size_t buffer = 524288; // 0.5M
-    size_t transferCount = 0;
+    uint64_t transferCount = 0;
     ssize_t singleTransfer = 0;
     errno = 0;
     while ((singleTransfer = sendfile(outputFd, inputFd, nullptr, buffer)) > 0) {
-        transferCount += static_cast<size_t>(singleTransfer);
+        transferCount += static_cast<uint64_t>(singleTransfer);
     }
 
-    if (singleTransfer == -1 || transferCount != static_cast<size_t>(sourceStat.st_size)) {
-        LOG_E(BMS_TAG_INSTALLER, "errno: %{public}d, singleTransfer: %{public}zd, send count: %{public}zu, "
-            "file size: %{public}zu", errno, singleTransfer, transferCount, static_cast<size_t>(sourceStat.st_size));
+    if (singleTransfer == -1 || transferCount != static_cast<uint64_t>(sourceStat.st_size)) {
+        LOG_E(BMS_TAG_INSTALLER, "errno: %{public}d, singleTransfer: %{public}zd, send count: %{public}llu, "
+            "file size: %{public}llu", errno, singleTransfer, static_cast<unsigned long long>(transferCount),
+            static_cast<unsigned long long>(sourceStat.st_size));
         fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLER_TAG);
         return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
     }
@@ -718,12 +720,10 @@ ErrCode BundleInstallerProxy::CopySignatureFileToService(sptr<IBundleStreamInsta
         std::string realPath;
         if (param.first.empty() || !BundleFileUtil::CheckFilePath(param.second, realPath)) {
             LOG_E(BMS_TAG_INSTALLER, "CheckFilePath signature file dir %{public}s failed", param.second.c_str());
-            DestoryBundleStreamInstaller(streamInstaller->GetInstallerId());
             return ERR_BUNDLEMANAGER_INSTALL_CODE_SIGNATURE_FILE_IS_INVALID;
         }
         ErrCode res = WriteSignatureFileToStream(streamInstaller, realPath, param.first);
         if (res != ERR_OK) {
-            DestoryBundleStreamInstaller(streamInstaller->GetInstallerId());
             LOG_E(BMS_TAG_INSTALLER, "WriteSignatureFileToStream failed due to %{public}d", res);
             return ERR_BUNDLEMANAGER_INSTALL_CODE_SIGNATURE_FILE_IS_INVALID;
         }
@@ -1096,6 +1096,36 @@ ErrCode BundleInstallerProxy::InstallExisted(const std::string &bundleName, int3
     return reply.ReadInt32();
 }
 
+ErrCode BundleInstallerProxy::InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        LOG_E(BMS_TAG_INSTALLER, "failed to write descriptor");
+        return ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR;
+    }
+    if (!data.WriteString16(Str8ToStr16(bundleName))) {
+        LOG_E(BMS_TAG_INSTALLER, "failed to write bundleName");
+        return ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "failed to write userId");
+        return ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR;
+    }
+
+    auto ret = SendInstallRequest(
+        BundleInstallerInterfaceCode::INSTALL_EXISTED_BUNDLE_BY_BUNDLE_NAME, data, reply, option);
+    if (!ret) {
+        LOG_E(BMS_TAG_INSTALLER, "installExistedBundleByBundleName failed due to send request fail");
+        return ERR_APPEXECFWK_INSTALL_EXISTED_WRITE_PARCEL_ERROR;
+    }
+
+    return reply.ReadInt32();
+}
+
 ErrCode BundleInstallerProxy::UninstallEnterpriseReSignatureCert(const std::string &certificateAlias, int32_t userId)
 {
     LOG_I(BMS_TAG_INSTALLER, "delete enterprise re sign cert -c:%{public}s, -u:%{public}d",
@@ -1172,6 +1202,56 @@ ErrCode BundleInstallerProxy::GetEnterpriseReSignatureCert(int32_t userId, std::
         return ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR;
     }
     LOG_I(BMS_TAG_INSTALLER, "get sign cert size: %{public}zu", certificateAlias.size());
+    return ERR_OK;
+}
+
+ErrCode BundleInstallerProxy::GetEnterpriseReSignatureCertInfo(
+    int32_t userId, std::vector<EnterpriseCertInfo> &certInfos)
+{
+    LOG_I(BMS_TAG_INSTALLER, "get ReSignature Certificate Info -u:%{public}d", userId);
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+
+    if (userId < Constants::START_USERID) {
+        LOG_E(BMS_TAG_INSTALLER, "param error -u:%{public}d", userId);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_PARAM_ERROR;
+    }
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        LOG_E(BMS_TAG_INSTALLER, "failed to write descriptor");
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        LOG_E(BMS_TAG_INSTALLER, "failed to write userId");
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_WRITE_PARCEL_ERROR;
+    }
+
+    auto ret = SendInstallRequestWithErrCode(
+        BundleInstallerInterfaceCode::GET_ENTERPRISE_RE_SIGNATURE_CERT_INFO, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "get sign cert info failed due to send request fail, errCode: %{public}d", ret);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_SEND_REQUEST_ERROR;
+    }
+    ErrCode result = reply.ReadInt32();
+    if (result != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "Reply err : %{public}d", result);
+        return result;
+    }
+    int32_t certInfoSize = reply.ReadInt32();
+    if (certInfoSize < 0 || certInfoSize > Constants::MAX_ENTERPRISE_RESIGN_CERT_NUM) {
+        LOG_E(BMS_TAG_INSTALLER, "invalid cert info size: %{public}d", certInfoSize);
+        return ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR;
+    }
+    for (int32_t i = 0; i < certInfoSize; i++) {
+        std::unique_ptr<EnterpriseCertInfo> certInfo(reply.ReadParcelable<EnterpriseCertInfo>());
+        if (certInfo == nullptr) {
+            LOG_E(BMS_TAG_INSTALLER, "read cert info failed, index: %{public}d", i);
+            return ERR_APPEXECFWK_ENTERPRISE_CERT_READ_PARCEL_ERROR;
+        }
+        certInfos.emplace_back(std::move(*certInfo));
+    }
+    LOG_I(BMS_TAG_INSTALLER, "get ReSignature Certificate Info size: %{public}zu", certInfos.size());
     return ERR_OK;
 }
 

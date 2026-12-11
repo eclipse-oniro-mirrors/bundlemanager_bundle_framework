@@ -6067,6 +6067,22 @@ HWTEST_F(BmsBundleQuickFixTest, QuickFixManagerHostImpl_IsFileNameValid_0100, Fu
 }
 
 /**
+ * @tc.number: QuickFixManagerHostImpl_IsFileNameValid_0200
+ * Function: IsFileNameValid
+ * @tc.name: test IsFileNameValid with embedded null byte
+ * @tc.desc: File name with embedded null byte should return false
+ */
+HWTEST_F(BmsBundleQuickFixTest, QuickFixManagerHostImpl_IsFileNameValid_0200, Function | SmallTest | Level0)
+{
+    QuickFixManagerHostImpl hostImpl;
+    std::string fileNameWithNull = "hello.hqf";
+    fileNameWithNull.push_back('\0');
+    fileNameWithNull += "evil.hqf";
+    EXPECT_FALSE(hostImpl.IsFileNameValid(fileNameWithNull));
+    EXPECT_TRUE(hostImpl.IsFileNameValid("normal.hqf"));
+}
+
+/**
  * @tc.number: QuickFixManagerHostImpl_CopyHqfToSecurityDir_0100
  * Function: CopyHqfToSecurityDir
  * @tc.name: test CopyHqfToSecurityDir with relative path

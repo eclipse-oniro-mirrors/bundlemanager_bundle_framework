@@ -25,9 +25,19 @@
 #include "appexecfwk_errors.h"
 #include "application_info.h"
 #include "nlohmann/json.hpp"
+#ifdef GLOBAL_RESMGR_ENABLE
+#include "res_common.h"
+#endif
 
 namespace OHOS {
 namespace AppExecFwk {
+enum class PackageCheckMode : uint8_t {
+    INSTALL,
+    ARCHIVE_QUERY,
+    PREINSTALL,
+    LEGACY_INSTALL
+};
+
 enum class DirType : uint8_t {
     STREAM_INSTALL_DIR = 0,
     QUICK_FIX_DIR = 1,
@@ -49,14 +59,16 @@ public:
      * @param bundlePath Indicates the HAP file path.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckFilePath(const std::string &bundlePath, std::string &realPath);
+    static ErrCode CheckFilePath(const std::string &bundlePath, std::string &realPath,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether an array of files are valid HAP files.
      * @param bundlePaths Indicates the HAP file paths.
      * @param realPaths Indicates the real paths of HAP files.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths);
+    static ErrCode CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+        bool rejectOversized = false, PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file is the specific type file.
      * @param fileName Indicates the file path.
@@ -70,7 +82,8 @@ public:
      * @param realPath Indicates the real path of APP file.
      * @return Returns ERR_OK if the file checked successfully; returns error code otherwise.
      */
-    static ErrCode CheckAppFilePath(const std::string &appPath, std::string &realPath);
+    static ErrCode CheckAppFilePath(const std::string &appPath, std::string &realPath,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief Check whether a file name is valid.
      * @param fileName Indicates the file path.
@@ -96,6 +109,11 @@ public:
      * @return Returns true if the file size checked successfully; returns false otherwise.
      */
     static bool CheckSystemSize(const std::string &bundlePath, const std::string &diskPath);
+    static bool CheckLargeInstallSpace(int64_t packageSize);
+    static ErrCode GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize);
+    static ErrCode AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize);
+    static bool IsLargeInstallPackage(int64_t packageSize);
+    static ErrCode CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths);
 
     static bool CheckSystemFreeSize(const std::string &path, int64_t size);
 
@@ -113,7 +131,8 @@ public:
      * @return Returns ERR_OK if the hap path obtained successfully; returns errcode otherwise.
      */
     static ErrCode GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-        std::vector<std::string>& hapFileList);
+        std::vector<std::string>& hapFileList, bool rejectOversized = false,
+        PackageCheckMode mode = PackageCheckMode::INSTALL);
     /**
      * @brief to obtain the current time.
      * @return Returns current time.
@@ -254,10 +273,26 @@ public:
     static std::string CopyFileToSecurityDir(const std::string &filePath, const DirType &dirType,
         std::vector<std::string> &toDeletePaths, bool rename = false);
     static std::string GetAppInstallPrefix(const std::string &bundleName, bool rename);
+    /**
+     * @brief Build the code path of a user-isolate installed bundle:
+     *        /data/app/el1/bundle/public/<userId>/<bundleName>.
+     *        All user-isolate path joins (install, rollback, exception recovery, uninstall)
+     *        go through this helper; shared-layer paths keep the existing joins.
+     * @param userId Indicates the record owner user id (> 0; DEFAULT_USERID(0) keeps the
+     *               shared layout per the FR-24 0-user exemption and never builds here).
+     * @param bundleName Indicates the bundle name.
+     * @return Returns the code path; returns an empty string for invalid segments so
+     *         callers never operate on a half-built path.
+     */
+    static std::string GetUserBundleCodePath(int32_t userId, const std::string &bundleName);
     static void RestoreAppInstallHaps();
     static void RestoreHaps(const std::string &sourcePath, const std::string &bundleName, const std::string &userId);
     static void DeleteTempDirs(const std::vector<std::string> &tempDirs);
     static std::string ExtractGroupIdByDevelopId(const std::string &developerId);
+    // ipcGroupId format matches dataGroupId: non-empty teamId + exactly 4 decimal digits, <= 1024.
+    static bool IsValidIpcGroupId(const std::string &ipcGroupId);
+    // Insert when format-valid and under MAX_IPC_GROUP_IDS_COUNT; duplicates are allowed no-ops.
+    static bool TryAddIpcGroupId(std::unordered_set<std::string> &groupIds, const std::string &ipcGroupId);
     static std::string ToString(const std::vector<std::string> &vector);
     static std::string GetNoDisablingConfigPath();
     static uint32_t ExtractNumberFromString(nlohmann::json &jsonObject, const std::string &key);
@@ -286,11 +321,37 @@ public:
      */
     static bool DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
         std::vector<std::string> &filePaths,
-        const std::vector<std::string> &filterSuffixes = {});
+        const std::vector<std::string> &filterSuffixes = {}, PackageCheckMode mode = PackageCheckMode::INSTALL,
+        ErrCode *sizeError = nullptr);
     static std::vector<std::string> GetPathsToSetContext(const std::string &bundleName,
         int32_t userId, int32_t appIndex);
     static bool IsExecutableBinaryFile(const std::string &filePath);
     static bool IsVmEnabled();
+#ifdef GLOBAL_RESMGR_ENABLE
+    /**
+     * @brief Get the device type of the CURRENT device for resource
+     *        configuration: reads the const.product.devicetype system
+     *        parameter once per process and maps it to the resource manager
+     *        DeviceType enum. Lives in BundleUtil (not the resource config
+     *        class) so that minimal targets compiling only bundle_data_mgr
+     *        link it without pulling the bundle_resource source set. A
+     *        NON-system ResourceManager never self-fills the device type, so
+     *        every BMS-created manager must set it on the ResConfig before
+     *        UpdateResConfig — device-qualified resources otherwise match
+     *        against DEVICE_NOT_SET.
+     * @return Returns the mapped DeviceType, or DEVICE_NOT_SET for an
+     *         unrecognized parameter value (no fake type is reported).
+     */
+    static Global::Resource::DeviceType GetDeviceType();
+
+    /**
+     * @brief Map a device-type string (the const.product.devicetype value) to
+     *        the resource manager DeviceType enum, through the resmgr-exported
+     *        res_common.h string constants (kept in sync with the resmgr's
+     *        internal ParseDeviceTypeStr). Pure function for testability.
+     */
+    static Global::Resource::DeviceType ConvertDeviceTypeStr(const std::string &deviceTypeStr);
+#endif
 private:
     static std::mutex g_mutex;
     static std::recursive_mutex configXmlMutex_;

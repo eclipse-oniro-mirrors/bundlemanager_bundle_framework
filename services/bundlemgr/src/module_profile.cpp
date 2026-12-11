@@ -15,7 +15,9 @@
 
 #include "module_profile.h"
 
+#include <set>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "app_log_tag_wrapper.h"
@@ -43,6 +45,11 @@ const std::unordered_set<std::string> MODULE_TYPE_SET = {
 const std::unordered_set<std::string> VIRTUAL_MACHINE_SET = {
     "ark",
     "default"
+};
+
+const std::unordered_map<std::string, PermissionControlMode> PERMISSION_CONTROL_MODE_MAP = {
+    {"independent", PermissionControlMode::INDEPENDENT},
+    {"inheritParentProcess", PermissionControlMode::INHERIT_PARENT_PROCESS},
 };
 
 constexpr const char* BACKGROUND_MODES_MAP_KEY[] = {
@@ -185,6 +192,16 @@ struct HnpPackage {
 
 struct ExecutableBinaryPath {
     std::string path;
+    std::string permissionControlMode;
+};
+
+struct LaunchService {
+    std::string name;
+    std::string binaryPath;
+    bool runAtLoad = false;
+    bool keepAlive = false;
+    bool provideIpcService = false;
+    std::string type = LAUNCH_SERVICE_TYPE_DAEMON;
 };
 
 struct Ability {
@@ -294,8 +311,10 @@ struct App {
     bool ubsanEnabled = false;
     bool cloudFileSyncEnabled = false;
     bool cloudStructuredDataSyncEnabled = false;
+    bool keepDataOnUninstall = false;
     bool profileable = false;
     bool allowAutoControlIntent = false;
+    bool sharedUID = false;
     uint32_t iconId = 0;
     uint32_t labelId = 0;
     uint32_t descriptionId = 0;
@@ -332,12 +351,14 @@ struct App {
     std::vector<std::string> assetAccessGroups;
     std::string startMode = Profile::START_MODE_MAIN_TASK;
     std::vector<std::string> allowListenBundleChangedEvent;
+    std::vector<std::string> nativeChildProcessPreloadSoList;
 };
 
 struct Module {
     bool deliveryWithInstall = false;
     bool installationFree = false;
     bool isLibIsolated = false;
+    bool alternateModule = false;
     bool compressNativeLibs = true;
     bool isSoStoredCompressed = false;
     bool extractNativeLibs = true;
@@ -387,6 +408,7 @@ struct Module {
     std::string formExtensionModule;
     std::string formWidgetModule;
     std::vector<ExecutableBinaryPath> executableBinaryPaths;
+    std::vector<LaunchService> launchServices;
 };
 
 struct ModuleJson {
@@ -486,6 +508,54 @@ void from_json(const nlohmann::json &jsonObject, ExecutableBinaryPath &executabl
         jsonObjectEnd,
         EXECUTABLE_BINARY_PATH,
         executableBinaryPath.path,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        EXECUTABLE_BINARY_PERMISSION_CONTROL_MODE,
+        executableBinaryPath.permissionControlMode,
+        false,
+        g_parseResult);
+}
+
+void from_json(const nlohmann::json &jsonObject, LaunchService &launchService)
+{
+    APP_LOGD("read launchService tag from module.json");
+    const auto &jsonObjectEnd = jsonObject.end();
+    BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_NAME,
+        launchService.name,
+        true,
+        g_parseResult);
+    BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_BINARY_PATH,
+        launchService.binaryPath,
+        true,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_RUN_AT_LOAD,
+        launchService.runAtLoad,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_KEEP_ALIVE,
+        launchService.keepAlive,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_PROVIDE_IPC_SERVICE,
+        launchService.provideIpcService,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_TYPE,
+        launchService.type,
         false,
         g_parseResult);
 }
@@ -1147,6 +1217,47 @@ void from_json(const nlohmann::json &jsonObject, MultiAppMode &multiAppMode)
         ArrayType::NOT_ARRAY);
 }
 
+void CheckNativeChildProcessPreloadSoListSize(const nlohmann::json &jsonObject,
+    const nlohmann::detail::iter_impl<const nlohmann::json> &jsonObjectEnd)
+{
+    if (g_parseResult != ERR_OK) {
+        return;
+    }
+    auto iter = jsonObject.find(APP_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST);
+    if (iter == jsonObjectEnd || !iter->is_array()) {
+        return;
+    }
+    if (iter->empty() || iter->size() > MAX_NATIVE_CHILD_PROCESS_PRELOAD_SO_COUNT) {
+        APP_LOGE_NOFUNC("nativeChildProcessPreloadSoList count %{public}zu is invalid", iter->size());
+        g_parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_SIZE_CHECK_ERROR;
+        return;
+    }
+    std::unordered_set<std::string> preloadSoNames;
+    for (const auto &soName : *iter) {
+        if (!soName.is_string()) {
+            APP_LOGE_NOFUNC("nativeChildProcessPreloadSoList name type is invalid");
+            g_parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+            return;
+        }
+        const std::string &name = soName.get<std::string>();
+        if (name.size() > MAX_NATIVE_CHILD_PROCESS_PRELOAD_SO_NAME_LENGTH) {
+            APP_LOGE_NOFUNC("nativeChildProcessPreloadSoList name length is invalid");
+            g_parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_SIZE_CHECK_ERROR;
+            return;
+        }
+        if (name.find(ServiceConstants::RELATIVE_PATH) != std::string::npos) {
+            APP_LOGE_NOFUNC("nativeChildProcessPreloadSoList name is invalid due to path traversal");
+            g_parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_CHECK_ERROR;
+            return;
+        }
+        if (!preloadSoNames.insert(name).second) {
+            APP_LOGE_NOFUNC("nativeChildProcessPreloadSoList name is duplicated");
+            g_parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_CHECK_ERROR;
+            return;
+        }
+    }
+}
+
 void from_json(const nlohmann::json &jsonObject, App &app)
 {
     APP_LOGD("read app tag from module.json");
@@ -1542,6 +1653,12 @@ void from_json(const nlohmann::json &jsonObject, App &app)
         g_parseResult);
     BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
         jsonObjectEnd,
+        APP_KEEP_DATA_ON_UNINSTALL,
+        app.keepDataOnUninstall,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
         APP_UBSAN_ENABLED,
         app.ubsanEnabled,
         false,
@@ -1592,6 +1709,12 @@ void from_json(const nlohmann::json &jsonObject, App &app)
         app.allowAutoControlIntent,
         false,
         g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        APP_SHARED_UID,
+        app.sharedUID,
+        false,
+        g_parseResult);
     GetValueIfFindKey<std::vector<std::string>>(jsonObject,
         jsonObjectEnd,
         APP_ALLOW_LISTEN_BUNDLE_CHANGED_EVENT,
@@ -1600,6 +1723,15 @@ void from_json(const nlohmann::json &jsonObject, App &app)
         false,
         g_parseResult,
         ArrayType::STRING);
+    GetValueIfFindKey<std::vector<std::string>>(jsonObject,
+        jsonObjectEnd,
+        APP_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST,
+        app.nativeChildProcessPreloadSoList,
+        JsonType::ARRAY,
+        false,
+        g_parseResult,
+        ArrayType::STRING);
+    CheckNativeChildProcessPreloadSoListSize(jsonObject, jsonObjectEnd);
 }
 
 void from_json(const nlohmann::json &jsonObject, Module &module)
@@ -1798,6 +1930,8 @@ void from_json(const nlohmann::json &jsonObject, Module &module)
         module.compileMode,
         false,
         g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject, jsonObjectEnd,
+        MODULE_ALTERNATE_MODULE, module.alternateModule, false, g_parseResult);
     BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
         jsonObjectEnd,
         MODULE_IS_LIB_ISOLATED,
@@ -1978,6 +2112,14 @@ void from_json(const nlohmann::json &jsonObject, Module &module)
         false,
         g_parseResult,
         ArrayType::OBJECT);
+    GetValueIfFindKey<std::vector<LaunchService>>(jsonObject,
+        jsonObjectEnd,
+        MODULE_LAUNCH_SERVICES,
+        module.launchServices,
+        JsonType::ARRAY,
+        false,
+        g_parseResult,
+        ArrayType::OBJECT);
 }
 
 void from_json(const nlohmann::json &jsonObject, ModuleJson &moduleJson)
@@ -2031,13 +2173,41 @@ void GetHnpPackage(std::vector<HnpPackage> &hnpPackage, const std::vector<Profil
     }
 }
 
+PermissionControlMode GetPermissionControlMode(const std::string &permissionControlMode)
+{
+    auto modeInfo = Profile::PERMISSION_CONTROL_MODE_MAP.find(permissionControlMode);
+    if (modeInfo != Profile::PERMISSION_CONTROL_MODE_MAP.end()) {
+        return modeInfo->second;
+    }
+    return PermissionControlMode::INDEPENDENT;
+}
+
 void GetExecutableBinaryPath(std::vector<ExecutableBinaryPath> &executableBinaryPath,
     const std::vector<Profile::ExecutableBinaryPath> &profileExecutableBinaryPath)
 {
     for (const Profile::ExecutableBinaryPath &item : profileExecutableBinaryPath) {
         ExecutableBinaryPath tmpExecutableBinaryPath;
         tmpExecutableBinaryPath.path = item.path;
+        tmpExecutableBinaryPath.permissionControlMode = GetPermissionControlMode(item.permissionControlMode);
         executableBinaryPath.emplace_back(tmpExecutableBinaryPath);
+    }
+}
+
+void GetLaunchService(std::vector<LaunchService> &launchService,
+    const std::vector<Profile::LaunchService> &profileLaunchService)
+{
+    for (const Profile::LaunchService &item : profileLaunchService) {
+        LaunchService tmpLaunchService;
+        tmpLaunchService.name = item.name;
+        tmpLaunchService.binaryPath = item.binaryPath;
+        tmpLaunchService.runAtLoad = item.runAtLoad;
+        tmpLaunchService.keepAlive = item.keepAlive;
+        tmpLaunchService.provideIpcService = item.provideIpcService;
+        if (!LaunchServiceTypeFromString(item.type, tmpLaunchService.type)) {
+            APP_LOGE("invalid launch service type: %{public}s", item.type.c_str());
+            continue;
+        }
+        launchService.emplace_back(tmpLaunchService);
     }
 }
 
@@ -2140,9 +2310,41 @@ bool ParserNativeSo(
     APP_LOGD("abi list : %{public}s, isDefault : %{public}d", abis.c_str(), isDefault);
     std::string cpuAbi;
     std::string soRelativePath;
+    bool isLibIsolated = moduleJson.module.isLibIsolated;
+    // A fully deduped (stripped) hap carries no libs/ entry but dedupfiles.json
+    // still declares the so files: probe the manifest abi set (loose by purpose;
+    // ParseDedupFiles stays the fail-closed gate)
+    std::set<std::string> dedupAbis;
+    bundleExtractor.GetDedupSoAbiPrefixes(dedupAbis);
     bool soExist = bundleExtractor.IsDirExist(ServiceConstants::LIBS);
     if (!soExist) {
         APP_LOGD("so not exist");
+        if (!dedupAbis.empty()) {
+            // stripped form: walk the abi candidates in the so-exist order, with
+            // the manifest abi set in place of the zip dir entries
+            std::vector<std::string> dedupAbiCandidates;
+            if (isDefault) {
+                if (isSystemLib64Exist) {
+                    dedupAbiCandidates.push_back(ServiceConstants::ARM64_V8A);
+                } else {
+                    dedupAbiCandidates.push_back(ServiceConstants::ARM_EABI_V7A);
+                    dedupAbiCandidates.push_back(ServiceConstants::ARM_EABI);
+                }
+            } else {
+                dedupAbiCandidates = abiList;
+            }
+            for (const auto &abi : dedupAbiCandidates) {
+                if (ServiceConstants::ABI_MAP.find(abi) != ServiceConstants::ABI_MAP.end() &&
+                    dedupAbis.count(abi) > 0) {
+                    cpuAbi = abi;
+                    soRelativePath = ServiceConstants::LIBS + ServiceConstants::ABI_MAP.at(abi);
+                    UpdateNativeSoAttrs(cpuAbi, soRelativePath, isLibIsolated, innerBundleInfo);
+                    return true;
+                }
+            }
+        }
+        // no derivation hit: keep the existing empty-path behavior; the dedup
+        // helper fails closed later when the manifest is not empty
         if (isDefault) {
             cpuAbi = isSystemLib64Exist ? ServiceConstants::ARM64_V8A : ServiceConstants::ARM_EABI_V7A;
             UpdateNativeSoAttrs(cpuAbi, soRelativePath, false, innerBundleInfo);
@@ -2161,10 +2363,10 @@ bool ParserNativeSo(
     }
 
     APP_LOGD("so exist");
-    bool isLibIsolated = moduleJson.module.isLibIsolated;
     if (isDefault) {
         if (isSystemLib64Exist) {
-            if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM64_V8A)) {
+            if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM64_V8A) ||
+                dedupAbis.count(ServiceConstants::ARM64_V8A) > 0) {
                 cpuAbi = ServiceConstants::ARM64_V8A;
                 soRelativePath = ServiceConstants::LIBS + ServiceConstants::ABI_MAP.at(ServiceConstants::ARM64_V8A);
                 UpdateNativeSoAttrs(cpuAbi, soRelativePath, isLibIsolated, innerBundleInfo);
@@ -2174,14 +2376,16 @@ bool ParserNativeSo(
             return false;
         }
 
-        if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM_EABI_V7A)) {
+        if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM_EABI_V7A) ||
+            dedupAbis.count(ServiceConstants::ARM_EABI_V7A) > 0) {
             cpuAbi = ServiceConstants::ARM_EABI_V7A;
             soRelativePath = ServiceConstants::LIBS + ServiceConstants::ABI_MAP.at(ServiceConstants::ARM_EABI_V7A);
             UpdateNativeSoAttrs(cpuAbi, soRelativePath, isLibIsolated, innerBundleInfo);
             return true;
         }
 
-        if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM_EABI)) {
+        if (bundleExtractor.IsDirExist(std::string(ServiceConstants::LIBS) + ServiceConstants::ARM_EABI) ||
+            dedupAbis.count(ServiceConstants::ARM_EABI) > 0) {
             cpuAbi = ServiceConstants::ARM_EABI;
             soRelativePath = ServiceConstants::LIBS + ServiceConstants::ABI_MAP.at(ServiceConstants::ARM_EABI);
             UpdateNativeSoAttrs(cpuAbi, soRelativePath, isLibIsolated, innerBundleInfo);
@@ -2195,7 +2399,7 @@ bool ParserNativeSo(
         std::string libsPath;
         libsPath.append(ServiceConstants::LIBS).append(abi).append(ServiceConstants::PATH_SEPARATOR);
         if (ServiceConstants::ABI_MAP.find(abi) != ServiceConstants::ABI_MAP.end() &&
-            bundleExtractor.IsDirExist(libsPath)) {
+            (bundleExtractor.IsDirExist(libsPath) || dedupAbis.count(abi) > 0)) {
             cpuAbi = abi;
             soRelativePath = ServiceConstants::LIBS + ServiceConstants::ABI_MAP.at(abi);
             UpdateNativeSoAttrs(cpuAbi, soRelativePath, isLibIsolated, innerBundleInfo);
@@ -2551,6 +2755,7 @@ bool ToApplicationInfo(
     applicationInfo.asanEnabled = app.asanEnabled;
     applicationInfo.profileable = app.profileable;
     applicationInfo.allowAutoControlIntent = app.allowAutoControlIntent;
+    applicationInfo.sharedUID = app.sharedUID;
     if (app.bundleType == Profile::BUNDLE_TYPE_ATOMIC_SERVICE) {
         applicationInfo.bundleType = BundleType::ATOMIC_SERVICE;
     }
@@ -2637,7 +2842,9 @@ bool ToApplicationInfo(
     }
     applicationInfo.cloudFileSyncEnabled = app.cloudFileSyncEnabled;
     applicationInfo.cloudStructuredDataSyncEnabled = app.cloudStructuredDataSyncEnabled;
+    applicationInfo.keepDataOnUninstall = app.keepDataOnUninstall;
     applicationInfo.allowListenBundleChangedEvent = app.allowListenBundleChangedEvent;
+    applicationInfo.nativeChildProcessPreloadSoList = app.nativeChildProcessPreloadSoList;
     return true;
 }
 
@@ -2942,6 +3149,7 @@ bool ToInnerModuleInfo(
     innerModuleInfo.isModuleJson = true;
     innerModuleInfo.isStageBasedModel = true;
     innerModuleInfo.isLibIsolated = moduleJson.module.isLibIsolated;
+    innerModuleInfo.alternateModule = moduleJson.module.alternateModule;
     innerModuleInfo.targetModuleName = moduleJson.module.targetModule;
     if (overlayMsg.type != NON_OVERLAY_TYPE && !overlayMsg.isModulePriorityExisted) {
         innerModuleInfo.targetPriority = ServiceConstants::OVERLAY_MINIMUM_PRIORITY;
@@ -2972,6 +3180,9 @@ bool ToInnerModuleInfo(
 
     // Convert Profile::ExecutableBinaryPath to AppExecFwk::ExecutableBinaryPath
     GetExecutableBinaryPath(innerModuleInfo.executableBinaryPaths, moduleJson.module.executableBinaryPaths);
+
+    // Convert Profile::LaunchService to AppExecFwk::LaunchService
+    GetLaunchService(innerModuleInfo.launchServices, moduleJson.module.launchServices);
 
     innerModuleInfo.routerMap = moduleJson.module.routerMap;
     // abilities and fileContextMenu store in InnerBundleInfo
@@ -3324,6 +3535,11 @@ ErrCode ModuleProfile::TransformTo(
     }
     if (!ToInnerBundleInfo(
         moduleJson, bundleExtractor, overlayMsg, innerBundleInfo)) {
+        return ERR_APPEXECFWK_PARSE_PROFILE_PROP_CHECK_ERROR;
+    }
+    if (moduleJson.module.alternateModule && (innerBundleInfo.GetApplicationBundleType() != BundleType::SHARED ||
+        moduleJson.module.type != Profile::MODULE_TYPE_SHARED)) {
+        APP_LOGE("alternateModule is only supported by cross-app shared bundles");
         return ERR_APPEXECFWK_PARSE_PROFILE_PROP_CHECK_ERROR;
     }
     if (!ParserAtomicConfig(jsonObject, innerBundleInfo)) {

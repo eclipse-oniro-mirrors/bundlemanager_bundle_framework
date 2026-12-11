@@ -18,9 +18,7 @@
 
 #include <atomic>
 #include <chrono>
-#include <map>
 #include <mutex>
-#include <tuple>
 #include "bundle_cache_mgr.h"
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
 #include "bundle_connect_ability_mgr.h"
@@ -28,7 +26,6 @@
 #include "bundle_common_event_mgr.h"
 #include "bundle_data_mgr.h"
 #include "bundle_mgr_host.h"
-#include "bundle_stats_callback_interface.h"
 #include "event_report.h"
 #include "inner_bundle_user_info.h"
 #include "resource_info.h"
@@ -870,6 +867,27 @@ public:
     ErrCode QueryShortcutInfosFromExtension(const std::string &bundleName, int32_t userId,
         std::vector<ShortcutInfo> &shortcutInfos);
     /**
+     * @brief Obtains all desktop shortcut infos from the BMS extension.
+     * @param userId Indicates the user ID.
+     * @param shortcutInfos List of ShortcutInfo objects if obtained.
+     * @return Returns errCode of result.
+     */
+    ErrCode GetAllDesktopShortcutInfoFromExtension(int32_t userId, std::vector<ShortcutInfo> &shortcutInfos);
+    /**
+     * @brief Adds a desktop shortcut info through the BMS extension.
+     * @param shortcutInfo Indicates the shortcut info to be added.
+     * @param userId Indicates the user ID.
+     * @return Returns errCode of result.
+     */
+    ErrCode AddDesktopShortcutInfoFromExtension(const ShortcutInfo &shortcutInfo, int32_t userId);
+    /**
+     * @brief Deletes a desktop shortcut info through the BMS extension.
+     * @param shortcutInfo Indicates the shortcut info to be deleted.
+     * @param userId Indicates the user ID.
+     * @return Returns errCode of result.
+     */
+    ErrCode DeleteDesktopShortcutInfoFromExtension(const ShortcutInfo &shortcutInfo, int32_t userId);
+    /**
      * @brief Obtains the ShortcutInfo objects provided by a specified application on the device.
      * @param bundleName Indicates the bundle name of the application.
      * @param shortcutInfos List of ShortcutInfo objects if obtained.
@@ -1074,9 +1092,6 @@ public:
     virtual bool GetBundleStats(const std::string &bundleName, int32_t userId,
         std::vector<int64_t> &bundleStats, int32_t appIndex = 0, uint32_t statFlag = 0) override;
 
-    virtual ErrCode GetBundleStatsAsync(const std::string &bundleName, int32_t userId, int32_t appIndex,
-        uint32_t statFlag, const sptr<IBundleStatsCallback> &callback) override;
-
     virtual ErrCode GetTopNLargestItemsInAppDataDir(const std::string &bundleName, const int32_t appIndex,
         const int32_t userId, const sptr<IGetLargestItemsCallback> getLargestItemsCallback) override;
 
@@ -1087,6 +1102,14 @@ public:
 
     virtual ErrCode GetBundleInodeCount(const std::string &bundleName, int32_t appIndex, int32_t userId,
         uint64_t &inodeCount) override;
+
+    bool VerifyInodeCountPermission(const std::string &bundleName);
+
+    bool ReadInodeCacheOnHit(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        uint64_t &inodeCount);
+
+    void WriteInodeCacheAfterMiss(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        int32_t uid, uint64_t inodeCount);
 
     virtual ErrCode GetAllBundleCacheStat(const sptr<IProcessCacheCallback> processCacheCallback) override;
 
@@ -1099,7 +1122,8 @@ public:
     virtual ErrCode DeleteDynamicShortcutInfos(const std::string &bundleName, const int32_t appIndex,
         const int32_t userId, const std::vector<std::string> &ids) override;
 
-    virtual ErrCode SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled) override;
+    virtual ErrCode SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled,
+        std::map<std::string, std::vector<std::string>> &invalidShortcuts) override;
 
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
     virtual sptr<IDefaultApp> GetDefaultAppProxy() override;
@@ -1162,6 +1186,22 @@ public:
         std::vector<BaseSharedBundleInfo> &baseSharedBundleInfos,
         GetDependentBundleInfoFlag flag = GetDependentBundleInfoFlag::GET_APP_CROSS_HSP_BUNDLE_INFO) override;
     virtual ErrCode GetAllSharedBundleInfo(std::vector<SharedBundleInfo> &sharedBundles) override;
+    ErrCode SetAlternateModuleEnabled(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool isEnabled) override;
+    ErrCode GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool &enabled) override;
+    /**
+     * @brief Transfers the bundleName reconcile-cache query to installd and writes
+     *        the whole reply stream: Int32(result) + param marshalling (only when
+     *        the result is ERR_OK), mirroring the installd PARSE reply protocol.
+     *        v12: the state set is fully encoded in the result code — the no-record
+     *        state arrives as the installd NOT_EXIST code, parse/IO failures carry
+     *        their own codes; the former isExist bool is retired.
+     * @note The reply parcel is written here because ReconcileCacheParam lives in the
+     *       service-internal ipc layer which is not visible to the host layer declaration.
+     */
+    ErrCode QueryReconcileCache(const std::string &bundleName, MessageParcel &reply) override;
+
     virtual ErrCode GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,
         std::vector<SharedBundleInfo> &sharedBundles) override;
     virtual ErrCode GetSharedBundleInfoBySelf(const std::string &bundleName,
@@ -1188,6 +1228,8 @@ public:
         const std::string &abilityName, const std::string &extName, const std::string &mimeType) override;
     virtual bool QueryDataGroupInfos(const std::string &bundleName, int32_t userId,
         std::vector<DataGroupInfo> &infos) override;
+    virtual ErrCode QueryIpcGroupInfos(const std::string &bundleName, int32_t userId,
+        std::vector<IpcGroupInfo> &infos) override;
     virtual bool GetGroupDir(const std::string &dataGroupId, std::string &dir) override;
     virtual bool QueryAppGalleryBundleName(std::string &bundleName) override;
     virtual ErrCode ResetAOTCompileStatus(const std::string &bundleName, const std::string &moduleName,
@@ -1222,6 +1264,9 @@ public:
     virtual ErrCode GetJsonProfileForSelf(ProfileType profileType, const std::string &moduleName,
         std::string &profile) override;
 
+    virtual ErrCode GetLaunchServices(const std::string &bundleName, const std::string &moduleName,
+        int32_t userId, LaunchServicesResult &result) override;
+
     virtual sptr<IBundleResource> GetBundleResourceProxy() override;
 
     virtual sptr<IBundleSkillManager> GetSkillManagerProxy() override;
@@ -1243,6 +1288,9 @@ public:
         const std::vector<std::string> &sourcePaths, const std::string &destinationPath) override;
 
     virtual ErrCode CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl) override;
+
+    virtual ErrCode CreateBundleDataDirByBundleName(
+        const std::string &bundleName, int32_t userId, int32_t appIndex) override;
 
     /**
      * @brief Check whether the link can be opened.
@@ -1270,6 +1318,9 @@ public:
 
     virtual ErrCode GetAllBundleInfoByDeveloperId(const std::string &developerId,
         std::vector<BundleInfo> &bundleInfos, int32_t userId) override;
+
+    virtual ErrCode CheckBundleExistByDeveloperIdAndAssetGroup(const std::string &developerId,
+        const std::string &assetAccessGroup, int32_t userId, bool &isExist) override;
 
     virtual ErrCode GetDeveloperIds(const std::string &appDistributionType,
         std::vector<std::string> &developerIdList, int32_t userId) override;
@@ -1391,6 +1442,7 @@ public:
     virtual ErrCode GetDirByBundleNameAndAppIndex(const std::string &bundleName, const int32_t appIndex,
         std::string &dataDir) override;
     virtual ErrCode GetAllBundleDirs(int32_t userId, std::vector<BundleDir> &bundleDirs) override;
+    virtual ErrCode GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir) override;
     virtual ErrCode SetAppDistributionTypes(std::set<AppDistributionTypeEnum> &appDistributionTypeEnums) override;
     virtual ErrCode GetPluginAbilityInfo(const std::string &hostBundleName, const std::string &pluginBundleName,
         const std::string &pluginModuleName, const std::string &pluginAbilityName,
@@ -1468,6 +1520,7 @@ private:
     ErrCode MigrateDataParameterCheck(std::vector<std::string> &sourcePaths, std::string &destinationPath);
     ErrCode CheckSandboxPath(std::vector<std::string> &sourcePaths, std::string &destinationPath);
     const std::shared_ptr<BundleDataMgr> GetDataMgrFromService();
+    int32_t GetDualModePolicyForEvent(const std::string &bundleName);
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
     const std::shared_ptr<BundleConnectAbilityMgr> GetConnectAbilityMgrFromService();
 #endif
@@ -1499,10 +1552,6 @@ private:
         const int32_t appIndex, const std::string &path, uint64_t &cleanCacheSize);
     void GetTopNLargestItemsTask(const std::string &bundleName, int32_t appIndex, int32_t userId,
         const sptr<IGetLargestItemsCallback> getLargestItemsCallback);
-    bool GetBundleStatsInternal(const std::string &bundleName, int32_t userId,
-        std::vector<int64_t> &bundleStats, int32_t appIndex, uint32_t statFlag,
-        int32_t activeUserId = Constants::INVALID_USERID);
-    static uint32_t NormalizeStatFlag(uint32_t statFlag);
     bool CleanBundleCacheByInodeCount(const std::string &bundleName, int32_t userId,
         int32_t appIndex, const std::vector<std::string> &moduleNames, uint64_t &cleanCacheSize);
     void NotifyBundleStatus(const NotifyBundleEvents &installRes);
@@ -1600,10 +1649,6 @@ private:
     // Frequency limit for GetTopNLargestItemsInAppDataDir
     std::mutex lastSuccessCallTimeMutex_;
     std::chrono::steady_clock::time_point lastSuccessCallTime_ = std::chrono::steady_clock::time_point{};
-
-    std::mutex bundleStatsAsyncMutex_;
-    std::map<std::tuple<std::string, int32_t, int32_t, uint32_t>,
-        std::vector<sptr<IBundleStatsCallback>>> bundleStatsAsyncMap_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

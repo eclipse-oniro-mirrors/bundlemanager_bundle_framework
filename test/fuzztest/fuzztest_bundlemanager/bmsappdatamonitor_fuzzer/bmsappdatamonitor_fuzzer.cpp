@@ -53,6 +53,27 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     std::string catExts;
     std::string catExtsWithDirs;
     monitor->ExtractTopFileCategories(catPayload, catExts, catExtsWithDirs);
+
+    // Fuzz the cooldown query paths. With timestamps unset every IsIn*Cooldown check
+    // returns false; conditionally stamp the timestamps to also exercise the
+    // in-cooldown (true) branch. The private stamp helpers are reachable via the
+    // `#define private public` at the top of this TU, the same mechanism already used
+    // above for TruncateLargeFilesJson / ExtractTopFileCategories.
+    monitor->IsInCooldown();
+    monitor->IsInFileCategoryCooldown();
+    monitor->IsInLargeFilesReportCooldown();
+    if (fdp.ConsumeBool()) {
+        monitor->StampScanTime();
+    }
+    if (fdp.ConsumeBool()) {
+        monitor->StampFileCategoryScanTime();
+    }
+    if (fdp.ConsumeBool()) {
+        monitor->RecordLargeFilesReportTime();
+    }
+    monitor->IsInCooldown();
+    monitor->IsInFileCategoryCooldown();
+    monitor->IsInLargeFilesReportCooldown();
     return true;
 }
 } // namespace OHOS

@@ -75,6 +75,11 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
     parser.GetMediaDataById(resourceManager, iconId, density, datas);
     ResourceInfo newResourceInfo;
     parser.IsNeedToParseResourceInfo(newResourceInfo, resourceInfo);
+    parser.ParserCloneResourceInfo(appIndex, resourceInfo);
+    parser.ParseResourceInfosNoTheme(USERID, resourceInfos);
+    parser.ParseIconResourceInfosWithTheme(USERID, resourceInfos);
+    std::map<std::string, std::string> labelMap;
+    parser.ParseUninstallBundleResource(resourceInfo, labelMap);
     return true;
 }
 }

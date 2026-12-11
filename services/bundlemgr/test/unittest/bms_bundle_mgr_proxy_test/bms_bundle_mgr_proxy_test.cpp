@@ -17,10 +17,13 @@
 #include <future>
 #include <gtest/gtest.h>
 
+#include "bundle_event_callback_host.h"
+#include "bundle_mgr_host.h"
 #include "bundle_mgr_proxy.h"
-#include "bundle_stats_callback_interface.h"
+#include "bundle_mgr_host.h"
 #include "get_largest_items_callback_interface.h"
 #include "if_system_ability_manager.h"
+#include "ipc_types.h"
 #include "iremote_stub.h"
 #include "iservice_registry.h"
 #include "process_cache_callback_host.h"
@@ -36,6 +39,7 @@ namespace AppExecFwk {
 
 namespace {
 const int32_t ERR_CODE = 8388613;
+const int32_t UNKNOWN_ERROR = -31;
 const uint32_t ACCESS_TOKEN_ID = 1765341;
 const int32_t MAX_WAITING_TIME = 600;
 const int32_t MAX_SHORTCUT_INFOS = 101;
@@ -153,6 +157,13 @@ sptr<IRemoteObject> IBundleEventCallbackTest::AsObject()
     return nullptr;
 }
 
+class MockBundleEventCallbackHost : public BundleEventCallbackHost {
+public:
+    MockBundleEventCallbackHost() = default;
+    ~MockBundleEventCallbackHost() = default;
+    void OnReceiveEvent(const EventFwk::CommonEventData eventData) override {}
+};
+
 // stub whose OnRemoteRequest writes a prepared errCode (and optional info) for the
 // optimal-query codes, to cover the remote reply branches of the proxy
 class MockOptimalQueryStub : public IRemoteStub<IBundleMgr> {
@@ -176,6 +187,108 @@ public:
             reply.WriteParcelable(&mockInfo);
         }
         return 0;
+    }
+};
+
+// remote object which records the parcel fields written by the proxy for
+// RegisterBundleEventCallback, to verify the notifyAllUsers flag is sent
+class MockEventCallbackRegisterRemoteObject : public IRemoteObject {
+public:
+    explicit MockEventCallbackRegisterRemoteObject(const std::u16string& descriptor = u"MockDescriptor")
+        : IRemoteObject(descriptor) {}
+    ~MockEventCallbackRegisterRemoteObject() = default;
+
+    int32_t GetObjectRefCount()
+    {
+        return ERR_OK;
+    }
+
+    int32_t SendRequest(uint32_t code, MessageParcel& data, MessageParcel& reply, MessageOption& option)
+    {
+        if (code != static_cast<uint32_t>(BundleMgrInterfaceCode::REGISTER_BUNDLE_EVENT_CALLBACK)) {
+            return ERR_OK;
+        }
+        isRegisterEventCallbackCode_ = true;
+        (void)data.ReadInterfaceToken();
+        receivedNotifyAllUsers_ = data.ReadBool();
+        remoteObjectRead_ = data.ReadRemoteObject();
+        reply.WriteBool(true);
+        return ERR_OK;
+    }
+
+    bool AddDeathRecipient(const sptr<DeathRecipient>& recipient)
+    {
+        return true;
+    }
+
+    bool RemoveDeathRecipient(const sptr<DeathRecipient>& recipient)
+    {
+        return true;
+    }
+
+    int Dump(int fd, const std::vector<std::u16string>& args)
+    {
+        return ERR_OK;
+    }
+
+    sptr<IRemoteObject> remoteObjectRead_;
+    bool receivedNotifyAllUsers_ = false;
+    bool isRegisterEventCallbackCode_ = false;
+};
+
+class MockCheckBundleExistStub : public IRemoteStub<IBundleMgr> {
+public:
+    MockCheckBundleExistStub() = default;
+    ~MockCheckBundleExistStub() override = default;
+
+    ErrCode ret = ERR_OK;
+    bool isExist = false;
+
+    int OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override
+    {
+        EXPECT_EQ(code, static_cast<uint32_t>(
+            BundleMgrInterfaceCode::CHECK_BUNDLE_EXIST_BY_DEVELOPER_ID_AND_ASSET_GROUP));
+        reply.WriteInt32(ret);
+        if (ret == ERR_OK) {
+            reply.WriteBool(isExist);
+        }
+        return 0;
+    }
+};
+
+class MockExtensionSandboxDataDirHost : public BundleMgrHost {
+public:
+    std::string receivedExtensionName;
+    bool called = false;
+    ErrCode result = ERR_OK;
+    const std::string sandboxDir = "+extension-entry-inputMethodExtAbility+com.example.sandbox";
+
+    ErrCode GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir) override
+    {
+        receivedExtensionName = extensionName;
+        called = true;
+        if (result == ERR_OK) {
+            dir = sandboxDir;
+        }
+        return result;
+    }
+};
+
+class MockExtensionSandboxDataDirReplyHost : public BundleMgrHost {
+public:
+    bool writeStatus = false;
+    bool writeEmptyDir = false;
+
+    int OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override
+    {
+        EXPECT_EQ(code, static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR));
+        if (writeStatus) {
+            EXPECT_TRUE(reply.WriteInt32(ERR_OK));
+        }
+        if (writeEmptyDir) {
+            EXPECT_TRUE(reply.WriteString(""));
+        }
+        return ERR_OK;
     }
 };
 
@@ -384,7 +497,6 @@ HWTEST_F(BmsBundleMgrProxyTest, GetBundlePackInfo_0100, Function | MediumTest | 
     res = bundleMgrProxy.GetBundlePackInfo(bundleName, flag, bundlePackInfo, userId);
     EXPECT_EQ(res, ERR_APPEXECFWK_PARCEL_ERROR);
 }
-
 
 /**
  * @tc.number: GetBundlePackInfo_0200
@@ -1277,6 +1389,45 @@ HWTEST_F(BmsBundleMgrProxyTest, RegisterBundleEventCallback_0100, Function | Med
 }
 
 /**
+ * @tc.number: RegisterBundleEventCallback_0200
+ * @tc.name: test the RegisterBundleEventCallback
+ * @tc.desc: 1. system running normally
+ *           2. proxy writes notifyAllUsers flag true before remote object
+ */
+HWTEST_F(BmsBundleMgrProxyTest, RegisterBundleEventCallback_0200, Function | MediumTest | Level1)
+{
+    sptr<MockEventCallbackRegisterRemoteObject> remote = new MockEventCallbackRegisterRemoteObject();
+    BundleMgrProxy bundleMgrProxy(remote);
+    sptr<MockBundleEventCallbackHost> bundleEventCallback = new (std::nothrow) MockBundleEventCallbackHost();
+    ASSERT_NE(bundleEventCallback, nullptr);
+    bundleEventCallback->SetNotifyAllUsers(true);
+    auto res = bundleMgrProxy.RegisterBundleEventCallback(bundleEventCallback);
+    EXPECT_TRUE(res);
+    EXPECT_TRUE(remote->isRegisterEventCallbackCode_);
+    EXPECT_NE(remote->remoteObjectRead_, nullptr);
+    EXPECT_TRUE(remote->receivedNotifyAllUsers_);
+}
+
+/**
+ * @tc.number: RegisterBundleEventCallback_0300
+ * @tc.name: test the RegisterBundleEventCallback
+ * @tc.desc: 1. system running normally
+ *           2. proxy writes default notifyAllUsers flag false before remote object
+ */
+HWTEST_F(BmsBundleMgrProxyTest, RegisterBundleEventCallback_0300, Function | MediumTest | Level1)
+{
+    sptr<MockEventCallbackRegisterRemoteObject> remote = new MockEventCallbackRegisterRemoteObject();
+    BundleMgrProxy bundleMgrProxy(remote);
+    sptr<MockBundleEventCallbackHost> bundleEventCallback = new (std::nothrow) MockBundleEventCallbackHost();
+    ASSERT_NE(bundleEventCallback, nullptr);
+    auto res = bundleMgrProxy.RegisterBundleEventCallback(bundleEventCallback);
+    EXPECT_TRUE(res);
+    EXPECT_TRUE(remote->isRegisterEventCallbackCode_);
+    EXPECT_NE(remote->remoteObjectRead_, nullptr);
+    EXPECT_FALSE(remote->receivedNotifyAllUsers_);
+}
+
+/**
  * @tc.number: IsBundleInstalled_0100
  * @tc.name: test the IsBundleInstalled
  * @tc.desc: 1. system running normally
@@ -1782,7 +1933,8 @@ HWTEST_F(BmsBundleMgrProxyTest, SetShortcutsEnabled_0001, Function | MediumTest 
     std::vector<ShortcutInfo> shortcutInfos;
     shortcutInfos.push_back(shortcutInfo);
     bool isEnabled = false;
-    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled);
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled, invalidShortcuts);
     EXPECT_NE(ret, ERR_OK);
 }
 
@@ -1798,7 +1950,8 @@ HWTEST_F(BmsBundleMgrProxyTest, SetShortcutsEnabled_0002, Function | MediumTest 
     std::vector<ShortcutInfo> shortcutInfos;
     shortcutInfos.clear();
     bool isEnabled = false;
-    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled);
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled, invalidShortcuts);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PARAM_ERROR);
 }
 
@@ -1818,7 +1971,8 @@ HWTEST_F(BmsBundleMgrProxyTest, SetShortcutsEnabled_0003, Function | MediumTest 
         shortcutInfos.push_back(shortcutInfo);
     }
     bool isEnabled = false;
-    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled);
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    auto ret = bundleMgrProxy.SetShortcutsEnabled(shortcutInfos, isEnabled, invalidShortcuts);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PARAM_ERROR);
 }
 
@@ -1994,87 +2148,6 @@ HWTEST_F(BmsBundleMgrProxyTest, GetTopNLargestItemsInAppDataDir_0100, Function |
 
     ErrCode ret = bundleMgrProxy.GetTopNLargestItemsInAppDataDir(bundleName, appIndex, userId, callback);
     EXPECT_EQ(ret, ERR_APPEXECFWK_PARCEL_ERROR);
-}
-
-/**
- * @tc.number: GetBundleStatsAsync_0100
- * @tc.name: test GetBundleStatsAsync with null remote object
- * @tc.desc: 1. BundleMgrProxy constructed with null IRemoteObject
- *           2. verify GetBundleStatsAsync returns parcel error when IPC fails
- */
-HWTEST_F(BmsBundleMgrProxyTest, GetBundleStatsAsync_0100, Function | MediumTest | Level1)
-{
-    sptr<IRemoteObject> impl = nullptr;
-    BundleMgrProxy bundleMgrProxy(impl);
-
-    class MockBundleStatsCallback : public IBundleStatsCallback {
-    public:
-        void OnGetBundleStatsFinished(int32_t errCode, const std::vector<int64_t> &bundleStats) override
-        {
-            resultErrCode = errCode;
-            resultStats = bundleStats;
-        }
-        sptr<IRemoteObject> AsObject() override
-        {
-            return nullptr;
-        }
-        ErrCode resultErrCode = ERR_OK;
-        std::vector<int64_t> resultStats;
-    };
-
-    sptr<MockBundleStatsCallback> callback = new (std::nothrow) MockBundleStatsCallback();
-    ASSERT_NE(callback, nullptr);
-
-    std::string bundleName = "com.example.test";
-    int32_t userId = 100;
-    int32_t appIndex = 0;
-    uint32_t statFlag = 0;
-
-    ErrCode ret = bundleMgrProxy.GetBundleStatsAsync(bundleName, userId, appIndex, statFlag, callback);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_PARCEL_ERROR);
-}
-
-/**
- * @tc.number: GetBundleStatsAsync_0200
- * @tc.name: test GetBundleStatsAsync with empty bundleName
- * @tc.desc: 1. call GetBundleStatsAsync with empty bundleName
- *           2. verify returns ERR_BUNDLE_MANAGER_PARAM_ERROR
- */
-HWTEST_F(BmsBundleMgrProxyTest, GetBundleStatsAsync_0200, Function | MediumTest | Level1)
-{
-    sptr<IRemoteObject> impl = nullptr;
-    BundleMgrProxy bundleMgrProxy(impl);
-
-    class MockBundleStatsCallback : public IBundleStatsCallback {
-    public:
-        void OnGetBundleStatsFinished(int32_t errCode, const std::vector<int64_t> &bundleStats) override {}
-        sptr<IRemoteObject> AsObject() override
-        {
-            return nullptr;
-        }
-    };
-
-    sptr<MockBundleStatsCallback> callback = new (std::nothrow) MockBundleStatsCallback();
-    ASSERT_NE(callback, nullptr);
-
-    ErrCode ret = bundleMgrProxy.GetBundleStatsAsync("", 100, 0, 0, callback);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PARAM_ERROR);
-}
-
-/**
- * @tc.number: GetBundleStatsAsync_0300
- * @tc.name: test GetBundleStatsAsync with null callback
- * @tc.desc: 1. call GetBundleStatsAsync with null callback
- *           2. verify returns ERR_BUNDLE_MANAGER_PARAM_ERROR
- */
-HWTEST_F(BmsBundleMgrProxyTest, GetBundleStatsAsync_0300, Function | MediumTest | Level1)
-{
-    sptr<IRemoteObject> impl = nullptr;
-    BundleMgrProxy bundleMgrProxy(impl);
-
-    sptr<IBundleStatsCallback> callback = nullptr;
-    ErrCode ret = bundleMgrProxy.GetBundleStatsAsync("com.example.test", 100, 0, 0, callback);
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PARAM_ERROR);
 }
 
 /**
@@ -2693,5 +2766,286 @@ HWTEST_F(BmsBundleMgrProxyTest, GetSandboxExtAbilityInfoOptimal_0400, Function |
     EXPECT_EQ(ret, ERR_OK);
     EXPECT_EQ(info.bundleName, "com.example.sandbox.optimal");
 }
+
+HWTEST_F(BmsBundleMgrProxyTest, CheckBundleExistByDeveloperIdAndAssetGroup_0100,
+    Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> impl;
+    BundleMgrProxy bundleMgrProxy(impl);
+    bool isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_PARAM_ERROR, bundleMgrProxy.CheckBundleExistByDeveloperIdAndAssetGroup(
+        "", "assetGroup", 100, isExist));
+    EXPECT_FALSE(isExist);
+    isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_PARAM_ERROR, bundleMgrProxy.CheckBundleExistByDeveloperIdAndAssetGroup(
+        "developerId", "", 100, isExist));
+    EXPECT_FALSE(isExist);
+    isExist = true;
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_IPC_TRANSACTION, bundleMgrProxy.CheckBundleExistByDeveloperIdAndAssetGroup(
+        "developerId", "assetGroup", 100, isExist));
+    EXPECT_FALSE(isExist);
+}
+
+HWTEST_F(BmsBundleMgrProxyTest, CheckBundleExistByDeveloperIdAndAssetGroup_0200,
+    Function | MediumTest | Level1)
+{
+    sptr<MockCheckBundleExistStub> stub = new MockCheckBundleExistStub();
+    stub->ret = ERR_OK;
+    stub->isExist = true;
+    BundleMgrProxy bundleMgrProxy(stub->AsObject());
+    bool isExist = false;
+    ErrCode ret = bundleMgrProxy.CheckBundleExistByDeveloperIdAndAssetGroup(
+        "developerId", "assetGroup", 100, isExist);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(isExist);
+
+    stub->ret = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    isExist = true;
+    ret = bundleMgrProxy.CheckBundleExistByDeveloperIdAndAssetGroup(
+        "developerId", "assetGroup", 100, isExist);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_FALSE(isExist);
+}
+
+namespace {
+class AlternateModuleTestHost : public BundleMgrHost {
+public:
+    bool enabled = false;
+    int64_t lastVersion = 0;
+    ErrCode SetAlternateModuleEnabled(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool isEnabled) override
+    {
+        if (bundleName != "provider") {
+            return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+        }
+        if (moduleName != "library") {
+            return ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST;
+        }
+        lastVersion = versionCode;
+        enabled = isEnabled;
+        return ERR_OK;
+    }
+    ErrCode GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
+        int64_t versionCode, bool &state) override
+    {
+        state = false;
+        if (bundleName != "provider") {
+            return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+        }
+        if (moduleName != "library") {
+            return ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST;
+        }
+        lastVersion = versionCode;
+        state = enabled;
+        return ERR_OK;
+    }
+};
+} // namespace
+
+HWTEST_F(BmsBundleMgrProxyTest, AlternateModuleIpc_0001, Function | SmallTest | Level1)
+{
+    sptr<AlternateModuleTestHost> host = new AlternateModuleTestHost();
+    BundleMgrProxy proxy(host->AsObject());
+    bool enabled = true;
+    EXPECT_EQ(proxy.GetAlternateModuleState("provider", "library", 1, enabled), ERR_OK);
+    EXPECT_FALSE(enabled);
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "library", 1, true), ERR_OK);
+    EXPECT_EQ(proxy.GetAlternateModuleState("provider", "library", 1, enabled), ERR_OK);
+    EXPECT_TRUE(enabled);
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "missing", 1, true), ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST);
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "missing", 1, false), ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST);
+    EXPECT_TRUE(host->enabled);
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "library", 1, false), ERR_OK);
+    EXPECT_EQ(proxy.GetAlternateModuleState("provider", "library", 1, enabled), ERR_OK);
+    EXPECT_FALSE(enabled);
+    for (int64_t versionCode : std::vector<int64_t> {0, 2, 4294967295LL, -1, 4294967297LL, INT64_MIN, INT64_MAX}) {
+        EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "library", versionCode, true), ERR_OK);
+        EXPECT_EQ(host->lastVersion, versionCode);
+        host->lastVersion = 1;
+        EXPECT_EQ(proxy.GetAlternateModuleState("provider", "library", versionCode, enabled), ERR_OK);
+        EXPECT_EQ(host->lastVersion, versionCode);
+        EXPECT_TRUE(enabled);
+    }
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("", "library", 1, true), ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+    EXPECT_EQ(proxy.SetAlternateModuleEnabled("provider", "", 1, false), ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST);
+}
+
+HWTEST_F(BmsBundleMgrProxyTest, AlternateModuleEmptyNames_0001, Function | SmallTest | Level1)
+{
+    sptr<AlternateModuleTestHost> host = new AlternateModuleTestHost();
+    BundleMgrProxy proxy(host->AsObject());
+    ASSERT_EQ(proxy.SetAlternateModuleEnabled("provider", "library", 1, true), ERR_OK);
+    struct ErrorCase {
+        std::string bundleName;
+        std::string moduleName;
+        ErrCode expected;
+    };
+    for (const auto &item : std::vector<ErrorCase> {
+        {"", "library", ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST},
+        {"", "", ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST},
+        {"missing", "", ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST},
+        {"provider", "", ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST},
+        {"provider", "missing", ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST}}) {
+        SCOPED_TRACE(testing::Message() << "bundle=" << item.bundleName << ", module=" << item.moduleName);
+        for (bool enable : {false, true}) {
+            EXPECT_EQ(proxy.SetAlternateModuleEnabled(item.bundleName, item.moduleName, 1, enable), item.expected);
+            EXPECT_TRUE(host->enabled);
+        }
+        bool enabled = true;
+        EXPECT_EQ(proxy.GetAlternateModuleState(item.bundleName, item.moduleName, 1, enabled), item.expected);
+        EXPECT_FALSE(enabled);
+        EXPECT_TRUE(host->enabled);
+    }
+}
+
+HWTEST_F(BmsBundleMgrProxyTest, AlternateModuleIpc_0002, Function | SmallTest | Level1)
+{
+    sptr<AlternateModuleTestHost> host = new AlternateModuleTestHost();
+    for (auto code : {BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED,
+        BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE}) {
+        MessageParcel request;
+        MessageParcel reply;
+        MessageOption option;
+        ASSERT_TRUE(request.WriteInterfaceToken(IBundleMgr::GetDescriptor()));
+        ASSERT_TRUE(request.WriteString("provider"));
+        ASSERT_TRUE(request.WriteString("library"));
+        EXPECT_EQ(host->OnRemoteRequest(static_cast<uint32_t>(code), request, reply, option),
+            UNKNOWN_ERROR);
+        EXPECT_FALSE(host->enabled);
+    }
+}
+
+// A truncated setter request must not turn an enabled alternate module off.
+HWTEST_F(BmsBundleMgrProxyTest, AlternateModuleIpc_0003, Function | SmallTest | Level1)
+{
+    sptr<AlternateModuleTestHost> host = new AlternateModuleTestHost();
+    host->enabled = true;
+    MessageParcel request;
+    MessageParcel reply;
+    MessageOption option;
+    ASSERT_TRUE(request.WriteInterfaceToken(IBundleMgr::GetDescriptor()));
+    ASSERT_TRUE(request.WriteString("provider"));
+    ASSERT_TRUE(request.WriteString("library"));
+    ASSERT_TRUE(request.WriteInt64(1));
+    EXPECT_EQ(host->OnRemoteRequest(static_cast<uint32_t>(BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED),
+        request, reply, option), UNKNOWN_ERROR);
+    EXPECT_TRUE(host->enabled);
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0100
+ * @tc.name: test GetExtensionSandboxDataDir parameter transmission
+ * @tc.desc: Verify the proxy and host transmit only the extension name.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0100, Function | MediumTest | Level1)
+{
+    sptr<MockExtensionSandboxDataDirHost> host = new MockExtensionSandboxDataDirHost();
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::string dir;
+    EXPECT_EQ(bundleMgrProxy.GetExtensionSandboxDataDir("inputMethodExtAbility", dir), ERR_OK);
+    EXPECT_TRUE(host->called);
+    EXPECT_EQ(host->receivedExtensionName, "inputMethodExtAbility");
+    EXPECT_EQ(dir, host->sandboxDir);
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0200
+ * @tc.name: test GetExtensionSandboxDataDir error reply
+ * @tc.desc: Preserve the service error and clear stale output on failure.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0200, Function | MediumTest | Level1)
+{
+    sptr<MockExtensionSandboxDataDirHost> host = new MockExtensionSandboxDataDirHost();
+    host->result = ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::string dir = "stale-dir";
+    EXPECT_EQ(bundleMgrProxy.GetExtensionSandboxDataDir("inputMethodExtAbility", dir),
+        ERR_BUNDLE_MANAGER_INVALID_USER_ID);
+    EXPECT_TRUE(host->called);
+    EXPECT_TRUE(dir.empty());
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0300
+ * @tc.name: test GetExtensionSandboxDataDir missing extension name
+ * @tc.desc: Reject incomplete parcels before calling the service.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0300, Function | MediumTest | Level1)
+{
+    MockExtensionSandboxDataDirHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    ASSERT_TRUE(data.WriteInterfaceToken(IBundleMgr::GetDescriptor()));
+    EXPECT_EQ(host.OnRemoteRequest(static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR),
+        data, reply, option), UNKNOWN_ERROR);
+    EXPECT_TRUE(host.receivedExtensionName.empty());
+    EXPECT_FALSE(host.called);
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0400
+ * @tc.name: test GetExtensionSandboxDataDir complete parcel
+ * @tc.desc: Accept an extension name without a bundle name, app index or user ID.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0400, Function | MediumTest | Level1)
+{
+    MockExtensionSandboxDataDirHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    ASSERT_TRUE(data.WriteInterfaceToken(IBundleMgr::GetDescriptor()));
+    ASSERT_TRUE(data.WriteString("inputMethodExtAbility"));
+    EXPECT_EQ(host.OnRemoteRequest(static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR),
+        data, reply, option), ERR_OK);
+    EXPECT_TRUE(host.called);
+    EXPECT_EQ(host.receivedExtensionName, "inputMethodExtAbility");
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadString(), host.sandboxDir);
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0500
+ * @tc.name: test GetExtensionSandboxDataDir ignores supplied app index
+ * @tc.desc: An extra caller-supplied index is not forwarded to the service.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0500, Function | MediumTest | Level1)
+{
+    MockExtensionSandboxDataDirHost host;
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option;
+    ASSERT_TRUE(data.WriteInterfaceToken(IBundleMgr::GetDescriptor()));
+    ASSERT_TRUE(data.WriteString("inputMethodExtAbility"));
+    ASSERT_TRUE(data.WriteInt32(1));
+    EXPECT_EQ(host.OnRemoteRequest(static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR),
+        data, reply, option), ERR_OK);
+    EXPECT_TRUE(host.called);
+    EXPECT_EQ(reply.ReadInt32(), ERR_OK);
+    EXPECT_EQ(reply.ReadString(), host.sandboxDir);
+}
+
+/**
+ * @tc.number: GetExtensionSandboxDataDir_0600
+ * @tc.name: test GetExtensionSandboxDataDir incomplete reply
+ * @tc.desc: Reject replies with missing status or with a missing or empty directory on success.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0600, Function | MediumTest | Level1)
+{
+    sptr<MockExtensionSandboxDataDirReplyHost> host = new MockExtensionSandboxDataDirReplyHost();
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::string dir = "stale-dir";
+    EXPECT_EQ(bundleMgrProxy.GetExtensionSandboxDataDir("inputMethodExtAbility", dir), ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(dir.empty());
+    host->writeStatus = true;
+    dir = "stale-dir";
+    EXPECT_EQ(bundleMgrProxy.GetExtensionSandboxDataDir("inputMethodExtAbility", dir), ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(dir.empty());
+    host->writeEmptyDir = true;
+    dir = "stale-dir";
+    EXPECT_EQ(bundleMgrProxy.GetExtensionSandboxDataDir("inputMethodExtAbility", dir), ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(dir.empty());
+}
+
 }
 }

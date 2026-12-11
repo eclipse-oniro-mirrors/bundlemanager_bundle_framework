@@ -23,6 +23,7 @@ bool g_isDir = false;
 ErrCode g_errCode = ERR_OK;
 bool g_vectorEmpty = true;
 
+
 void SetTestReturnValue(const std::vector<int32_t> &list)
 {
     retList = list;
@@ -207,7 +208,8 @@ ErrCode InstalldClient::RemoveDir(
     return 0;
 }
 
-ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, const int32_t userId, const int32_t appIndex)
 {
     return 0;
 }
@@ -240,19 +242,21 @@ ErrCode InstalldClient::CleanBundleDataDirByName(const std::string &bundleName, 
 
 ErrCode InstalldClient::GetBundleStats(const std::string &bundleName, const int32_t userId,
     std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids,
-    const int32_t appIndex, const uint32_t statFlag, const std::vector<std::string> &moduleNameList)
+    const int32_t appIndex, const uint32_t statFlag, const std::vector<std::string> &moduleNameList,
+    int64_t *inodeCount)
 {
     return 0;
 }
 
 ErrCode InstalldClient::BatchGetBundleStats(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats)
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId)
 {
     return 0;
 }
 
-ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids,
+    const std::vector<std::string> &bundleNames, const int32_t userId)
 {
     return 0;
 }
@@ -519,6 +523,11 @@ ErrCode InstalldClient::AddCertAndEnableKey(const std::string &certPath, const s
     return ERR_OK;
 }
 
+ErrCode InstalldClient::GetEnterpriseCertInfo(const std::string &certPath, EnterpriseCertInfo &certInfo)
+{
+    return ERR_OK;
+}
+
 ErrCode InstalldClient::SetEncryptionPolicy(const EncryptionParam &encryptionParam, std::string &keyId)
 {
     if (retIndex >= 0 && retIndex < static_cast<int32_t>(retList.size())) {
@@ -713,6 +722,50 @@ ErrCode InstalldClient::ClearSessionProvisionCache(int32_t sessionId)
 
 ErrCode InstalldClient::MigrateBundleDirsOwner(const CreateDirParam &createDirParam)
 {
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256, uint32_t &resultCode)
+{
+    // not reached under account constraints; a plain success stub keeps the
+    // suite linkable without the dedup knobs of the installer/dedup suites
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    param = ReconcileCacheParam();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    params.clear();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // best-effort cache maintenance is out of scope here; keep parity with
+    // test/mock/src/mock_install_client.cpp so the suite stays linkable
+    failedCount = 0;
     return ERR_OK;
 }
 }  // namespace AppExecFwk

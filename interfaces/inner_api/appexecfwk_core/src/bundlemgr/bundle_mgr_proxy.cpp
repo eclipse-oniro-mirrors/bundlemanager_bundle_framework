@@ -17,6 +17,8 @@
 
 #include <chrono>
 #include <cinttypes>
+#include <map>
+#include <memory>
 #include <numeric>
 #include <mutex>
 #include <set>
@@ -88,6 +90,7 @@ bool GetData(void *&buffer, size_t size, const void *data)
     }
     if (memcpy_s(buffer, size, data, size) != EOK) {
         free(buffer);
+        buffer = nullptr;
         APP_LOGE("GetData failed due to memcpy_s failed");
         return false;
     }
@@ -1903,6 +1906,48 @@ ErrCode BundleMgrProxy::GetBundleResourceArchiveInfo(const std::string &filePath
         BundleMgrInterfaceCode::GET_BUNDLE_RESOURCE_ARCHIVE_INFO, data, bundleResourceInfo);
 }
 
+ErrCode BundleMgrProxy::CheckBundleExistByDeveloperIdAndAssetGroup(
+    const std::string &developerId, const std::string &assetAccessGroup, int32_t userId, bool &isExist)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    isExist = false;
+    APP_LOGD("begin to CheckBundleExistByDeveloperIdAndAssetGroup, developerId: %{private}s, "
+        "assetAccessGroup: %{private}s, userId: %{public}d", developerId.c_str(), assetAccessGroup.c_str(), userId);
+    if (developerId.empty() || assetAccessGroup.empty()) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to params empty");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to write InterfaceToken fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(developerId)) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to write developerId fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(assetAccessGroup)) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to write assetAccessGroup fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to write userId fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    MessageParcel reply;
+    if (!SendTransactCmd(
+        BundleMgrInterfaceCode::CHECK_BUNDLE_EXIST_BY_DEVELOPER_ID_AND_ASSET_GROUP, data, reply)) {
+        APP_LOGE("fail to CheckBundleExistByDeveloperIdAndAssetGroup due to ipc transaction fail");
+        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
+    }
+    int32_t ret = reply.ReadInt32();
+    if (ret == ERR_OK) {
+        isExist = reply.ReadBool();
+    }
+    return ret;
+}
+
 bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -2272,6 +2317,10 @@ bool BundleMgrProxy::RegisterBundleEventCallback(const sptr<IBundleEventCallback
     MessageParcel data;
     if (!data.WriteInterfaceToken(GetDescriptor())) {
         APP_LOGE("fail to RegisterBundleEventCallback due to write InterfaceToken fail");
+        return false;
+    }
+    if (!data.WriteBool(bundleEventCallback->IsNotifyAllUsers())) {
+        APP_LOGE("write notifyAllUsers of BundleEventCallback failed");
         return false;
     }
     if (!data.WriteRemoteObject(bundleEventCallback->AsObject())) {
@@ -3879,61 +3928,6 @@ bool BundleMgrProxy::GetBundleStats(const std::string &bundleName, int32_t userI
     return true;
 }
 
-ErrCode BundleMgrProxy::GetBundleStatsAsync(const std::string &bundleName, int32_t userId, int32_t appIndex,
-    uint32_t statFlag, const sptr<IBundleStatsCallback> &callback)
-{
-    APP_LOGI_NOFUNC("GetBundleStatsAsync -n %{public}s -u %{public}d -i %{public}d",
-        bundleName.c_str(), userId, appIndex);
-    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
-
-    if (bundleName.empty()) {
-        APP_LOGE("fail to GetBundleStatsAsync due to bundleName empty");
-        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
-    }
-    if (callback == nullptr) {
-        APP_LOGE("fail to GetBundleStatsAsync due to params error");
-        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
-    }
-
-    MessageParcel data;
-    if (!data.WriteInterfaceToken(GetDescriptor())) {
-        APP_LOGE("failed to GetBundleStatsAsync due to write MessageParcel fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (!data.WriteString(bundleName)) {
-        APP_LOGE("fail to GetBundleStatsAsync due to write bundleName fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (!data.WriteInt32(userId)) {
-        APP_LOGE("fail to GetBundleStatsAsync due to write userId fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (!data.WriteInt32(appIndex)) {
-        APP_LOGE("fail to GetBundleStatsAsync due to write appIndex fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (!data.WriteUint32(statFlag)) {
-        APP_LOGE("fail to GetBundleStatsAsync due to write statFlag fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    if (!data.WriteRemoteObject(callback->AsObject())) {
-        APP_LOGE("fail to GetBundleStatsAsync, for write parcel failed");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-
-    MessageParcel reply;
-    if (!SendTransactCmd(BundleMgrInterfaceCode::GET_BUNDLE_STATS_ASYNC, data, reply)) {
-        APP_LOGE("fail to GetBundleStatsAsync from server");
-        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
-    }
-    int32_t ret = 0;
-    if (!reply.ReadInt32(ret)) {
-        APP_LOGE("fail to GetBundleStatsAsync due to read result fail");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    return ret;
-}
-
 ErrCode BundleMgrProxy::GetTopNLargestItemsInAppDataDir(const std::string &bundleName, const int32_t appIndex,
     const int32_t userId, const sptr<IGetLargestItemsCallback> getLargestItemsCallback)
 {
@@ -4828,6 +4822,53 @@ ErrCode BundleMgrProxy::GetAllSharedBundleInfo(std::vector<SharedBundleInfo> &sh
         data, sharedBundles);
 }
 
+ErrCode BundleMgrProxy::SetAlternateModuleEnabled(const std::string &bundleName, const std::string &moduleName,
+    int64_t versionCode, bool isEnabled)
+{
+    MessageParcel data;
+    MessageParcel reply;
+    if (!data.WriteInterfaceToken(GetDescriptor()) || !data.WriteString(bundleName) || !data.WriteString(moduleName) ||
+        !data.WriteInt64(versionCode) || !data.WriteBool(isEnabled)) {
+        APP_LOGE("write alternate module request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    ErrCode result = SendTransactCmdWithLogErrCode(BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED, data, reply);
+    if (result != ERR_OK) {
+        return result;
+    }
+    if (!reply.ReadInt32(result)) {
+        APP_LOGE("read alternate module reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return result;
+}
+
+ErrCode BundleMgrProxy::GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
+    int64_t versionCode, bool &enabled)
+{
+    enabled = false;
+    MessageParcel data;
+    MessageParcel reply;
+    if (!data.WriteInterfaceToken(GetDescriptor()) || !data.WriteString(bundleName) || !data.WriteString(moduleName) ||
+        !data.WriteInt64(versionCode)) {
+        APP_LOGE("write alternate module request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    ErrCode result = SendTransactCmdWithLogErrCode(BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE, data, reply);
+    if (result != ERR_OK) {
+        return result;
+    }
+    if (!reply.ReadInt32(result)) {
+        APP_LOGE("read alternate module reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (result == ERR_OK && !reply.ReadBool(enabled)) {
+        APP_LOGE("read alternate module reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return result;
+}
+
 ErrCode BundleMgrProxy::GetSharedBundleInfo(const std::string &bundleName, const std::string &moduleName,
     std::vector<SharedBundleInfo> &sharedBundles)
 {
@@ -5212,6 +5253,26 @@ bool BundleMgrProxy::QueryDataGroupInfos(const std::string &bundleName,
     return true;
 }
 
+ErrCode BundleMgrProxy::QueryIpcGroupInfos(const std::string &bundleName, int32_t userId,
+    std::vector<IpcGroupInfo> &infos)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        APP_LOGE("fail to QueryIpcGroupInfos due to write InterfaceToken failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(bundleName)) {
+        APP_LOGE("fail to QueryIpcGroupInfos due to write bundleName failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        APP_LOGE("fail to QueryIpcGroupInfos due to write userId failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return GetParcelableInfosWithErrCode<IpcGroupInfo>(BundleMgrInterfaceCode::QUERY_IPC_GROUP_INFOS, data, infos);
+}
+
 bool BundleMgrProxy::GetGroupDir(const std::string &dataGroupId, std::string &dir)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -5414,6 +5475,53 @@ ErrCode BundleMgrProxy::GetJsonProfileForSelf(ProfileType profileType, const std
     }
     MessageOption option(MessageOption::TF_SYNC | MessageOption::TF_IMAGE);
     return GetBigString(BundleMgrInterfaceCode::GET_JSON_PROFILE_FOR_SELF, data, profile, option);
+}
+
+ErrCode BundleMgrProxy::GetLaunchServices(const std::string &bundleName, const std::string &moduleName,
+    int32_t userId, LaunchServicesResult &result)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    APP_LOGD("begin to GetLaunchServices, bundleName: %{public}s, moduleName: %{public}s",
+        bundleName.c_str(), moduleName.c_str());
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("bundleName or moduleName is empty");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        APP_LOGE("fail to GetLaunchServices due to write InterfaceToken fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(bundleName)) {
+        APP_LOGE("fail to GetLaunchServices due to write bundleName fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(moduleName)) {
+        APP_LOGE("fail to GetLaunchServices due to write moduleName fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        APP_LOGE("fail to GetLaunchServices due to write userId fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::GET_LAUNCH_SERVICES, data, reply)) {
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    ErrCode ret = static_cast<ErrCode>(reply.ReadInt32());
+    if (ret != ERR_OK) {
+        APP_LOGD("host reply err %{public}d", ret);
+        return ret;
+    }
+    std::unique_ptr<LaunchServicesResult> launchServicesResult(reply.ReadParcelable<LaunchServicesResult>());
+    if (!launchServicesResult) {
+        APP_LOGE("ReadParcelable<LaunchServicesResult> failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    result = *launchServicesResult;
+    return ERR_OK;
 }
 
 sptr<IBundleResource> BundleMgrProxy::GetBundleResourceProxy()
@@ -5621,6 +5729,43 @@ ErrCode BundleMgrProxy::CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirE
     MessageParcel reply;
     if (!SendTransactCmd(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_WITH_EL, data, reply)) {
         APP_LOGE("Call failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return reply.ReadInt32();
+}
+
+ErrCode BundleMgrProxy::CreateBundleDataDirByBundleName(
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    LOG_D(BMS_TAG_QUERY, "CreateBundleDataDirByBundleName Called. "
+        "bundleName: %{public}s, userId: %{public}d, appIndex: %{public}d",
+        bundleName.c_str(), userId, appIndex);
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_QUERY, "Invalid param, bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        LOG_E(BMS_TAG_QUERY, "Write interfaceToken failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(bundleName)) {
+        LOG_E(BMS_TAG_QUERY, "Write bundleName failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        LOG_E(BMS_TAG_QUERY, "Write userId failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(appIndex)) {
+        LOG_E(BMS_TAG_QUERY, "Write appIndex failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME, data, reply)) {
+        LOG_E(BMS_TAG_QUERY, "Call failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return reply.ReadInt32();
@@ -6029,16 +6174,25 @@ template<typename T>
 ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
     MessageParcel &reply, std::vector<T> &parcelableInfos)
 {
-    size_t dataSize = static_cast<size_t>(reply.ReadInt32());
+    int32_t rawDataSize = reply.ReadInt32();
+    if (rawDataSize < 0) {
+        APP_LOGE("Invalid data size %{public}d", rawDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    size_t dataSize = static_cast<size_t>(rawDataSize);
     if (dataSize == 0) {
         APP_LOGW("Parcel no data");
         return ERR_OK;
+    }
+    if (dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("Data size too large %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
 
     void *buffer = nullptr;
     if (dataSize > MAX_IPC_REWDATA_SIZE) {
         APP_LOGI("dataSize is too large, use ashmem");
-        if (GetParcelInfoFromAshMem(reply, buffer) != ERR_OK) {
+        if (GetParcelInfoFromAshMem(reply, dataSize, buffer) != ERR_OK) {
             APP_LOGE("read data from ashmem fail, length %{public}zu", dataSize);
             return ERR_APPEXECFWK_PARCEL_ERROR;
         }
@@ -6051,6 +6205,10 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     MessageParcel tempParcel;
     if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
+        // ParseFrom failed means the buffer ownership is NOT transferred to tempParcel,
+        // free it here to avoid memory leak
+        free(buffer);
+        buffer = nullptr;
         APP_LOGE("Fail to ParseFrom");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
@@ -6068,6 +6226,19 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     return ERR_OK;
 }
+
+// Explicit instantiation for BundleInfo: required because unit tests in a separate
+// translation unit call InnerGetVectorFromParcelIntelligent<BundleInfo> directly.
+// The BundleStorageStats and StringParcelable instantiations are likewise explicitly
+// instantiated so that the unit tests (a separate translation unit) can drive every
+// instantiation's branches directly. This is a testability-only change; runtime
+// behavior is unchanged.
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleInfo>(
+    MessageParcel &reply, std::vector<BundleInfo> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleStorageStats>(
+    MessageParcel &reply, std::vector<BundleStorageStats> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<StringParcelable>(
+    MessageParcel &reply, std::vector<StringParcelable> &parcelableInfos);
 
 bool BundleMgrProxy::SendTransactCmd(BundleMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply)
 {
@@ -7651,6 +7822,35 @@ ErrCode BundleMgrProxy::GetAllBundleDirs(int32_t userId, std::vector<BundleDir> 
         BundleMgrInterfaceCode::GET_ALL_BUNDLE_DIRS, data, bundleDirs);
 }
 
+ErrCode BundleMgrProxy::GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    dir.clear();
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor()) || !data.WriteString(extensionName)) {
+        APP_LOGE("Write extension sandbox dir query failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR, data, reply)) {
+        APP_LOGE("Fail to get extension sandbox dir from server");
+        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
+    }
+    int32_t ret = ERR_OK;
+    if (!reply.ReadInt32(ret)) {
+        APP_LOGE("Read extension sandbox dir result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    if (!reply.ReadString(dir) || dir.empty()) {
+        APP_LOGE("Read extension sandbox dir failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrProxy::RegisterPluginEventCallback(const sptr<IBundleEventCallback> pluginEventCallback)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -7707,8 +7907,12 @@ ErrCode BundleMgrProxy::UnregisterPluginEventCallback(const sptr<IBundleEventCal
     return reply.ReadInt32();
 }
 
-ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&data)
+ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data)
 {
+    if (dataSize == 0 || dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("failed due to wrong data size: %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
     sptr<Ashmem> ashMem = reply.ReadAshmem();
     if (ashMem == nullptr) {
         APP_LOGE("Ashmem is nullptr");
@@ -7720,8 +7924,13 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t ashMemSize = ashMem->GetAshmemSize();
-    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM)) {
-        APP_LOGE("failed due to wrong size: %{public}d", ashMemSize);
+    // Forward compatibility: the server is allowed to allocate an ashmem larger than dataSize
+    // (for example, a page-aligned or capacity-rounded allocation). Only require
+    // ashMemSize >= dataSize and copy exactly dataSize bytes; an ashmem smaller than dataSize
+    // is rejected to prevent an out-of-bounds read.
+    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM) ||
+        static_cast<size_t>(ashMemSize) < dataSize) {
+        APP_LOGE("failed due to wrong size: %{public}d, expect at least %{public}zu", ashMemSize, dataSize);
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t offset = 0;
@@ -7730,13 +7939,14 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         APP_LOGE("ashDataPtr is nullptr");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    data = malloc(ashMemSize);
+    data = malloc(dataSize);
     if (data == nullptr) {
         APP_LOGE("failed due to malloc data failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    if (memcpy_s(data, ashMemSize, ashDataPtr, ashMemSize) != EOK) {
+    if (memcpy_s(data, dataSize, ashDataPtr, dataSize) != EOK) {
         free(data);
+        data = nullptr;
         APP_LOGE("failed due to memcpy_s failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
@@ -7878,7 +8088,8 @@ ErrCode BundleMgrProxy::SetShortcutVisibleForSelf(const std::string &shortcutId,
     return reply.ReadInt32();
 }
 
-ErrCode BundleMgrProxy::SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled)
+ErrCode BundleMgrProxy::SetShortcutsEnabled(const std::vector<ShortcutInfo> &shortcutInfos, bool isEnabled,
+    std::map<std::string, std::vector<std::string>> &invalidShortcuts)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     if (shortcutInfos.empty() || shortcutInfos.size() > MAX_SHORTCUT_INFO_SIZE) {
@@ -7904,7 +8115,22 @@ ErrCode BundleMgrProxy::SetShortcutsEnabled(const std::vector<ShortcutInfo> &sho
         APP_LOGE("fail to SetShortcutsEnabled from server");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    return reply.ReadInt32();
+    ErrCode result = reply.ReadInt32();
+    int32_t invalidSize = reply.ReadInt32();
+    if (invalidSize < 0 || static_cast<size_t>(invalidSize) > shortcutInfos.size()) {
+        APP_LOGE("SetShortcutsEnabled read invalidShortcuts size failed");
+        return result;
+    }
+    for (int32_t i = 0; i < invalidSize; ++i) {
+        std::string bundleName = reply.ReadString();
+        std::vector<std::string> shortcutIds;
+        if (!reply.ReadStringVector(&shortcutIds)) {
+            APP_LOGE("SetShortcutsEnabled read invalidShortcuts failed");
+            return result;
+        }
+        invalidShortcuts[bundleName] = shortcutIds;
+    }
+    return result;
 }
 
 bool BundleMgrProxy::GreatOrEqualTargetAPIVersion(const int32_t platformVersion, const int32_t minorVersion,

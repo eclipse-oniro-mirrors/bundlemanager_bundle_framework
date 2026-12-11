@@ -194,7 +194,8 @@ void BundleCacheMgr::GetBundleCacheSizeByAppIndex(const std::string &bundleName,
     return;
 }
 
-ErrCode BundleCacheMgr::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode BundleCacheMgr::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
 {
     if (uid < 0) {
         inodeCount = 0;
@@ -203,7 +204,8 @@ ErrCode BundleCacheMgr::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
     }
 
     uint64_t totalInodeCount = 0;
-    ErrCode ret = InstalldClient::GetInstance()->GetBundleInodeCount(uid, totalInodeCount);
+    ErrCode ret = InstalldClient::GetInstance()->GetBundleInodeCount(uid, totalInodeCount,
+        bundleName, userId, appIndex);
     if (ret != ERR_OK) {
         APP_LOGE_NOFUNC("InodeCount failed for uid %{public}d", uid);
         return ret;
@@ -241,6 +243,7 @@ ErrCode BundleCacheMgr::GetAllBundleCacheStat(const sptr<IProcessCacheCallback> 
         uint64_t cacheStat = 0;
         APP_LOGI("thread for GetBundleCacheSize start");
         GetBundleCacheSize(validBundles, userId, cacheStat);
+        APP_LOGI("bms cache size: %{public}" PRIu64, cacheStat);
         // Query in-lake (BMS-ext) cache; best-effort, accumulate only on success
         int64_t extCacheSize = 0;
         auto bmsExtensionClient = std::make_shared<BmsExtensionClient>();
@@ -254,6 +257,7 @@ ErrCode BundleCacheMgr::GetAllBundleCacheStat(const sptr<IProcessCacheCallback> 
             LOG_W(BMS_TAG_EXT, "get all bundle cache size from extension failed, ret: %{public}d", extRet);
         }
         processCacheCallback->OnGetAllBundleCacheFinished(cacheStat);
+        APP_LOGI_NOFUNC("GetAllBundleCacheStat size: %{public}" PRIu64, cacheStat);
         auto endTime = BundleUtil::GetCurrentTimeMs();
         auto elapsedTime = endTime - startTime;
         if (elapsedTime >= CACHE_TIMEOUT_MS) {

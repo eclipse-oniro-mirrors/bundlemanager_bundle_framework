@@ -105,12 +105,27 @@ public:
     // True only when secondary mode AND different-package category.
     static bool NeedDualModeHandle(DeviceModeDistributionPolicy policy);
 
+    // Whether the current mode displays apps of the given single-mode policy (MAIN_ONLY /
+    // SUB_ONLY): the persisted DualModeDeviceModeDistributionPolicies (the CURRENT mode's
+    // policy set, switched per mode flip / seeded at boot) contains the policy. This is the
+    // single validation source shared with the boot policy-driven classification
+    // (ClassifyDualModeAppsByPolicyNoLock hides policies not in the set), so install-time
+    // placement and post-reboot classification agree. Non-single-mode policies, non-dual-mode
+    // devices, or a missing/invalid persisted set return false — the caller then keeps the
+    // cross-mode (hidden) behavior, consistent with the mode-based classification fallback.
+    static bool IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy policy);
+
     // Build the dual-mode clone bundle name: "+clone-10000+{bundleName}".
     static std::string GetDualModeBundleName(const std::string &bundleName);
 
     // Parse a dual-mode clone name back to the original bundleName.
     // Returns false if the name is not a dual-mode (appIndex==10000) clone name.
     static bool ParseDualModeBundleName(const std::string &name, std::string &bundleName);
+
+    // Get the original bundle name of a dual-mode clone name
+    // ("+clone-10000+{bundleName}" -> {bundleName}) via ParseCloneDataDir.
+    // Names without the dual-mode clone prefix are returned unchanged.
+    static std::string GetOriginalBundleName(const std::string &name);
 
     // Whether the given db/storage key starts with the dual-mode clone prefix "+clone-".
     static bool IsDualModeCloneKey(const std::string &key);

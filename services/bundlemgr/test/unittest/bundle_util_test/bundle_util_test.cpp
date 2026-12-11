@@ -26,6 +26,7 @@
 #include <libxml/tree.h>
 #include <libxml/xmlstring.h>
 
+#include "bundle_file_util.h"
 #include "bundle_service_constants.h"
 #include "bundle_util.h"
 #ifdef CONFIG_POLOCY_ENABLE
@@ -37,6 +38,7 @@
 #include "histogram_util.h"
 #undef private
 #include "parameters.h"
+#include "scope_guard.h"
 #include "xml_util.h"
 
 using namespace testing::ext;
@@ -781,6 +783,203 @@ HWTEST_F(BundleUtilTest, CheckAppFilePath_005, TestSize.Level2)
 }
 
 /**
+ * @tc.number: PackageSizeLimit_001
+ * @tc.name: Check package size limits for installation and archive query
+ * @tc.desc: Verify the install request limit and archive query behavior using sparse files.
+ */
+HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 200LL * 1024 * 1024 * 1024;
+    EXPECT_EQ(BundleFileUtil::GetMaxInstallPackageSize(), limit);
+
+    char hapPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.hap";
+    int fd = mkstemps(hapPath, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanupHap([&] {
+        close(fd);
+        unlink(hapPath);
+    });
+    std::string realPath;
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath), ERR_OK);
+    EXPECT_TRUE(BundleFileUtil::CheckFilePath(hapPath, realPath));
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_FALSE(BundleFileUtil::CheckFilePath(hapPath, realPath));
+    EXPECT_EQ(BundleUtil::CheckFilePath(hapPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+
+    char appPath[] = "/data/local/tmp/bms_package_limit_XXXXXX.app";
+    int appFd = mkstemps(appPath, 4);
+    ASSERT_GE(appFd, 0);
+    ScopeGuard cleanupApp([&] {
+        close(appFd);
+        unlink(appPath);
+    });
+    ASSERT_EQ(ftruncate(appFd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+    ASSERT_EQ(ftruncate(appFd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_EQ(BundleUtil::CheckAppFilePath(appPath, realPath, PackageCheckMode::ARCHIVE_QUERY), ERR_OK);
+}
+
+/**
+ * @tc.number: PreInstallPackageSize_001
+ * @tc.name: Check the preinstalled HAP and HSP size limit
+ * @tc.desc: Verify the inclusive 4 GiB boundary and preserve filtering during directory scans.
+ */
+HWTEST_F(BundleUtilTest, PreInstallPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char dir[] = "/data/local/tmp/bms_preinstall_limit_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    ScopeGuard cleanupDir([&] { rmdir(dir); });
+    for (const auto *fileName : { "test.hap", "test.hsp" }) {
+        const std::string path = std::string(dir) + "/" + fileName;
+        int fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanupFile([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        std::vector<std::string> realPaths;
+        ASSERT_EQ(ftruncate(fd, limit), 0);
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        realPaths.clear();
+        ASSERT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 1U);
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths, false, PackageCheckMode::PREINSTALL),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_TRUE(realPaths.empty());
+        EXPECT_EQ(BundleUtil::CheckFilePath({path}, realPaths), ERR_OK);
+    }
+}
+
+/**
+ * @tc.number: InstallPackageTotalSize_001
+ * @tc.name: Check the combined size of HAP and HSP files
+ * @tc.desc: Cover the 4 GiB boundary and the 200 GiB request limit.
+ */
+HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
+{
+    constexpr int64_t gib = 1024LL * 1024 * 1024;
+    constexpr int64_t limit = 200 * gib;
+
+    char hapPath[] = "/data/local/tmp/bms_package_total_XXXXXX.hap";
+    int hapFd = mkstemps(hapPath, 4);
+    ASSERT_GE(hapFd, 0);
+    ScopeGuard cleanupHap([&] {
+        close(hapFd);
+        unlink(hapPath);
+    });
+
+    char hspPath[] = "/data/local/tmp/bms_package_total_XXXXXX.hsp";
+    int hspFd = mkstemps(hspPath, 4);
+    ASSERT_GE(hspFd, 0);
+    ScopeGuard cleanupHsp([&] {
+        close(hspFd);
+        unlink(hspPath);
+    });
+
+    int64_t totalSize = 0;
+    ASSERT_EQ(ftruncate(hapFd, 3 * gib), 0);
+    ASSERT_EQ(ftruncate(hspFd, gib), 0);
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath}, totalSize), ERR_OK);
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hspPath}, totalSize), ERR_OK);
+    EXPECT_EQ(totalSize, 4 * gib);
+    EXPECT_FALSE(BundleUtil::IsLargeInstallPackage(totalSize));
+    EXPECT_TRUE(BundleUtil::IsLargeInstallPackage(totalSize + 1));
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}), ERR_OK);
+    ASSERT_EQ(ftruncate(hspFd, gib + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    ASSERT_EQ(ftruncate(hspFd, gib), 0);
+
+    ASSERT_EQ(ftruncate(hapFd, limit - gib), 0);
+    totalSize = 0;
+    ASSERT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath, hspPath}, totalSize), ERR_OK);
+    EXPECT_EQ(totalSize, limit);
+
+    ASSERT_EQ(ftruncate(hspFd, gib + 1), 0);
+    totalSize = 0;
+    EXPECT_EQ(BundleUtil::AccumulateInstallPackageSize({hapPath, hspPath}, totalSize),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+}
+
+/**
+ * @tc.number: LegacyInstallPackageSize_001
+ * @tc.name: LegacyInstallPackageSize
+ * @tc.desc: Legacy install entries reject an HSP above 4 GiB.
+ */
+HWTEST_F(BundleUtilTest, LegacyInstallPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char path[] = "/data/local/tmp/bms_legacy_install_XXXXXX.hsp";
+    int fd = mkstemps(path, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([&] {
+        close(fd);
+        unlink(path);
+    });
+    std::string realPath;
+    ASSERT_EQ(ftruncate(fd, limit), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::LEGACY_INSTALL), ERR_OK);
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::LEGACY_INSTALL),
+        ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_EQ(BundleUtil::CheckFilePath(path, realPath, PackageCheckMode::INSTALL), ERR_OK);
+}
+
+/**
+ * @tc.number: LegacyInstallDirectoryPackageSize_001
+ * @tc.name: Reject oversized packages by type during directory scans
+ * @tc.desc: Reject oversized HAP and HSP files regardless of suffix casing.
+ */
+HWTEST_F(BundleUtilTest, LegacyInstallDirectoryPackageSize_001, TestSize.Level2)
+{
+    constexpr int64_t limit = 4LL * 1024 * 1024 * 1024;
+    char dir[] = "/data/local/tmp/bms_legacy_install_dir_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    ScopeGuard cleanupDir([&] { rmdir(dir); });
+
+    const std::string validPath = std::string(dir) + "/valid.hsp";
+    const int validFd = open(validPath.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    ASSERT_GE(validFd, 0);
+    ScopeGuard cleanupValid([&] {
+        close(validFd);
+        unlink(validPath.c_str());
+    });
+
+    for (const char *name : {"test.hsp", "test.HSP", "test.HsP", "test.HAP"}) {
+        const std::string path = std::string(dir) + "/" + name;
+        const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+        ASSERT_GE(fd, 0);
+        ScopeGuard cleanupFile([&] {
+            close(fd);
+            unlink(path.c_str());
+        });
+
+        std::vector<std::string> realPaths;
+        ASSERT_EQ(ftruncate(fd, limit), 0);
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, true, PackageCheckMode::LEGACY_INSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 2U);
+
+        ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, true, PackageCheckMode::LEGACY_INSTALL),
+            ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+        realPaths.clear();
+        EXPECT_EQ(BundleUtil::CheckFilePath({dir}, realPaths, false, PackageCheckMode::PREINSTALL), ERR_OK);
+        EXPECT_EQ(realPaths.size(), 1U);
+    }
+}
+
+/**
  * @tc.number: DecompressToFile_001
  * @tc.name: test DecompressToFile with mkdir failure
  * @tc.desc: 1. output directory parent does not exist
@@ -1026,6 +1225,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0100, TestSize.Level2)
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_FALSE(ret);
     if (isEnableHmos) {
@@ -1033,6 +1236,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0100, TestSize.Level2)
     }
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1051,6 +1257,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0200, TestSize.Level2)
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (isEnableHmos) {
@@ -1058,6 +1268,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0200, TestSize.Level2)
     }
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1076,6 +1289,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0300, TestSize.Level2)
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (!isEnableHmos) {
@@ -1083,6 +1300,9 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0300, TestSize.Level2)
     }
     if (isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -1101,6 +1321,10 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0400, TestSize.Level2)
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     auto ret = BundleUtil::IsVmEnabled();
     EXPECT_TRUE(ret);
     if (!isEnableHmos) {
@@ -1108,6 +1332,137 @@ HWTEST_F(BundleUtilTest, IsVmEnabled_0400, TestSize.Level2)
     }
     if (!isEnableFusion) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0500
+ * @tc.name: test the IsVmEnabled with VM enabled.
+ * @tc.desc: test the IsVmEnabled when only VM is true.
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0500, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0600
+ * @tc.name: test the IsVmEnabled with HMOS and VM both enabled.
+ * @tc.desc: test the IsVmEnabled when HMOS and VM are both true (dual mode).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0600, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    if (isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0700
+ * @tc.name: test the IsVmEnabled with FUSION and VM enabled.
+ * @tc.desc: test the IsVmEnabled when FUSION and VM are true, HMOS is false (FTT).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0700, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: IsVmEnabled_0800
+ * @tc.name: test the IsVmEnabled with all three enabled.
+ * @tc.desc: test the IsVmEnabled when HMOS, FUSION and VM are all true (TTT).
+ */
+HWTEST_F(BundleUtilTest, IsVmEnabled_0800, TestSize.Level2)
+{
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    auto isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    auto ret = BundleUtil::IsVmEnabled();
+    EXPECT_TRUE(ret);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    if (!isEnableFusion) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
     }
 }
 

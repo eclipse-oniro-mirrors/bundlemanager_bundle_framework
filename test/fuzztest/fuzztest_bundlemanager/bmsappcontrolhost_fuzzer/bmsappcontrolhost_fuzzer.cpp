@@ -26,7 +26,7 @@
 
 using namespace OHOS::AppExecFwk;
 namespace OHOS {
-constexpr uint32_t CODE_MAX = 30;
+constexpr uint32_t CODE_MAX = 33;
 
 bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
 {
@@ -35,6 +35,11 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     MessageParcel reply;
     appControlHost.HandleAddAppInstallControlRule(datas, reply);
     appControlHost.HandleDeleteAppInstallControlRule(datas, reply);
+    appControlHost.HandleCleanAppRunningControlRule(datas, reply);
+    appControlHost.HandleGetAppRunningControlRule(datas, reply);
+    appControlHost.HandleGetAppRunningControlRuleResult(datas, reply);
+    appControlHost.HandleAddAppRunningControlRule(datas, reply);
+    appControlHost.HandleDeleteAppRunningControlRule(datas, reply);
 
     FuzzedDataProvider fdp(data, size);
     uint8_t code = fdp.ConsumeIntegralInRange<uint8_t>(0, CODE_MAX);
@@ -44,6 +49,69 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     datas.RewindRead(0);
     MessageOption option;
     appControlHost.OnRemoteRequest(code, datas, reply, option);
+
+    // Cover remaining Handle* IPC handlers directly with a fuzzed parcel.
+    // Each handler reads its own parameters from the parcel; rewind before every
+    // call so every handler is exercised with the full fuzzed buffer from offset 0.
+    MessageParcel fuzzedData;
+    MessageParcel fuzzedReply;
+    std::u16string handleDescriptor = AppControlHost::GetDescriptor();
+    fuzzedData.WriteInterfaceToken(handleDescriptor);
+    fuzzedData.WriteBuffer(data, size);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleCleanAppInstallControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetAppInstallControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleConfirmAppJumpControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleAddAppJumpControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteAppJumpControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteRuleByCallerBundleName(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteRuleByTargetBundleName(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetAppJumpControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetDisposedStatus(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetDisposedStatus(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteDisposedStatus(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetDisposedRules(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteDisposedRules(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetDisposedRules(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetDisposedRulesBySetter(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetAbilityRunningControlRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetDisposedRuleForCloneApp(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetDisposedRuleForCloneApp(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteDisposedRuleForCloneApp(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetUninstallDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetUninstallDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteUninstallDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleSetRecoverDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleGetRecoverDisposedRule(fuzzedData, fuzzedReply);
+    fuzzedData.RewindRead(0);
+    appControlHost.HandleDeleteRecoverDisposedRule(fuzzedData, fuzzedReply);
     return true;
 }
 }

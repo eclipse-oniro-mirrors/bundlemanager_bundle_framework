@@ -17,10 +17,12 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <map>
 #include <unistd.h>
 #include <set>
 
 #include "app_clone_preference.h"
+#include "app_log_tag_wrapper.h"
 #include "app_log_wrapper.h"
 #include "bundle_constants.h"
 #include "bundle_file_util.h"
@@ -284,6 +286,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_WITH_EL):
             errCode = HandleCreateBundleDataDirWithEl(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME):
+            errCode = HandleCreateBundleDataDirByBundleName(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_DATA_FILES):
             errCode = this->HandleCleanBundleDataFiles(data, reply);
             break;
@@ -434,9 +439,6 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_BUNDLE_STATS):
             errCode = this->HandleGetBundleStats(data, reply);
             break;
-        case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_BUNDLE_STATS_ASYNC):
-            errCode = this->HandleGetBundleStatsAsync(data, reply);
-            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::BATCH_GET_BUNDLE_STATS):
             errCode = this->HandleBatchGetBundleStats(data, reply);
             break;
@@ -528,6 +530,15 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALL_SHARED_BUNDLE_INFO):
             errCode = this->HandleGetAllSharedBundleInfo(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED):
+            errCode = HandleSetAlternateModuleEnabled(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE):
+            errCode = HandleGetAlternateModuleState(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE):
+            errCode = HandleQueryReconcileCache(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_SHARED_BUNDLE_INFO):
             errCode = this->HandleGetSharedBundleInfo(data, reply);
             break;
@@ -573,6 +584,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_DATA_GROUP_INFOS):
             errCode = this->HandleQueryDataGroupInfos(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_IPC_GROUP_INFOS):
+            errCode = this->HandleQueryIpcGroupInfos(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_PREFERENCE_DIR_BY_GROUP_ID):
             errCode = this->HandleGetPreferenceDirByGroupId(data, reply);
             break;
@@ -593,6 +607,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_JSON_PROFILE_FOR_SELF):
             errCode = this->HandleGetJsonProfileForSelf(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_LAUNCH_SERVICES):
+            errCode = this->HandleGetLaunchServices(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_BUNDLE_RESOURCE_PROXY):
             errCode = this->HandleGetBundleResourceProxy(data, reply);
@@ -753,6 +770,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALL_BUNDLE_DIRS):
             errCode = HandleGetAllBundleDirs(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR):
+            errCode = HandleGetExtensionSandboxDataDir(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALL_BUNDLE_CACHE):
             errCode = HandleGetAllBundleCacheStat(data, reply);
             break;
@@ -899,6 +919,10 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_BUNDLE_RESOURCE_ARCHIVE_INFO):
             errCode = this->HandleGetBundleResourceArchiveInfo(data, reply);
+            break;
+        case static_cast<uint32_t>(
+            BundleMgrInterfaceCode::CHECK_BUNDLE_EXIST_BY_DEVELOPER_ID_AND_ASSET_GROUP):
+            errCode = this->HandleCheckBundleExistByDeveloperIdAndAssetGroup(data, reply);
             break;
         default :
             APP_LOGW("bundleMgr host receives unknown code %{public}u", code);
@@ -2257,6 +2281,9 @@ ErrCode BundleMgrHost::HandleRegisterBundleStatusCallback(MessageParcel &data, M
 ErrCode BundleMgrHost::HandleRegisterBundleEventCallback(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    // bool is transferred before remote object, proxy and host are deployed
+    // and upgraded together in the same system image
+    bool notifyAllUsers = data.ReadBool();
     sptr<IRemoteObject> object = data.ReadRemoteObject();
     if (object == nullptr) {
         APP_LOGE("read IRemoteObject failed");
@@ -2267,6 +2294,7 @@ ErrCode BundleMgrHost::HandleRegisterBundleEventCallback(MessageParcel &data, Me
         APP_LOGE("Get bundleEventCallback failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
+    bundleEventCallback->SetNotifyAllUsers(notifyAllUsers);
     bool ret = RegisterBundleEventCallback(bundleEventCallback);
     if (!reply.WriteBool(ret)) {
         APP_LOGE("write ret failed");
@@ -3778,31 +3806,6 @@ ErrCode BundleMgrHost::HandleGetBundleStats(MessageParcel &data, MessageParcel &
     return ERR_OK;
 }
 
-ErrCode BundleMgrHost::HandleGetBundleStatsAsync(MessageParcel &data, MessageParcel &reply)
-{
-    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
-    std::string bundleName = data.ReadString();
-    int32_t userId = data.ReadInt32();
-    int32_t appIndex = data.ReadInt32();
-    uint32_t statFlag = data.ReadUint32();
-    sptr<IRemoteObject> object = data.ReadRemoteObject();
-    if (object == nullptr) {
-        APP_LOGE("read IBundleStatsCallback failed");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    sptr<IBundleStatsCallback> callback = iface_cast<IBundleStatsCallback>(object);
-    if (callback == nullptr) {
-        APP_LOGE("iface_cast IBundleStatsCallback failed");
-        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
-    }
-    ErrCode ret = GetBundleStatsAsync(bundleName, userId, appIndex, statFlag, callback);
-    if (!reply.WriteInt32(ret)) {
-        APP_LOGE("write result failed");
-        return ERR_APPEXECFWK_PARCEL_ERROR;
-    }
-    return ERR_OK;
-}
-
 ErrCode BundleMgrHost::HandleBatchGetBundleStats(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -4129,6 +4132,58 @@ ErrCode BundleMgrHost::HandleGetAllSharedBundleInfo(MessageParcel &data, Message
     return ERR_OK;
 }
 
+ErrCode BundleMgrHost::HandleSetAlternateModuleEnabled(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName;
+    std::string moduleName;
+    int64_t versionCode = 0;
+    bool isEnabled = false;
+    if (!data.ReadString(bundleName) || !data.ReadString(moduleName) ||
+        !data.ReadInt64(versionCode) || !data.ReadBool(isEnabled)) {
+        APP_LOGE("read alternate module request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    ErrCode result = SetAlternateModuleEnabled(bundleName, moduleName, versionCode, isEnabled);
+    if (!reply.WriteInt32(result)) {
+        APP_LOGE("write alternate module reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleGetAlternateModuleState(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName;
+    std::string moduleName;
+    int64_t versionCode = 0;
+    if (!data.ReadString(bundleName) || !data.ReadString(moduleName) || !data.ReadInt64(versionCode)) {
+        APP_LOGE("read alternate module request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    bool enabled = false;
+    ErrCode result = GetAlternateModuleState(bundleName, moduleName, versionCode, enabled);
+    if (!reply.WriteInt32(result) || (result == ERR_OK && !reply.WriteBool(enabled))) {
+        APP_LOGE("write alternate module reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleQueryReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName;
+    if (!data.ReadString(bundleName)) {
+        APP_LOGE("read reconcile cache query request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    APP_LOGD("query reconcile cache, bundleName: %{public}s", bundleName.c_str());
+    ErrCode result = QueryReconcileCache(bundleName, reply);
+    // Business results (permission denial and installd transfer errors) have already
+    // been written into the reply by the implementation; only parcel failures need
+    // to propagate as transport errors, mirroring the alternate module contract.
+    return (result == ERR_APPEXECFWK_PARCEL_ERROR) ? ERR_APPEXECFWK_PARCEL_ERROR : ERR_OK;
+}
+
 ErrCode BundleMgrHost::HandleGetSharedBundleInfo(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -4372,6 +4427,28 @@ ErrCode BundleMgrHost::HandleQueryDataGroupInfos(MessageParcel &data, MessagePar
     return ERR_OK;
 }
 
+ErrCode BundleMgrHost::HandleQueryIpcGroupInfos(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string bundleName = data.ReadString();
+    int32_t userId = data.ReadInt32();
+
+    std::vector<IpcGroupInfo> infos;
+    ErrCode ret = QueryIpcGroupInfos(bundleName, userId, infos);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret != ERR_OK) {
+        return ERR_OK;
+    }
+    if (!WriteParcelableVector(infos, reply)) {
+        APP_LOGE("write ipcGroupInfo failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrHost::HandleGetPreferenceDirByGroupId(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -4505,6 +4582,30 @@ ErrCode BundleMgrHost::HandleGetJsonProfileForSelf(MessageParcel &data, MessageP
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     if (ret == ERR_OK && WriteBigString(profile, reply) != ERR_OK) {
+        APP_LOGE("write failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleGetLaunchServices(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string bundleName = data.ReadString();
+    std::string moduleName = data.ReadString();
+    int32_t userId = data.ReadInt32();
+    APP_LOGD("bundleName : %{public}s, moduleName : %{public}s",
+        bundleName.c_str(), moduleName.c_str());
+    LaunchServicesResult result;
+    ErrCode ret = GetLaunchServices(bundleName, moduleName, userId, result);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret != ERR_OK) {
+        return ERR_OK;
+    }
+    if (!reply.WriteParcelable(&result)) {
         APP_LOGE("write failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
@@ -4653,6 +4754,25 @@ ErrCode BundleMgrHost::HandleCreateBundleDataDirWithEl(MessageParcel &data, Mess
     ErrCode ret = CreateBundleDataDirWithEl(userId, dirEl);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("Write reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCreateBundleDataDirByBundleName(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    LOG_I(BMS_TAG_INSTALLER, "CreateBundleDataDirByBundleName called");
+    std::string bundleName = data.ReadString();
+    int32_t userId = data.ReadInt32();
+    int32_t appIndex = data.ReadInt32();
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_INSTALLER, "Invalid param, bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    ErrCode ret = CreateBundleDataDirByBundleName(bundleName, userId, appIndex);
+    if (!reply.WriteInt32(ret)) {
+        LOG_E(BMS_TAG_INSTALLER, "Write reply failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;
@@ -5783,6 +5903,27 @@ ErrCode BundleMgrHost::HandleGetAllBundleDirs(MessageParcel &data, MessageParcel
     return ERR_OK;
 }
 
+ErrCode BundleMgrHost::HandleGetExtensionSandboxDataDir(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string extensionName;
+    if (!data.ReadString(extensionName)) {
+        APP_LOGE("read extension sandbox dir query failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    std::string dir;
+    auto ret = GetExtensionSandboxDataDir(extensionName, dir);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret == ERR_OK && !reply.WriteString(dir)) {
+        APP_LOGE("write dir failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrHost::HandleRegisterPluginEventCallback(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -6008,10 +6149,21 @@ ErrCode BundleMgrHost::HandleSetShortcutsEnabled(MessageParcel &data, MessagePar
         return ret;
     }
     bool isEnabled = data.ReadBool();
-    ret = SetShortcutsEnabled(shortcutInfos, isEnabled);
+    std::map<std::string, std::vector<std::string>> invalidShortcuts;
+    ret = SetShortcutsEnabled(shortcutInfos, isEnabled, invalidShortcuts);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("Write result failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!reply.WriteInt32(static_cast<int32_t>(invalidShortcuts.size()))) {
+        APP_LOGE("Write invalidShortcuts size failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    for (const auto &item : invalidShortcuts) {
+        if (!reply.WriteString(item.first) || !reply.WriteStringVector(item.second)) {
+            APP_LOGE("Write invalidShortcuts failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
     }
     return ERR_OK;
 }
@@ -6440,6 +6592,29 @@ ErrCode BundleMgrHost::HandleGetBundleResourceArchiveInfo(MessageParcel &data, M
     }
     if (ret == ERR_OK) {
         return WriteParcelInfoIntelligent<BundleResourceInfo>(info, reply);
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCheckBundleExistByDeveloperIdAndAssetGroup(
+    MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string developerId = data.ReadString();
+    std::string assetAccessGroup = data.ReadString();
+    int32_t userId = data.ReadInt32();
+    APP_LOGD("developerId %{private}s, assetAccessGroup %{private}s, userId %{public}d",
+        developerId.c_str(), assetAccessGroup.c_str(), userId);
+
+    bool isExist = false;
+    ErrCode ret = CheckBundleExistByDeveloperIdAndAssetGroup(developerId, assetAccessGroup, userId, isExist);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write errCode failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret == ERR_OK && !reply.WriteBool(isExist)) {
+        APP_LOGE("write isExist failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;
 }

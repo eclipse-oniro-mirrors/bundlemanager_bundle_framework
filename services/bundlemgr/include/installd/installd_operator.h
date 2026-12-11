@@ -36,6 +36,7 @@
 #include "ipc/extract_hnp_files_param.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/install_hnp_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "nocopyable.h"
 #include "skills_installer/skills_package_info.h"
@@ -296,6 +297,35 @@ public:
 
     static int64_t GetBundleInodeCount(int32_t uid);
 
+    /**
+     * @brief Get disk usage for one uid of a bundle.
+     * @param uid Indicates the uid resolved from a bundle entry.
+     * @param bundleName Indicates the bundle name for the data directories;
+     *        an empty name always takes the quota path.
+     * @param userId Indicates the user Id.
+     * @param appIndex Indicates the app index.
+     * @param dataSize Indicates the output disk usage in bytes
+     *        (st_blocks * 512 for scans, dqb_curspace for quota).
+     * @param inodeCount Indicates the optional output entry count: the
+     *        scanned entry count on the scan path, the quota inode count
+     *        (dqb_curinodes) on the quota path.
+     * @return Returns ERR_OK on success; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR when the data directories
+     *         cannot be resolved.
+     */
+    static ErrCode GetDiskUsageForUid(const int32_t uid, const std::string &bundleName,
+        const int32_t userId, const int32_t appIndex, int64_t &dataSize, int64_t *inodeCount = nullptr);
+
+    /**
+     * @brief Scan the data directories to get the total data size.
+     * @param paths Indicates the data directory paths to scan.
+     * @param dataSize Indicates the output total size in bytes (st_blocks * 512).
+     * @param inodeCount Indicates the output scanned entry count.
+     * @return Returns ERR_OK (walk failures degrade to partial results).
+     */
+    static ErrCode GetBundleDataStatByScan(const std::vector<std::string> &paths,
+        int64_t &dataSize, int64_t &inodeCount);
+
     static bool ScanDir(
         const std::string &dirPath, ScanMode scanMode, ResultMode resultMode, std::vector<std::string> &paths);
 
@@ -371,7 +401,7 @@ public:
         const std::string &cpuAbi, const std::string &tmpSoPath, int32_t uid);
 
     static ErrCode DecryptSoFile(const std::string &hapPath, const std::string &tmpHapPath, int32_t uid,
-        uint32_t fileSize, uint32_t offset);
+        uint64_t fileSize, uint64_t offset);
 
     static ErrCode RemoveEncryptedKey(int32_t uid, const std::vector<std::string> &soList);
 
@@ -498,6 +528,18 @@ public:
         const int32_t userId, std::vector<std::string> &dataDirPaths);
 
     /**
+     * @brief Get all app-uid-owned directory paths based on bundleName, appIndex
+     *        and userId.
+     * @param bundleName Indicates the bundle name.
+     * @param appIndex Indicates the app index.
+     * @param userId Indicates the user ID.
+     * @param dataDirPaths Output parameter containing vector of data directory paths.
+     * @return Returns true if successfully; returns false otherwise.
+     */
+    static bool GetBundleUserDataPaths(const std::string &bundleName, const int32_t appIndex,
+        const int32_t userId, std::vector<std::string> &dataDirPaths);
+
+    /**
      * @brief Collect application data file category statistics by file extension.
      *        Performs nftw traversal, per-extension size accumulation, and
      *        per-parent-directory grouping. Returns raw structured data without
@@ -610,7 +652,185 @@ public:
         const std::string &hapFilePath, int32_t userId);
     static std::string GetAbcRealPath(const std::string &bundleName, int32_t userId,
         const std::string &relativePath);
+    /**
+     * @brief Read an enterprise re-signature certificate file and extract its
+     *        subject organization and expiration.
+     * @param certPath Indicates the certificate file path.
+     * @param subjectOrg Indicates the Organization of the cert subject, falling
+     *        back to CommonName when Organization is absent.
+     * @param notAfter Indicates the notAfter time in milliseconds.
+     * @return Returns ERR_OK on success, or
+     *         ERR_APPEXECFWK_ENTERPRISE_CERT_READ_CERT_FAILED on read/parse
+     *         failure; on builds without code signature the read degrades to
+     *         empty data and parsing fails (RC-3).
+     */
+    static ErrCode ParseEnterpriseCertFile(const std::string &certPath,
+        std::string &subjectOrg, int64_t &notAfter);
+    /**
+     * @brief Create one dedup so link in the installs process: rotate a stale
+     *        position placeholder to its backup, delegate to the musl
+     *        OH_LinkDedupedSo, then delete the backup on success or restore
+     *        it on an abnormal result.
+     * @param libraryPath Indicates the so path the link is created at, inside
+     *        the bundle code dir (or its +new- staging dir) of the caller.
+     * @param sha256 Indicates the sha256 of the so removed at build time.
+     * @param resultCode Indicates the musl SO_DEDUP_RESULT_* code of the
+     *        attempt, meaningful on every return path.
+     * @return Returns ERR_OK when musl was invoked whatever the result code
+     *         is; ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED when the link
+     *         position cannot be prepared or is occupied by a directory.
+     */
+    static ErrCode LinkDedupedSo(const std::string &libraryPath, const std::string &sha256,
+        uint32_t &resultCode);
+    /**
+     * @brief Check a so path stays inside the bundle code dir (or its +new-
+     *        staging dir) of the named bundle and carries a valid file name.
+     * @param bundleName Indicates the owner bundle of the link domain.
+     * @param libraryPath Indicates the so path to validate.
+     * @return Returns true when the path is a valid file name inside the
+     *         bundle's own existing domain; false otherwise.
+     */
+    static bool IsValidDedupSoPath(const std::string &bundleName, const std::string &libraryPath);
+    /**
+     * @brief Check a sha256 value is a 64-character hex digest.
+     * @param sha256 Indicates the value to validate.
+     * @return Returns true for a 64-character hex string; false otherwise.
+     */
+    static bool IsValidDedupSoSha256(const std::string &sha256);
+
+    /**
+     * @brief Reconcile cache: ensure the shared public cache directory
+     *        <rootDir>/public exists. Both levels are created with mode 0700
+     *        and the permission bits are re-asserted on every call (idempotent).
+     * @param rootDir Indicates the cache root directory (default: the device
+     *        service path; tests may inject a writable temp directory).
+     * @return Returns ERR_OK if the directory is ready; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for an invalid rootDir;
+     *         returns ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode EnsureCacheDir(
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: persist one bundle-level record atomically as
+     *        <rootDir>/public/<effectiveBundleName>.cache (single shared copy
+     *        per bundle, no user-dimension addressing). The record is
+     *        written to a same-directory tmp file (O_TRUNC clears crash
+     *        residue), fsynced, then renamed over the target file: readers
+     *        observe either the old complete content or the new one, never a
+     *        partial write. Any failure unlinks the tmp file.
+     * @param param Indicates the bundle-level record; param.bundleName is the
+     *        effective bundle name (also the cache file name).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success; returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR
+     *         for invalid bundleName or field size overflow; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode WriteReconcileCache(const ReconcileCacheParam &param,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: persist a batch of bundle-level records under
+     *        <rootDir>/public, fanning the records out onto the FFRT worker
+     *        pool (v15 batch create — the OTA rebuild path). Each record is
+     *        written with exactly the single-record semantics (same
+     *        bundleName stripe lock, tmp+fsync+rename atomic replace, format
+     *        v4 field set) — the striped locks already live in this process,
+     *        so concurrent single writes/removals stay mutually exclusive
+     *        with no new sync primitives. Per-record failures are skipped
+     *        and counted, never blocking the batch (best-effort).
+     * @param params Indicates the bundle-level records to persist.
+     * @param failedCount Output: how many records failed.
+     * @param rootDir Indicates the cache root the records land under
+     *        (defaults to the production root; tests inject their own).
+     * @return Returns ERR_OK when the fan-out drained (failures are carried
+     *         by failedCount, not by the return code).
+     */
+    static ErrCode BatchWriteReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: remove the cache file (and any tmp residue) of
+     *        one bundle from <rootDir>/public. Idempotent: a missing file is
+     *        a success (uninstall of a bundle without cache record).
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success (including no-record); returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure.
+     */
+    static ErrCode RemoveReconcileCacheFiles(const std::string &bundleName,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: parse the record of one bundle from
+     *        <rootDir>/public. The three failure states carry distinct error
+     *        codes (v12): a missing file reports NOT_EXIST (a normal
+     *        no-record state), a present-but-unusable file (abnormal size,
+     *        bad magic/version/payloadSize or field overflow) reports
+     *        PARSE_FAILED, and an access failure (stat/open/read) reports
+     *        RW_FAILED.
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param param Output: the parsed bundle-level record (valid when ERR_OK).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK on success (record returned); returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST when no cache
+     *         file exists; returns ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED
+     *         when the file exists but cannot be parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure;
+     *         returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params.
+     */
+    static ErrCode ParseReconcileCacheFile(const std::string &bundleName,
+        ReconcileCacheParam &param, const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache (v13 batch query): walk the public directory
+     *        and parse every finished record — installd-only surface, no
+     *        BMS relay. Per-file failures (a raced removal surfacing as
+     *        NOT_EXIST, a corrupt record as PARSE_FAILED) are skipped and
+     *        logged, never failing the whole walk; a missing or empty
+     *        directory yields an empty list. The result is deterministic:
+     *        ascending bundleName order (directory order is
+     *        filesystem-defined). Readers stay lock free, so the walk can
+     *        run against concurrent writers and removers.
+     * @param params Output: all successfully parsed records (valid when
+     *        ERR_OK).
+     * @param rootDir Indicates the cache root directory (default: device path).
+     * @return Returns ERR_OK when the walk completed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED when the
+     *         directory cannot be read; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for invalid params.
+     */
+    static ErrCode QueryAllReconcileCacheFiles(std::vector<ReconcileCacheParam> &params,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: build the shared public cache directory path
+     *        "<rootDir>/public".
+     */
+    static std::string GetReconcileCacheDir(
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
+    /**
+     * @brief Reconcile cache: build the cache file path
+     *        "<rootDir>/public/<effectiveBundleName>.cache".
+     */
+    static std::string GetReconcileCacheFilePath(const std::string &bundleName,
+        const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
+
 private:
+    // Reconcile cache helpers: atomic tmp+fsync+rename write (any step failure
+    // unlinks the tmp file) and the binary record codec (header + length
+    // prefixed fields, little endian).
+    static ErrCode WriteFileAtomically(const std::string &targetPath, const std::vector<uint8_t> &payload);
+    static bool EncodeReconcileCacheRecord(const ReconcileCacheParam &param, std::vector<uint8_t> &payload);
+    static bool DecodeReconcileCacheRecord(const std::vector<uint8_t> &payload, ReconcileCacheParam &param);
+    static void AppendU32(std::vector<uint8_t> &buffer, uint32_t value);
+    static bool AppendStringField(std::vector<uint8_t> &buffer, const std::string &value);
+    static bool ReadU32(const uint8_t *&cursor, const uint8_t *end, uint32_t &value);
+    static bool ReadStringField(const uint8_t *&cursor, const uint8_t *end, std::string &value);
+
     static bool ObtainNativeSoFile(const BundleExtractor &extractor, const std::string &cpuAbi,
         std::vector<std::string> &soEntryFiles);
 
@@ -652,6 +872,8 @@ private:
     static int32_t MigrateDataCreateAhead(
         const std::string &sourcePaths, std::string &destinationPath, const OwnershipInfo &info);
     static bool ReadCert(const std::string &path, std::vector<unsigned char> &certData);
+    static ErrCode ParseEnterpriseCertInfo(const std::vector<unsigned char> &certData,
+        std::string &subjectOrg, int64_t &notAfter);
     static std::optional<struct dqblk> GetQuotaData(int32_t uid);
     static bool CheckDeviceMode(char *buf);
     static bool CheckEfuseStatus(char *buf);

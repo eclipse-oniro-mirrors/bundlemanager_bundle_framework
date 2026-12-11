@@ -20,6 +20,7 @@
 
 #include "bundle_stream_installer_interface.h"
 #include "clone_param.h"
+#include "enterprise_cert_info.h"
 #include "status_receiver_interface.h"
 #include "install_param.h"
 #include "plugin/install_plugin_param.h"
@@ -178,6 +179,18 @@ public:
         return ERR_OK;
     }
 
+    /**
+     * @brief Reinstall an already installed application by bundleName using its existing HAP paths.
+     *        This is an escape path for broken installs; it must not change existing InstallExisted semantics.
+     * @param bundleName Indicates the bundle name of the application to reinstall.
+     * @param userId Indicates the target user id for target-instance validation/selection.
+     * @return Returns ERR_OK if the application is reinstalled successfully; returns errcode otherwise.
+     */
+    virtual ErrCode InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId)
+    {
+        return ERR_OK;
+    }
+
     virtual ErrCode InstallEnterpriseReSignatureCert(const std::string &certAlias, int32_t fd, int32_t userId)
     {
         return ERR_OK;
@@ -210,6 +223,12 @@ public:
     }
 
     virtual ErrCode DeleteReSignCert(int32_t userId)
+    {
+        return ERR_OK;
+    }
+
+    virtual ErrCode GetEnterpriseReSignatureCertInfo(
+        int32_t userId, std::vector<EnterpriseCertInfo> &certInfos)
     {
         return ERR_OK;
     }

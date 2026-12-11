@@ -27,6 +27,7 @@ config("bundlemgr_common_config") {
     "include/bundlemgr",
     "include/bms_extension",
     "include/bundle_backup",
+    "include/bundle_clean",
     "include/bundle_resource",
     "include/bundle_skill",
     "include/cli_sandbox",
@@ -390,6 +391,7 @@ ohos_shared_library("libbms") {
     "hilog:libhilog",
     "hitrace:hitrace_meter",
     "hitrace:libhitracechain",
+    "hiview:boot_detector_hiview",
     "icu:shared_icuuc",
     "init:libbegetutil",
     "ipc:ipc_single",
@@ -512,6 +514,12 @@ ohos_shared_library("libbms") {
     sources += [ "src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
+  }
+
+  if (defined(global_parts_info) &&
+      defined(global_parts_info.security_security_guard)) {
+    external_deps += [ "security_guard:libsg_collect_sdk" ]
+    defines += [ "SECURITY_GUARD_ENABLE" ]
   }
 
   if (current_cpu == "arm64") {
@@ -693,6 +701,7 @@ ohos_shared_library("installs") {
     "init:libbegetutil",
     "ipc:ipc_single",
     "memmgr:memmgrclient",
+    "musl:musl_headers",
     "openssl:libcrypto_shared",
     "safwk:system_ability_fwk",
     "samgr:samgr_proxy",

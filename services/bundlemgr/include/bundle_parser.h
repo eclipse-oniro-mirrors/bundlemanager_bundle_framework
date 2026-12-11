@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2024 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -19,6 +19,7 @@
 #include <set>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "app_privilege_capability.h"
 #include "appexecfwk_errors.h"
@@ -29,6 +30,14 @@
 
 namespace OHOS {
 namespace AppExecFwk {
+// Dedup so info parsed from the dedupfiles.json carried in a HAP; install-time
+// transient data that is not persisted.
+struct DedupSoInfo {
+    std::string originalPathInHap;  // relative path in the HAP, e.g. libs/arm64-v8a/libc++_shared.so
+    std::string originalSha256;     // 64-character (256-bit) hexadecimal string
+};
+using DedupSoInfoList = std::vector<DedupSoInfo>;
+
 class BundleParser {
 private:
     bool CheckRouterData(nlohmann::json data) const;
@@ -58,6 +67,23 @@ public:
      * @return Returns ERR_OK if the bundle successfully parsed; returns ErrCode otherwise.
      */
     ErrCode ParseSysCap(const std::string &pathName, std::vector<std::string> &sysCaps) const;
+    /**
+     * @brief Parse the dedupfiles.json carried in the HAP root, then save in
+     *        dedupSoInfoList. Install-time transient data, not persisted.
+     * @param pathName Indicates the path of the HAP file.
+     * @param bundleName Indicates the name of the bundle being installed; used
+     *        only to carry the failing bundle in the error logs.
+     * @param dedupSoInfoList Indicates the obtained dedup so info list. The
+     *        list is valid only on an ERR_OK return: on a failure return it is
+     *        not cleared and may hold entries validated before the failure
+     *        point (documented contract), so callers must discard it unless
+     *        ERR_OK is returned.
+     * @return Returns ERR_OK with an empty list when the HAP carries no
+     *         dedupfiles.json; PARSE_FAILED when the manifest is invalid;
+     *         PARSE_UNEXPECTED when the HAP container cannot be opened.
+     */
+    ErrCode ParseDedupFiles(const std::string &pathName, const std::string &bundleName,
+        DedupSoInfoList &dedupSoInfoList) const;
     /**
      * @brief Parse scanInfos by the configFile.
      * @param configFile Indicates the path of configFile.
@@ -111,6 +137,15 @@ public:
         const std::string &permissionFile, std::set<DefaultPermission> &defaultPermissions) const;
 
     static std::map<std::string, std::string> ParseAclExtendedMap(const std::string &appServiceCapabilities);
+
+    /**
+     * @brief Parse ipcGroupIds declared in app-services-capabilities, with soft filter.
+     *        Invalid ids (teamId + exactly 4 decimal digits, total length <= 1024) are dropped;
+     *        at most 150 valid ids are kept. Never throws on malformed input.
+     * @param appServiceCapabilities Indicates the app service capabilities json string.
+     * @return Returns the valid ipcGroupIds; empty if not granted or not declared.
+     */
+    static std::vector<std::string> ParseIpcGroupIds(const std::string &appServiceCapabilities);
 
     /**
      * @brief Parse default extension type name file, then save in ParseExtensionTypeConfig info.

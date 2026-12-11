@@ -36,6 +36,7 @@ public:
     static ATokenTypeEnum GetTokenType(AccessTokenID tokenID);
     /* Get token type from flag in tokenId, which doesn't depend on ATM service */
     static ATokenTypeEnum GetTokenTypeFlag(AccessTokenID tokenID);
+    static int32_t ReloadNativeTokenInfo();
     static int VerifyAccessToken(AccessTokenID tokenID, const std::string& permissionName);
     // ---- SPM interfaces mirrored from the real accesstoken_kit.h (test_spm_inter) ----
     static int32_t CheckHapSignInfo(const BundleHapList& list, uint32_t flag, int32_t& sessionId,
@@ -71,6 +72,8 @@ public:
     static int GetDefPermission(const std::string& permissionName, PermissionDef& permissionDefResult);
     static int GetDefPermissions(AccessTokenID tokenID, std::vector<PermissionDef>& permList);
     static int GetReqPermissions(
+        AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList, PermissionGrantType filter);
+    static int GetReqPermissions(
         AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList, bool isSystemGrant);
     static int GrantPermission(AccessTokenID tokenID, const std::string& permissionName, uint32_t flag);
     static int ClearUserGrantedPermissionState(AccessTokenID tokenID);
@@ -84,6 +87,8 @@ public:
     static int GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes);
     static int32_t ResetDatabaseRecoveryStatus();
     static bool IsCliToolToken(uint64_t tokenId);
+    static bool TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode);
+    static bool TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName);
 };
 
 // Test hooks for BMS unit tests only.
@@ -100,9 +105,11 @@ void SetUpdateHapTokenResultForTest(int32_t ret);
 // answer the real AT side would return — the trusted bundle info cached under
 // the session id allocated by CheckHapSignInfo, and the identity allocated
 // for a fresh install.
+void ResetSpmKitMockValuesForTest();
 void SetSpmTrustedBundleInfosForTest(const std::vector<TrustedBundleInfo>& bundleInfos);
 void SetSpmCheckHapSignInfoSessionIdForTest(int32_t sessionId);
 void SetSpmPrepareIdentityForTest(uint64_t tokenId, int32_t uid);
+void SetSpmPrepareIdentityResultForTest(int32_t ret);
 // Follow-user identity mode: when enabled, PrepareHapIdentity allocates the
 // fresh uid INSIDE the uid segment of the user the identity is prepared for
 // (HapBaseInfo.userID), keeping the bundle-id offset of the uid staged via
@@ -135,6 +142,13 @@ std::string MakeSpmReleaseProvisionRawForTest(const std::string& bundleName,
     const std::string& appDistributionType, bool allowAppShareLibrary = false,
     const std::string& appFeature = "hos_normal_app", const std::string& apl = "normal",
     const std::string& appIdentifier = "test-app-identifier");
+void SetPermissionDeniedForTest(const std::string& permissionName, bool denied);
+// Permission-opcode registry for the permission bitmap transfer stubs: the
+// real TransferPermissionToOpcode consults the access token service's static
+// opcode table; tests register the mappings they need and get everything else
+// answered as "unknown" (bitmap bit not set, install not blocked).
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode);
+void ResetPermissionOpcodesForTest();
 } // namespace AccessToken
 } // namespace Security
 } // namespace OHOS

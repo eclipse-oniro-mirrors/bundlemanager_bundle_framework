@@ -173,5 +173,18 @@ ErrCode BundleVerifyMgr::ParseHapProfile(const std::string &filePath, HapVerifyR
     }
     return ERR_APPEXECFWK_INSTALL_INTERNAL_ERROR;
 }
+
+ErrCode BundleVerifyMgr::GetHapSignTime(const std::string &bundlePath, int64_t &signTime)
+{
+    auto ret = Security::Verify::GetHapSignTime(bundlePath, signTime);
+    APP_LOGI("GetHapSignTime result %{public}d", ret);
+    size_t len = sizeof(HAP_VERIFY_ERR_MAP_KEY) / sizeof(HAP_VERIFY_ERR_MAP_KEY[0]);
+    for (size_t i = 0; i < len; i++) {
+        if (ret == HAP_VERIFY_ERR_MAP_KEY[i]) {
+            return HAP_VERIFY_ERR_MAP_VALUE[i];
+        }
+    }
+    return ERR_APPEXECFWK_INSTALL_INTERNAL_ERROR;
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

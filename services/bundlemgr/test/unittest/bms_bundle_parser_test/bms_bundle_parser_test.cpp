@@ -1950,6 +1950,57 @@ const nlohmann::json MODULE_JSON_17 = R"(
     }
 })"_json;
 
+const nlohmann::json MODULE_JSON_18 = R"({
+        "app": {
+            "bundleName": "com.example.permissioncontrolmode",
+            "debug": true,
+            "icon": "$media:app_icon",
+            "iconId": 16777220,
+            "label": "$string:app_name",
+            "labelId": 16777216,
+            "minAPIVersion": 9,
+            "minMinorAPIVersion": 0,
+            "minPatchAPIVersion": 0,
+            "targetAPIVersion": 9,
+            "vendor": "example",
+            "versionCode": 1000000,
+            "versionName": "1.0.0"
+        },
+        "module": {
+            "deliveryWithInstall": true,
+            "description": "$string:entry_desc",
+            "descriptionId": 16777219,
+            "deviceTypes": [ "default" ],
+            "abilities": [
+                {
+                    "description": "$string:MainAbility_desc",
+                    "descriptionId": 16777217,
+                    "icon": "$media:icon",
+                    "iconId": 16777221,
+                    "label": "$string:MainAbility_label",
+                    "labelId": 16777218,
+                    "name": "MainAbility",
+                    "launchType": "standard",
+                    "orientation": "unspecified",
+                    "srcEntrance": "./ets/MainAbility/MainAbility.ts",
+                    "visible": true
+                }
+            ],
+            "name": "entry",
+            "installationFree": false,
+            "mainElement": "MainAbility",
+            "pages": "$profile:main_pages",
+            "srcEntrance": "./ets/Application/AbilityStage.ts",
+            "type": "entry",
+            "virtualMachine": "ark0.0.0.3",
+            "executableBinaryPaths": [
+                {
+                    "path": "libs/arm64-v8a/policy.bin"
+                }
+            ]
+        }
+})"_json;
+
 InnerBundleInfo CreateInnerBundleInfoForTest(const std::string &bundleName,
     const std::string &modulePackage, const std::string &moduleName, int32_t userId, int32_t uid)
 {
@@ -3099,6 +3150,159 @@ HWTEST_F(BmsBundleParserTest, TestParse_3300, Function | SmallTest | Level1)
     ErrCode result = moduleProfile.TransformTo(
         profileFileBuffer, bundleExtractor, innerBundleInfo);
     EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_001
+ * @tc.name: test module.json permissionControlMode=inheritParentProcess
+ * @tc.desc: 1. permissionControlMode is inheritParentProcess
+ *           2. verify TransformTo keeps inheritParentProcess
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_001, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = "inheritParentProcess";
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_FALSE(innerBundleInfo.innerModuleInfos_.empty());
+    const auto &bins = innerBundleInfo.innerModuleInfos_.begin()->second.executableBinaryPaths;
+    ASSERT_EQ(bins.size(), 1u);
+    EXPECT_EQ(bins[0].permissionControlMode, PermissionControlMode::INHERIT_PARENT_PROCESS);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_002
+ * @tc.name: test module.json without permissionControlMode
+ * @tc.desc: 1. permissionControlMode field is missing
+ *           2. verify default value is independent
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_002, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_FALSE(innerBundleInfo.innerModuleInfos_.empty());
+    const auto &bins = innerBundleInfo.innerModuleInfos_.begin()->second.executableBinaryPaths;
+    ASSERT_EQ(bins.size(), 1u);
+    EXPECT_EQ(bins[0].permissionControlMode, PermissionControlMode::INDEPENDENT);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_003
+ * @tc.name: test module.json unknown permissionControlMode string
+ * @tc.desc: 1. permissionControlMode is unknown string
+ *           2. verify falls back to independent
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_003, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = "notAValidMode";
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_FALSE(innerBundleInfo.innerModuleInfos_.empty());
+    const auto &bins = innerBundleInfo.innerModuleInfos_.begin()->second.executableBinaryPaths;
+    ASSERT_EQ(bins.size(), 1u);
+    EXPECT_EQ(bins[0].permissionControlMode, PermissionControlMode::INDEPENDENT);
+    EXPECT_NE(bins[0].permissionControlMode, PermissionControlMode::INHERIT_PARENT_PROCESS);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_004
+ * @tc.name: test module.json permissionControlMode non-string type
+ * @tc.desc: 1. permissionControlMode is bool
+ *           2. verify return ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_004, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = true;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_005
+ * @tc.name: test module.json permissionControlMode numeric type
+ * @tc.desc: 1. permissionControlMode is number
+ *           2. verify return ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_005, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = 1;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_006
+ * @tc.name: test module.json permissionControlMode=independent
+ * @tc.desc: 1. permissionControlMode is independent
+ *           2. verify TransformTo keeps independent
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_006, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = "independent";
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_FALSE(innerBundleInfo.innerModuleInfos_.empty());
+    const auto &bins = innerBundleInfo.innerModuleInfos_.begin()->second.executableBinaryPaths;
+    ASSERT_EQ(bins.size(), 1u);
+    EXPECT_EQ(bins[0].permissionControlMode, PermissionControlMode::INDEPENDENT);
+}
+
+/**
+ * @tc.number: PermissionControlMode_Transform_007
+ * @tc.name: test module.json permissionControlMode empty string
+ * @tc.desc: 1. permissionControlMode is empty string
+ *           2. verify falls back to independent
+ */
+HWTEST_F(BmsBundleParserTest, PermissionControlMode_Transform_007, Function | SmallTest | Level0)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    nlohmann::json profileJson = MODULE_JSON_18;
+    profileJson["module"]["executableBinaryPaths"][0]["permissionControlMode"] = "";
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode ret = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_FALSE(innerBundleInfo.innerModuleInfos_.empty());
+    const auto &bins = innerBundleInfo.innerModuleInfos_.begin()->second.executableBinaryPaths;
+    ASSERT_EQ(bins.size(), 1u);
+    EXPECT_EQ(bins[0].permissionControlMode, PermissionControlMode::INDEPENDENT);
 }
 
 /**
@@ -5401,6 +5605,93 @@ HWTEST_F(BmsBundleParserTest, ParseAppPreloadPhase_0300, Function | SmallTest | 
 }
 
 /**
+ * @tc.number: ApplicationInfo_KeepDataOnUninstall_0100
+ * @tc.name: parse keepDataOnUninstall
+ * @tc.desc: 1. system running normally
+ *           2. test parsing success when keepDataOnUninstall is true
+ */
+HWTEST_F(BmsBundleParserTest, ApplicationInfo_KeepDataOnUninstall_0100, Function | SmallTest | Level1)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+
+    nlohmann::json profileJson = MODULE_JSON_10;
+    profileJson["app"]["keepDataOnUninstall"] = true;
+    profileFileBuffer << profileJson.dump();
+
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(innerBundleInfo.GetBaseApplicationInfo().keepDataOnUninstall);
+}
+
+/**
+ * @tc.number: ApplicationInfo_KeepDataOnUninstall_0200
+ * @tc.name: parse keepDataOnUninstall
+ * @tc.desc: 1. system running normally
+ *           2. test default value is false when keepDataOnUninstall is not configured
+ */
+HWTEST_F(BmsBundleParserTest, ApplicationInfo_KeepDataOnUninstall_0200, Function | SmallTest | Level1)
+{
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+
+    nlohmann::json profileJson = MODULE_JSON_11;
+    profileFileBuffer << profileJson.dump();
+
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_FALSE(innerBundleInfo.GetBaseApplicationInfo().keepDataOnUninstall);
+}
+
+/**
+ * @tc.number: ApplicationInfo_KeepDataOnUninstall_0300
+ * @tc.name: parcel keepDataOnUninstall
+ * @tc.desc: 1. system running normally
+ *           2. test keepDataOnUninstall survives ApplicationInfo parcel roundtrip
+ */
+HWTEST_F(BmsBundleParserTest, ApplicationInfo_KeepDataOnUninstall_0300, Function | SmallTest | Level1)
+{
+    ApplicationInfo appInfo;
+    appInfo.name = "com.ohos.test";
+    appInfo.bundleName = "com.ohos.test";
+    appInfo.keepDataOnUninstall = true;
+
+    Parcel parcel;
+    ASSERT_TRUE(appInfo.Marshalling(parcel));
+
+    ApplicationInfo *restoredInfo = ApplicationInfo::Unmarshalling(parcel);
+    ASSERT_NE(restoredInfo, nullptr);
+    EXPECT_TRUE(restoredInfo->keepDataOnUninstall);
+    delete restoredInfo;
+}
+
+/**
+ * @tc.number: ApplicationInfo_KeepDataOnUninstall_0400
+ * @tc.name: update keepDataOnUninstall
+ * @tc.desc: 1. system running normally
+ *           2. test keepDataOnUninstall is synchronized when base application info is updated
+ */
+HWTEST_F(BmsBundleParserTest, ApplicationInfo_KeepDataOnUninstall_0400, Function | SmallTest | Level1)
+{
+    ApplicationInfo oldApplicationInfo;
+    oldApplicationInfo.keepDataOnUninstall = false;
+    InnerBundleInfo oldInnerBundleInfo;
+    oldInnerBundleInfo.SetBaseApplicationInfo(oldApplicationInfo);
+
+    ApplicationInfo newApplicationInfo;
+    newApplicationInfo.keepDataOnUninstall = true;
+    InnerBundleInfo newInnerBundleInfo;
+    newInnerBundleInfo.SetBaseApplicationInfo(newApplicationInfo);
+
+    oldInnerBundleInfo.UpdateBaseApplicationInfo(newInnerBundleInfo);
+    EXPECT_TRUE(oldInnerBundleInfo.GetBaseApplicationInfo().keepDataOnUninstall);
+}
+
+/**
  * @tc.number: ParseBuildVersion_0100
  * @tc.name: parse buildVersion
  * @tc.desc: 1. system running normally
@@ -5540,12 +5831,14 @@ HWTEST_F(BmsBundleParserTest, FormInfo_0300, Function | MediumTest | Level1)
     jsonObject["resizable"] = true;
     jsonObject["isColorModeRefreshEnabled"] = true;
     jsonObject["enableTint"] = true;
+    jsonObject["enableReminderAgentRefresh"] = true;
     FormInfo formInfo;
     from_json(jsonObject, formInfo);
     EXPECT_EQ(formInfo.name, "testName");
     EXPECT_TRUE(formInfo.resizable);
     EXPECT_TRUE(formInfo.isColorModeRefreshEnabled);
-    EXPECT_TRUE(formInfo.enableTint);
+    EXPECT_EQ(formInfo.enableTint, BoolEnum::BOOL_TRUE);
+    EXPECT_TRUE(formInfo.enableReminderAgentRefresh);
 }
 
 /**
@@ -5560,12 +5853,29 @@ HWTEST_F(BmsBundleParserTest, FormInfo_0400, Function | MediumTest | Level1)
     formInfo.name = "testName";
     formInfo.resizable = true;
     formInfo.isColorModeRefreshEnabled = true;
-    formInfo.enableTint = true;
+    formInfo.enableTint = BoolEnum::BOOL_TRUE;
+    formInfo.enableReminderAgentRefresh = true;
     to_json(jsonObject, formInfo);
     EXPECT_TRUE(jsonObject["resizable"]);
     EXPECT_EQ(jsonObject["name"], "testName");
     EXPECT_TRUE(jsonObject["isColorModeRefreshEnabled"]);
     EXPECT_TRUE(jsonObject["enableTint"]);
+    EXPECT_TRUE(jsonObject["enableReminderAgentRefresh"]);
+}
+
+/**
+ * @tc.number: FormInfo_0450
+ * @tc.name: Test from_json default enableTint
+ * @tc.desc: verify enableTint defaults to BOOL_UNSPECIFIED when not specified in JSON
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_0450, Function | MediumTest | Level1)
+{
+    nlohmann::json jsonObject;
+    jsonObject["name"] = "testName";
+    FormInfo formInfo;
+    from_json(jsonObject, formInfo);
+    EXPECT_EQ(formInfo.name, "testName");
+    EXPECT_EQ(formInfo.enableTint, BoolEnum::BOOL_UNSPECIFIED);
 }
 
 /**
@@ -5668,6 +5978,114 @@ HWTEST_F(BmsBundleParserTest, FormInfo_0900, Function | MediumTest | Level1)
     EXPECT_EQ(info->updateEnabled, false);
     if (info != nullptr) {
         delete info;
+    }
+}
+
+/**
+ * @tc.number: FormInfo_1000
+ * @tc.name: Test from_json enableTint false
+ * @tc.desc: test enableTint of FormInfo from_json with false value
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_1000, Function | MediumTest | Level1)
+{
+    nlohmann::json jsonObject;
+    jsonObject["name"] = "testName";
+    jsonObject["enableTint"] = false;
+    FormInfo formInfo;
+    from_json(jsonObject, formInfo);
+    EXPECT_EQ(formInfo.name, "testName");
+    EXPECT_EQ(formInfo.enableTint, BoolEnum::BOOL_FALSE);
+}
+
+/**
+ * @tc.number: FormInfo_1100
+ * @tc.name: Test from_json enableTint type error
+ * @tc.desc: test enableTint of FormInfo from_json with wrong type
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_1100, Function | MediumTest | Level1)
+{
+    nlohmann::json jsonObject;
+    jsonObject["name"] = "testName";
+    jsonObject["enableTint"] = "not_bool";
+    FormInfo formInfo;
+    from_json(jsonObject, formInfo);
+    EXPECT_EQ(formInfo.enableTint, BoolEnum::BOOL_UNSPECIFIED);
+}
+
+/**
+ * @tc.number: FormInfo_1200
+ * @tc.name: Test to_json enableTint false
+ * @tc.desc: test enableTint of FormInfo to_json with BOOL_FALSE
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_1200, Function | MediumTest | Level1)
+{
+    nlohmann::json jsonObject;
+    FormInfo formInfo;
+    formInfo.name = "testName";
+    formInfo.enableTint = BoolEnum::BOOL_FALSE;
+    to_json(jsonObject, formInfo);
+    EXPECT_EQ(jsonObject["name"], "testName");
+    EXPECT_FALSE(jsonObject["enableTint"].get<bool>());
+}
+
+/**
+ * @tc.number: FormInfo_1300
+ * @tc.name: Test to_json enableTint unspecified
+ * @tc.desc: test enableTint of FormInfo to_json with BOOL_UNSPECIFIED
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_1300, Function | MediumTest | Level1)
+{
+    nlohmann::json jsonObject;
+    FormInfo formInfo;
+    formInfo.name = "testName";
+    formInfo.enableTint = BoolEnum::BOOL_UNSPECIFIED;
+    to_json(jsonObject, formInfo);
+    EXPECT_EQ(jsonObject["name"], "testName");
+    EXPECT_FALSE(jsonObject.contains("enableTint"));
+}
+
+/**
+ * @tc.number: FormInfo_1400
+ * @tc.name: Test IPC Marshalling and Unmarshalling enableTint
+ * @tc.desc: test enableTint of FormInfo IPC round-trip
+ */
+HWTEST_F(BmsBundleParserTest, FormInfo_1400, Function | MediumTest | Level1)
+{
+    FormInfo formInfo;
+    formInfo.name = NAME;
+    formInfo.enableTint = BoolEnum::BOOL_TRUE;
+    Parcel parcel;
+    auto ret = formInfo.Marshalling(parcel);
+    EXPECT_TRUE(ret);
+    auto info = formInfo.Unmarshalling(parcel);
+    EXPECT_NE(info, nullptr);
+    EXPECT_EQ(info->enableTint, BoolEnum::BOOL_TRUE);
+    if (info != nullptr) {
+        delete info;
+    }
+
+    FormInfo formInfo2;
+    formInfo2.name = NAME;
+    formInfo2.enableTint = BoolEnum::BOOL_FALSE;
+    Parcel parcel2;
+    EXPECT_TRUE(formInfo2.Marshalling(parcel2));
+    auto info2 = formInfo2.Unmarshalling(parcel2);
+    EXPECT_NE(info2, nullptr);
+    EXPECT_EQ(info2->enableTint, BoolEnum::BOOL_FALSE);
+    if (info2 != nullptr) {
+        delete info2;
+    }
+
+    FormInfo formInfo3;
+    formInfo3.name = NAME;
+    formInfo3.enableTint = BoolEnum::BOOL_UNSPECIFIED;
+    Parcel parcel3;
+    EXPECT_TRUE(formInfo3.Marshalling(parcel3));
+    auto info3 = formInfo3.Unmarshalling(parcel3);
+    EXPECT_NE(info3, nullptr);
+    EXPECT_EQ(info3->enableTint, BoolEnum::BOOL_UNSPECIFIED);
+    if (info3 != nullptr) {
+        delete info3;
     }
 }
 
@@ -5983,468 +6401,6 @@ HWTEST_F(BmsBundleParserTest, TransformToTestRunner_0120, Function | SmallTest |
     EXPECT_TRUE(runner.srcPath.empty());
     EXPECT_TRUE(runner.arkTSMode.empty());
 }
-
-/**
- * @tc.number: CalculateRequiredInodes_0001
- * @tc.name: test CalculateRequiredInodes with small file
- * @tc.desc: 1. fileSize < 923*4KB
- *           2. verify inode count = 1
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0001, Function | SmallTest | Level0)
-{
-    // Case 1: fileSize < 923*4KB (3692 KB)
-    uint64_t fileSizeKb = 1000;  // Less than 3692 KB
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 1);  // BASE_INODES_SMALL
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0002
- * @tc.name: test CalculateRequiredInodes with exact threshold 1
- * @tc.desc: 1. fileSize = 923*4KB - 1
- *           2. verify inode count = 1
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0002, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 3691;  // Just below threshold 1
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 1);
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0003
- * @tc.name: test CalculateRequiredInodes at threshold 1
- * @tc.desc: 1. fileSize = 923*4KB
- *           2. verify inode count = 3 (enters medium range)
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0003, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 3692;  // Exactly threshold 1: 923*4KB
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 3);  // BASE_INODES_MEDIUM
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0004
- * @tc.name: test CalculateRequiredInodes with medium file
- * @tc.desc: 1. 923*4KB < fileSize < 923*4+2*1018*4 KB
- *           2. verify inode count = 3
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0004, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 5000;  // Between 3692 and 11836 KB
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 3);
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0005
- * @tc.name: test CalculateRequiredInodes at threshold 2
- * @tc.desc: 1. fileSize = 923*4+2*1018*4 KB
- *           2. verify inode count starts increasing
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0005, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 11836;  // Exactly threshold 2
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 3);  // Still at base, before increment
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0006
- * @tc.name: test CalculateRequiredInodes with large file
- * @tc.desc: 1. fileSize just above threshold 2
- *           2. verify inode count calculation with ceiling
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0006, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 11840;  // 11836 + 4 (one indirect block size)
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 4);  // 3 + 1
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0007
- * @tc.name: test CalculateRequiredInodes with multiple indirect blocks
- * @tc.desc: 1. fileSize in large range
- *           2. verify ceiling division works correctly
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0007, Function | SmallTest | Level0)
-{
-    // 11836 + 2*4072 = 11836 + 8144 = 19980 (should be 3 + 2 = 5 inodes)
-    uint64_t fileSizeKb = 19980;
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 5);
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0008
- * @tc.name: test CalculateRequiredInodes at threshold 3
- * @tc.desc: 1. fileSize = 923*4+2*1018*4+2*1018*1018*4 KB
- *           2. verify enters huge range
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0008, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 8302428
-    ;  // Exactly threshold 3
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 2042);  // BASE_INODES_LARGE (3 + 2*1018 = 2039) + 1 before increment
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0009
- * @tc.name: test CalculateRequiredInodes with huge file
- * @tc.desc: 1. fileSize > threshold 3
- *           2. verify double indirect blocks calculation
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0009, Function | SmallTest | Level0)
-{
-    // 8302428 + 4KB = 8302432 (should be 2041 + 1 = 2042)
-    uint64_t fileSizeKb = 8302432;
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 2043);
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0010
- * @tc.name: test CalculateRequiredInodes with zero size
- * @tc.desc: 1. fileSize = 0
- *           2. verify handles edge case
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0010, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 0;
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 1);  // Minimum 1 inode for any file
-}
-
-/**
- * @tc.number: CalculateRequiredInodes_0011
- * @tc.name: test CalculateRequiredInodes with 1KB file
- * @tc.desc: 1. fileSize = 1KB
- *           2. verify minimum file handling
- */
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0011, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 1;
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 1);
-}
-
-/**
- * @tc.number: GetExtractedFileInodes_0001
- * @tc.name: test BundleExtractor::GetExtractedFileInodes with all conditions false
- * @tc.desc: 1. test with isCompressNativeLibrary=false, hasArkNativeFile=false
- *           2. verify only AP and resources files are counted
- */
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0001, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,  // isCompressNativeLibrary
-        false,  // hasArkNativeFile
-        {});     // hnpPackages
-    // Should count AP and resources files
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0002
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with native library extraction
-* @tc.desc: 1. test with isCompressNativeLibrary=true
-*           2. verify SO files in libs/ are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0002, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        true,   // isCompressNativeLibrary - libs should be extracted
-        false,  // hasArkNativeFile
-        {});     // hnpPackages
-    // With libs enabled, should count more files
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0003
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with ark native files
-* @tc.desc: 1. test with hasArkNativeFile=true
-*           2. verify AN/AI files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0003, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,  // isCompressNativeLibrary
-        true,   // hasArkNativeFile - AN/AI files should be extracted
-        {});     // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0004
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with HNP packages
-* @tc.desc: 1. test with HNP packages specified
-*           2. verify matching HNP files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0004, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    std::vector<OHOS::AppExecFwk::HnpPackage> hnpPackages;
-    OHOS::AppExecFwk::HnpPackage hnpPkg;
-    hnpPkg.package = "test_hnp";
-    hnpPackages.push_back(hnpPkg);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,        // isCompressNativeLibrary
-        false,        // hasArkNativeFile
-        hnpPackages);  // HNP packages to extract
-    // Should count matching HNP files
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0005
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with all conditions enabled
-* @tc.desc: 1. test with all extraction conditions enabled
-*           2. verify all extractable files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0005, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    std::vector<OHOS::AppExecFwk::HnpPackage> hnpPackages;
-    OHOS::AppExecFwk::HnpPackage hnpPkg;
-    hnpPkg.package = "test_hnp";
-    hnpPackages.push_back(hnpPkg);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        true,         // isCompressNativeLibrary - extract libs
-        true,         // hasArkNativeFile - extract AN/AI
-        hnpPackages);  // extract HNP
-    // Should count maximum number of inodes
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0006
-* @tc.name: test BundleExtractor::GetExtractedFileInodes inode calculation
-* @tc.desc: 1. test that inodes are calculated correctly
-*           2. verify total is reasonable
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0006, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,
-        false,
-        {});
-
-    // Total inodes should be at least 1 if any files are extracted
-    // Each file requires at least 1 inode
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0007
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with invalid HAP
-* @tc.desc: 1. test with non-existent HAP file
-*           2. verify returns 0
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0007, Function | SmallTest | Level0)
-{
-    std::string bundlePath = "/non/exist/file.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,
-        false,
-        {});
-    // Should fail because file doesn't exist
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0008
-* @tc.name: test BundleExtractor::GetExtractedFileInodes empty HNP packages list
-* @tc.desc: 1. test with empty hnpPackages vector
-*           2. verify HNP files are not counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0008, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    // Empty hnpPackages list
-    std::vector<OHOS::AppExecFwk::HnpPackage> hnpPackages;
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,
-        false,
-        hnpPackages);
-    EXPECT_GE(totalInodes, 0);
-    // HNP files should not be counted when packages list is empty
-    // Total inodes should reflect only AP and resource files
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0009
-* @tc.name: test BundleExtractor::GetExtractedFileInodes result validation
-* @tc.desc: 1. test that inode calculation is done internally
-*           2. verify total inodes matches expected range
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0009, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,
-        false,
-        {});
-
-    // Verify inodes were calculated
-    // Each file should have at least 1 inode
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0010
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with valid HAP file
-* @tc.desc: 1. test with valid HAP file
-*           2. verify returns non-zero
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0010, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,
-        false,
-        {});
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0011
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with different file paths
-* @tc.desc: 1. test that different
-*           2. verify extraction conditions work
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0011, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        true,   // isCompressNativeLibrary
-        true,   // hasArkNativeFile
-        {});     // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0012
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with only libs condition
-* @tc.desc: 1. test with only libs extraction enabled
-*           2. verify libs files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0012, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        true,   // isCompressNativeLibrary
-        false,  // hasArkNativeFile
-        {});     // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0013
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with only ark native condition
-* @tc.desc: 1. test with only ark native extraction enabled
-*           2. verify AN/AI files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0013, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,  // isCompressNativeLibrary
-        true,   // hasArkNativeFile
-        {});     // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0014
-* @tc.name: test BundleExtractor::GetExtractedFileInodes with only hnp condition
-* @tc.desc: 1. test with only hnp extraction enabled
-*           2. verify HNP files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0014, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    std::vector<OHOS::AppExecFwk::HnpPackage> hnpPackages;
-    OHOS::AppExecFwk::HnpPackage hnpPkg;
-    hnpPkg.package = "test_hnp";
-    hnpPackages.push_back(hnpPkg);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,        // isCompressNativeLibrary
-        false,        // hasArkNativeFile
-        hnpPackages);  // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: GetExtractedFileInodes_0015
-* @tc.name: test BundleExtractor::GetExtractedFileInodes all conditions disabled
-* @tc.desc: 1. test with all extraction conditions disabled
-*           2. verify only AP and resources files are counted
-*/
-HWTEST_F(BmsBundleParserTest, GetExtractedFileInodes_0015, Function | SmallTest | Level0)
-{
-    std::string bundlePath = RESOURCE_ROOT_PATH + "base.hap";
-    BundleExtractor bundleExtractor(bundlePath);
-
-    uint32_t totalInodes = bundleExtractor.GetExtractedFileInodes(
-        false,  // isCompressNativeLibrary
-        false,  // hasArkNativeFile
-        {});     // hnpPackages
-    EXPECT_GE(totalInodes, 0);
-}
-
-/**
-* @tc.number: CalculateRequiredInodes_0013
-* @tc.name: test BundleExtractor::CalculateRequiredInodes just below threshold 2
-* @tc.desc: 1. fileSize = 11835 KB (threshold 2 - 1)
-*           2. verify inode count = 3
-*/
-HWTEST_F(BmsBundleParserTest, CalculateRequiredInodes_0013, Function | SmallTest | Level0)
-{
-    uint64_t fileSizeKb = 11835;
-    uint32_t inodes = BundleExtractor::CalculateRequiredInodes(fileSizeKb);
-    EXPECT_EQ(inodes, 3);
-}
-
 HWTEST_F(BmsBundleParserTest, JsonParse_ValidJson_0100, Function | SmallTest | Level1)
 {
     std::string data = R"({"name": "test", "value": 123})";
@@ -7316,4 +7272,349 @@ HWTEST_F(BmsBundleParserTest, TestParse_8300, Function | SmallTest | Level1)
     EXPECT_TRUE(hapModule->resizeable);
 }
 
+/**
+ * @tc.number: TransformTo_launchServices_0100
+ * @tc.name: launchServices with all six fields
+ * @tc.desc: valid launchServices entry parsed into InnerModuleInfo and HapModuleInfo
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0100, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc",
+                "binaryPath": "/bin/launch_svc",
+                "runAtLoad": true,
+                "keepAlive": true,
+                "provideIpcService": false,
+                "type": "daemon"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    ASSERT_EQ(iter->second.launchServices.size(), 1);
+    EXPECT_EQ(iter->second.launchServices[0].name, "svc");
+    EXPECT_EQ(iter->second.launchServices[0].binaryPath, "/bin/launch_svc");
+    EXPECT_TRUE(iter->second.launchServices[0].runAtLoad);
+    EXPECT_TRUE(iter->second.launchServices[0].keepAlive);
+    EXPECT_FALSE(iter->second.launchServices[0].provideIpcService);
+    EXPECT_EQ(iter->second.launchServices[0].type, LaunchServiceType::DAEMON);
+
+    auto hapModule = innerBundleInfo.FindHapModuleInfo("entry");
+    ASSERT_NE(hapModule, std::nullopt);
+    ASSERT_EQ(hapModule->launchServices.size(), 1);
+    EXPECT_EQ(hapModule->launchServices[0].name, "svc");
+    EXPECT_EQ(hapModule->launchServices[0].binaryPath, "/bin/launch_svc");
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0200
+ * @tc.name: launchServices binaryPath type error
+ * @tc.desc: binaryPath is not a string → ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0200, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc",
+                "binaryPath": 1
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR);
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0300
+ * @tc.name: launchServices missing binaryPath
+ * @tc.desc: binaryPath is absent → ERR_APPEXECFWK_PARSE_PROFILE_MISSING_PROP
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0300, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_PROFILE_MISSING_PROP);
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0400
+ * @tc.name: launchServices runAtLoad type error
+ * @tc.desc: runAtLoad is not a boolean → ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0400, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc",
+                "binaryPath": "/bin/launch_svc",
+                "runAtLoad": "yes"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR);
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0500
+ * @tc.name: launchServices unsupported type value
+ * @tc.desc: type is restricted to daemon; unknown value → entry skipped with log, parse OK with empty result
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0500, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc",
+                "binaryPath": "/bin/launch_svc",
+                "type": "agent"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    EXPECT_TRUE(iter->second.launchServices.empty());
+
+    auto hapModule = innerBundleInfo.FindHapModuleInfo("entry");
+    ASSERT_NE(hapModule, std::nullopt);
+    EXPECT_TRUE(hapModule->launchServices.empty());
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0600
+ * @tc.name: launchServices absent or empty array
+ * @tc.desc: launchServices key missing or empty array → parse OK with empty result
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0600, Function | SmallTest | Level1)
+{
+    ModuleProfile moduleProfile;
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << MODULE_JSON.dump();
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    EXPECT_TRUE(iter->second.launchServices.empty());
+
+    nlohmann::json emptyArrayJson = MODULE_JSON;
+    emptyArrayJson["module"]["launchServices"] = nlohmann::json::array();
+    InnerBundleInfo emptyArrayBundleInfo;
+    std::ostringstream emptyArrayBuffer;
+    emptyArrayBuffer << emptyArrayJson.dump();
+    ErrCode result2 = moduleProfile.TransformTo(
+        emptyArrayBuffer, bundleExtractor, emptyArrayBundleInfo);
+    EXPECT_EQ(result2, ERR_OK);
+    auto emptyArrayIter = emptyArrayBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(emptyArrayIter, emptyArrayBundleInfo.innerModuleInfos_.end());
+    EXPECT_TRUE(emptyArrayIter->second.launchServices.empty());
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0700
+ * @tc.name: launchServices with multiple entries
+ * @tc.desc: three valid entries are parsed in configuration order with per-entry field
+ *           variation (runAtLoad/keepAlive/provideIpcService) kept as configured
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0700, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc-one",
+                "binaryPath": "/bin/one",
+                "runAtLoad": true,
+                "keepAlive": true,
+                "type": "daemon"
+            },
+            {
+                "name": "svc-two",
+                "binaryPath": "/bin/two",
+                "provideIpcService": true,
+                "type": "daemon"
+            },
+            {
+                "name": "svc-three",
+                "binaryPath": "/bin/three",
+                "type": "daemon"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    ASSERT_EQ(iter->second.launchServices.size(), 3);
+    EXPECT_EQ(iter->second.launchServices[0].name, "svc-one");
+    EXPECT_EQ(iter->second.launchServices[0].runAtLoad, true);
+    EXPECT_EQ(iter->second.launchServices[0].keepAlive, true);
+    EXPECT_EQ(iter->second.launchServices[1].name, "svc-two");
+    EXPECT_EQ(iter->second.launchServices[1].provideIpcService, true);
+    EXPECT_EQ(iter->second.launchServices[2].name, "svc-three");
+    EXPECT_EQ(iter->second.launchServices[2].runAtLoad, false);
+    EXPECT_EQ(iter->second.launchServices[2].type, LaunchServiceType::DAEMON);
+
+    auto hapModule = innerBundleInfo.FindHapModuleInfo("entry");
+    ASSERT_NE(hapModule, std::nullopt);
+    ASSERT_EQ(hapModule->launchServices.size(), 3);
+    EXPECT_EQ(hapModule->launchServices[0].name, "svc-one");
+    EXPECT_EQ(hapModule->launchServices[1].name, "svc-two");
+    EXPECT_EQ(hapModule->launchServices[2].name, "svc-three");
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0800
+ * @tc.name: launchServices with mixed valid and invalid type entries
+ * @tc.desc: entries with an unknown type are skipped with a log, valid entries are kept
+ *           in configuration order and parsing still succeeds
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0800, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "svc-keep-one",
+                "binaryPath": "/bin/keep-one",
+                "type": "daemon"
+            },
+            {
+                "name": "svc-drop",
+                "binaryPath": "/bin/drop",
+                "type": "notADaemon"
+            },
+            {
+                "name": "svc-keep-two",
+                "binaryPath": "/bin/keep-two",
+                "type": "daemon"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    ASSERT_EQ(iter->second.launchServices.size(), 2);
+    EXPECT_EQ(iter->second.launchServices[0].name, "svc-keep-one");
+    EXPECT_EQ(iter->second.launchServices[1].name, "svc-keep-two");
+
+    auto hapModule = innerBundleInfo.FindHapModuleInfo("entry");
+    ASSERT_NE(hapModule, std::nullopt);
+    ASSERT_EQ(hapModule->launchServices.size(), 2);
+    EXPECT_EQ(hapModule->launchServices[0].name, "svc-keep-one");
+    EXPECT_EQ(hapModule->launchServices[1].name, "svc-keep-two");
+}
+
+HWTEST_F(BmsBundleParserTest, AlternateModuleProfile_0001, Function | SmallTest | Level1)
+{
+    for (const auto &value : {nlohmann::json(false), nlohmann::json(true), nlohmann::json("true"),
+        nlohmann::json(1), nlohmann::json(nullptr)}) {
+        auto profile = MODULE_JSON;
+        profile["app"]["bundleType"] = "shared";
+        profile["module"]["type"] = "shared";
+        profile["module"]["alternateModule"] = value;
+        std::ostringstream source;
+        source << profile.dump();
+        ModuleProfile parser;
+        BundleExtractor extractor(EMPTY_NAME);
+        InnerBundleInfo info;
+        auto result = parser.TransformTo(source, extractor, info);
+        if (!value.is_boolean()) {
+            EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR);
+        } else {
+            ASSERT_EQ(result, ERR_OK);
+            ASSERT_FALSE(info.GetInnerModuleInfos().empty());
+            EXPECT_EQ(info.GetInnerModuleInfos().begin()->second.alternateModule, value.get<bool>());
+        }
+    }
+}
+
+HWTEST_F(BmsBundleParserTest, AlternateModuleProfile_0002, Function | SmallTest | Level1)
+{
+    auto profile = MODULE_JSON;
+    profile["module"]["alternateModule"] = true;
+    std::ostringstream source;
+    source << profile.dump();
+    ModuleProfile parser;
+    BundleExtractor extractor(EMPTY_NAME);
+    InnerBundleInfo info;
+    EXPECT_EQ(parser.TransformTo(source, extractor, info), ERR_APPEXECFWK_PARSE_PROFILE_PROP_CHECK_ERROR);
+    source.str("");
+    source.clear();
+    profile["module"].erase("alternateModule");
+    source << profile.dump();
+    InnerBundleInfo defaultInfo;
+    ASSERT_EQ(parser.TransformTo(source, extractor, defaultInfo), ERR_OK);
+    ASSERT_EQ(defaultInfo.GetInnerModuleInfos().size(), 1U);
+    EXPECT_FALSE(defaultInfo.GetInnerModuleInfos().begin()->second.alternateModule);
+}
 } // OHOS

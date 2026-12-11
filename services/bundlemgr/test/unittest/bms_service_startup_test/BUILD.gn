@@ -25,11 +25,14 @@ ohos_unittest("BmsServiceStartupTest") {
   }
   use_exceptions = true
   module_out_path = module_output_path
-  include_dirs = []
+  include_dirs = [ "${services_path}/bundlemgr/test/mock/include/parameter" ]
 
   sources = [
     "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp",
     "${services_path}/bundlemgr/test/mock/src/accesstoken_kit.cpp",
+    "${services_path}/bundlemgr/test/mock/src/parameter/parameter.cpp",
+    "${services_path}/bundlemgr/test/mock/src/parameter/parameters.cpp",
+    "${services_path}/bundlemgr/test/mock/src/parameter/systemcapability.cpp",
     "${services_path}/bundlemgr/test/mock/src/system_ability_helper.cpp",
   ]
 
@@ -41,7 +44,10 @@ ohos_unittest("BmsServiceStartupTest") {
   sources += [ "${services_path}/bundlemgr/test/mock/src/bms_param.cpp" ]
   sources -= [ "${services_path}/bundlemgr/src/system_ability_helper.cpp" ]
 
-  sources += [ "bms_service_startup_test.cpp" ]
+  sources += [
+    "bms_service_startup_test.cpp",
+    "bms_cleanup_mode_test.cpp",
+  ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = []
@@ -110,6 +116,11 @@ ohos_unittest("BmsServiceStartupTest") {
     sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
+  }
+  if (defined(global_parts_info) &&
+      defined(global_parts_info.security_security_guard)) {
+    external_deps += [ "security_guard:libsg_collect_sdk" ]
+    defines += [ "SECURITY_GUARD_ENABLE" ]
   }
   if (storage_service_enable) {
     external_deps += [ "storage_service:storage_manager_sa_proxy" ]

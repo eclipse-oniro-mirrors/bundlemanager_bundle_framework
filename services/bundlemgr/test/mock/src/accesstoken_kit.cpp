@@ -35,6 +35,9 @@ static constexpr int GRANT_STATUS = 100;
 constexpr const char* MOCK_DB_ERROR_PARAM = "persist.accesstoken.permission.dberror";
 // controllable per-permission results for VerifyAccessToken, empty by default (keeps original behavior)
 std::unordered_map<std::string, int> g_verifyAccessTokenResults;
+// registered permission -> opcode mappings for the TransferPermissionToOpcode
+// stub; permissions absent here are answered as unknown (transfer fails)
+std::unordered_map<std::string, uint32_t> g_permissionOpcodes;
 // runtime-controllable token type for GetTokenTypeFlag, defaults keep the
 // original compile-time behavior of each section
 #ifdef BUNDLE_PERMISSION_DEF_LIST
@@ -119,6 +122,15 @@ int32_t g_spmPrepareIdentitySessionId = 0;
 // a new one" (mismatch) path that the default adopt-or-reallocate mock cannot.
 bool g_spmPrepareIdentityForceReallocate = false;
 int32_t g_spmUpdateHapPolicyRet = 0;
+// Call counter: tests assert whether the drift repair inside InstallSession::
+// UpdateToken re-issued the policy update (first call on the recorded id,
+// retry on the identity's live token).
+int32_t g_spmUpdateHapPolicyCallCount = 0;
+// Optional result sequence for UpdateHapPolicy: when non-empty each call pops
+// the next entry (drives the drift-repair branch — first call 12100004, retry
+// succeeds via the scalar knob); when exhausted or empty the scalar
+// g_spmUpdateHapPolicyRet applies.
+std::vector<int32_t> g_spmUpdateHapPolicyRetSeq;
 // Out-param knob for GetHapBaseInfoByUid (the SPM ON reverse-lookup fallback):
 // default -1 = not found, 0 + filled g_spmGetHapBaseInfo = resolved.
 int32_t g_spmGetHapBaseInfoByUidRet = -1;
@@ -133,9 +145,16 @@ int32_t g_spmFinishInstallRet = 0;
 std::vector<int32_t> g_spmFinishInstallRetSeq;
 int32_t g_spmFinishInstallCallCount = 0;
 bool g_spmFinishInstallLastPersistent = false;
+// Records the entry count of the last FinishInstall module-path map (drives
+// the InstallSession::Commit engaged-path-map fallback assertions).
+int32_t g_spmFinishInstallLastModulePathCount = 0;
 // Return-value knobs for the recovery paths (TryRecoverUidError /
 // TryRecoverAlreadyExistError) and the module-uninstall re-sign flow.
 int32_t g_spmMigrateInstalledBundlesRet = 0;
+bool g_spmMigratePopulateResults = false;
+int32_t g_spmFinishMigrationRet = 0;
+int32_t g_spmIsMigrationDoneRet = 0;
+bool g_spmIsMigrationDoneValue = false;
 int32_t g_spmDeleteIdentityRet = 0;
 // Controllable GetHapTokenID result: 0 (default) means "no token on the AT
 // side" (clean state / S3 split state); a non-zero value drives the
@@ -175,6 +194,8 @@ void ResetSpmKitMockValuesForTest()
     g_spmPrepareIdentitySessionId = 0;
     g_spmPrepareIdentityForceReallocate = false;
     g_spmUpdateHapPolicyRet = 0;
+    g_spmUpdateHapPolicyCallCount = 0;
+    g_spmUpdateHapPolicyRetSeq.clear();
     g_spmUpdateHapPolicyUidOut = 0;
     g_spmGetHapBaseInfoByUidRet = -1;
     g_spmGetHapBaseInfo = Security::AccessToken::HapBaseInfo();
@@ -182,7 +203,12 @@ void ResetSpmKitMockValuesForTest()
     g_spmFinishInstallRetSeq.clear();
     g_spmFinishInstallCallCount = 0;
     g_spmFinishInstallLastPersistent = false;
+    g_spmFinishInstallLastModulePathCount = 0;
     g_spmMigrateInstalledBundlesRet = 0;
+    g_spmMigratePopulateResults = false;
+    g_spmFinishMigrationRet = 0;
+    g_spmIsMigrationDoneRet = 0;
+    g_spmIsMigrationDoneValue = false;
     g_spmLastMigratedBaseInfoCount = 0;
     g_spmLastMigratedUidCount = 0;
     g_spmDeleteIdentityRet = 0;
@@ -200,6 +226,15 @@ void SetAccessTokenIDForTest(unsigned int value)
 void SetErrCodeForTest(int32_t value)
 {
     g_errCode = value;
+}
+
+void SetPermissionDeniedForTest(const std::string& permissionName, bool denied)
+{
+    if (denied) {
+        g_verifyAccessTokenResults[permissionName] = -1;
+    } else {
+        g_verifyAccessTokenResults.erase(permissionName);
+    }
 }
 
 void PushInitHapTokenResultForTest(int32_t ret)
@@ -273,6 +308,11 @@ void SetSpmPrepareIdentityForTest(uint64_t tokenId, int32_t uid)
 {
     g_spmPrepareIdentityTokenId = tokenId;
     g_spmPrepareIdentityUid = uid;
+}
+
+void SetSpmPrepareIdentityResultForTest(int32_t ret)
+{
+    g_spmPrepareHapIdentityRet = ret;
 }
 
 void SetSpmPrepareIdentityUidFollowUserForTest(bool followUser)
@@ -385,6 +425,21 @@ int AccessTokenKit::GetDefPermissions(AccessTokenID tokenID, std::vector<Permiss
 
 
 #ifdef BUNDLE_PERMISSION_DEF_LIST
+int AccessTokenKit::GetReqPermissions(
+    AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList, PermissionGrantType filter)
+{
+    #ifdef BUNDLE_PERMISSION_DEF_TRUE
+    PermissionStateFull permissionStateFull;
+    permissionStateFull.permissionName = "testName";
+    permissionStateFull.resDeviceID.push_back("100");
+    permissionStateFull.grantStatus.push_back(GRANT_STATUS);
+    reqPermList.push_back(permissionStateFull);
+    return 0;
+    #else
+    return -1;
+    #endif
+}
+
 int AccessTokenKit::GetReqPermissions(AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList,
     bool isSystemGrant)
 {
@@ -432,6 +487,12 @@ ATokenTypeEnum AccessTokenKit::GetTokenTypeFlag(AccessTokenID tokenID)
     return g_tokenTypeFlag;
 }
 #else
+int AccessTokenKit::GetReqPermissions(
+    AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList, PermissionGrantType filter)
+{
+    return 0;
+}
+
 int AccessTokenKit::GetReqPermissions(AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList,
     bool isSystemGrant)
 {
@@ -580,6 +641,40 @@ void ResetVerifyAccessTokenResultsForTest()
     g_verifyAccessTokenResults.clear();
 }
 
+bool AccessTokenKit::TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode)
+{
+    auto opcodeIter = g_permissionOpcodes.find(permissionName);
+    if (opcodeIter == g_permissionOpcodes.end()) {
+        return false;
+    }
+    permCode = opcodeIter->second;
+    return true;
+}
+
+// TransferOpcodeToPermission has no production caller in this component; the
+// stub is kept so the mock stays a faithful mirror of the real
+// accesstoken_kit.h API surface (test code may exercise either direction).
+bool AccessTokenKit::TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName)
+{
+    for (const auto &item : g_permissionOpcodes) {
+        if (item.second == permCode) {
+            permissionName = item.first;
+            return true;
+        }
+    }
+    return false;
+}
+
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode)
+{
+    g_permissionOpcodes[permissionName] = permCode;
+}
+
+void ResetPermissionOpcodesForTest()
+{
+    g_permissionOpcodes.clear();
+}
+
 // ---- SPM stubs: symbol-only with the default control values; the ON-mode
 // target drives them through the g_spm* control variables above. ----
 int32_t AccessTokenKit::CheckHapSignInfo(const BundleHapList& list, uint32_t flag, int32_t& sessionId,
@@ -681,7 +776,13 @@ int32_t AccessTokenKit::UpdateHapPolicy(int32_t sessionId, AccessTokenIDEx& toke
     // Mirrors the real AT contract (AT PR #5133): the low 32 bits locate the
     // token; the high 32 bits (tokenAttr) are refreshed in place on success and
     // left untouched on the error path. The mock keeps the attr unchanged.
+    ++g_spmUpdateHapPolicyCallCount;
     uid = g_spmUpdateHapPolicyUidOut;
+    if (!g_spmUpdateHapPolicyRetSeq.empty()) {
+        int32_t ret = g_spmUpdateHapPolicyRetSeq.front();
+        g_spmUpdateHapPolicyRetSeq.erase(g_spmUpdateHapPolicyRetSeq.begin());
+        return ret;
+    }
     return g_spmUpdateHapPolicyRet;
 }
 
@@ -690,6 +791,7 @@ int32_t AccessTokenKit::FinishInstall(int32_t sessionId, bool isPersistent,
 {
     ++g_spmFinishInstallCallCount;
     g_spmFinishInstallLastPersistent = isPersistent;
+    g_spmFinishInstallLastModulePathCount = static_cast<int32_t>(modulePathMap.size());
     if (!g_spmFinishInstallRetSeq.empty()) {
         int32_t ret = g_spmFinishInstallRetSeq.front();
         g_spmFinishInstallRetSeq.erase(g_spmFinishInstallRetSeq.begin());
@@ -760,18 +862,26 @@ int32_t AccessTokenKit::MigrateInstalledBundles(const std::vector<MigratedInfo>&
         g_spmLastMigratedBaseInfoCount = 0;
         g_spmLastMigratedUidCount = 0;
     }
+    if (g_spmMigratePopulateResults) {
+        results.clear();
+        for (size_t i = 0; i < migratedInfoList.size(); ++i) {
+            BundleMigrateResult r;
+            r.errcode = (g_spmMigrateInstalledBundlesRet == 0) ? 0 : g_spmMigrateInstalledBundlesRet;
+            results.push_back(r);
+        }
+    }
     return g_spmMigrateInstalledBundlesRet;
 }
 
 int32_t AccessTokenKit::FinishMigration()
 {
-    return 0;
+    return g_spmFinishMigrationRet;
 }
 
 int32_t AccessTokenKit::IsMigrationDone(bool& isDone)
 {
-    isDone = false;
-    return 0;
+    isDone = g_spmIsMigrationDoneValue;
+    return g_spmIsMigrationDoneRet;
 }
 
 int32_t AccessTokenKit::CheckMigratedUidSet(

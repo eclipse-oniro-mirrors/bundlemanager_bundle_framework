@@ -63,22 +63,24 @@ constexpr const char* DIMENSION_MAP_KEY[] = {
     "2*2",
     "2*4",
     "4*4",
-    "2*1",
     "1*1",
     "6*4",
     "2*3",
-    "3*3"
+    "3*3",
+    "2*1",
+    "4*2"
 };
 const int32_t DIMENSION_MAP_VALUE[] = {
     1,
     2,
     3,
     4,
-    5,
     6,
     7,
     8,
-    9
+    9,
+    10,
+    11
 };
 constexpr const char* SHAPE_MAP_KEY[] = {
     "rect",
@@ -207,7 +209,8 @@ struct ExtensionFormProfileInfo {
     std::string groupId;
     Standby standby;
     bool isColorModeRefreshEnabled = false;
-    bool enableTint = false;
+    BoolEnum enableTint = BoolEnum::BOOL_UNSPECIFIED;
+    bool enableReminderAgentRefresh = false;
 };
 
 struct ExtensionFormProfileInfoStruct {
@@ -569,10 +572,16 @@ void from_json(const nlohmann::json &jsonObject, ExtensionFormProfileInfo &exten
         extensionFormProfileInfo.isColorModeRefreshEnabled,
         false,
         g_parseResult);
-    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+    BMSJsonUtil::GetBoolEnumValueIfFindKey(jsonObject,
         jsonObjectEnd,
         ExtensionFormProfileReader::TINTING_SUPPORTED,
         extensionFormProfileInfo.enableTint,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        ExtensionFormProfileReader::ENABLE_REMINDER_AGENT_REFRESH,
+        extensionFormProfileInfo.enableReminderAgentRefresh,
         false,
         g_parseResult);
 }
@@ -833,6 +842,7 @@ void TransformToFormInfoExt(const ExtensionFormProfileInfo &form, ExtensionFormI
     info.standby.isAdapted = form.standby.isAdapted;
     info.standby.isPrivacySensitive = form.standby.isPrivacySensitive;
     info.isColorModeRefreshEnabled = form.isColorModeRefreshEnabled;
+    info.enableReminderAgentRefresh = form.enableReminderAgentRefresh;
 }
 
 bool TransformToExtensionFormInfo(const ExtensionFormProfileInfo &form, ExtensionFormInfo &info)

@@ -17,13 +17,16 @@
 
 #include "access_token_error.h"
 #include "app_provision_info_manager.h"
+#include "bundle_dedup_so_helper.h"
 #include "bundle_mgr_service.h"
 #include "bundle_util.h"
+#include "dual_mode_helper.h"
 #include "inner_patch_info.h"
 #include "installd_client.h"
 #include "ipc/extract_module_files_param.h"
 #include "ipc_skeleton.h"
 #include "patch_data_mgr.h"
+#include "reconcile_cache_helper.h"
 #include "scope_guard.h"
 
 namespace OHOS {
@@ -134,9 +137,24 @@ ErrCode AppServiceFwkInstaller::UnInstall(const std::string &bundleName, bool is
         APP_LOGE("check bundleType failed for bundle %{public}s", bundleName.c_str());
         return ERR_APPEXECFWK_UNINSTALL_PARAM_ERROR;
     }
+    // Reconcile cache: the per-user record cleanup below needs the installed
+    // user set, which lives only on the persisted info BEFORE the
+    // UNINSTALL_SUCCESS transition below deletes the record.
+    InnerBundleInfo cacheInfo;
+    bool hasCacheInfo = dataMgr_->FetchInnerBundleInfo(bundleName, cacheInfo);
+    if (!hasCacheInfo) {
+        APP_LOGW("fetch info for reconcile cache failed, bundleName: %{public}s", bundleName.c_str());
+    }
     if (!dataMgr_->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_START)) {
         APP_LOGE("uninstall already start");
         return ERR_APPEXECFWK_UPDATE_BUNDLE_INSTALL_STATUS_ERROR;
+    }
+    // Reconcile cache (v10, ADR-13/R-15): drop the cache record BEFORE the
+    // UNINSTALL_SUCCESS transition below deletes the persisted record — a
+    // crash in between stays on the repairable side (DB record alive, cache
+    // missing). Best-effort (INV-3).
+    if (hasCacheInfo) {
+        RemoveCacheForBundle(cacheInfo);
     }
     if (!dataMgr_->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_SUCCESS)) {
         APP_LOGE("delete inner info failed for bundle %{public}s", bundleName.c_str());
@@ -239,11 +257,18 @@ ErrCode AppServiceFwkInstaller::UnInstall(
 {
     // remove info & remove dir under el1
     APP_LOGI("start to remove module info of %{public}s in %{public}s ", moduleName.c_str(), bundleName.c_str());
+    // Reconcile cache (v10, ADR-13/R-15): module uninstall — drop the cache
+    // BEFORE the module record removal below, then rebuild from the in-place
+    // updated remaining-module state (v11: one shared copy per bundle; the
+    // APP_SERVICE_FWK record carries the empty user set — no user concept).
+    // Best-effort (INV-3).
+    RemoveCacheForBundle(oldInfo);
     if (!dataMgr_->RemoveModuleInfo(bundleName, moduleName, oldInfo)) {
         APP_LOGE("RemoveModuleInfo failed");
         return ERR_APPEXECFWK_RMV_MODULE_ERROR;
     }
     RemoveModuleDataDir(bundleName, moduleName, oldInfo);
+    ReconcileCacheHelper::CreateCache(oldInfo);
     return ERR_OK;
 }
 
@@ -258,6 +283,21 @@ void AppServiceFwkInstaller::RemoveModuleDataDir(
     APP_LOGI("start to remove module dir: %{public}s", moduleDir.c_str());
     if (InstalldClient::GetInstance()->RemoveDir(moduleDir, BundleDirScene::REMOVE_MODULE_DIR, bundleName) != ERR_OK) {
         APP_LOGW("remove module dir %{public}s failed", moduleDir.c_str());
+    }
+}
+
+void AppServiceFwkInstaller::RemoveCacheForBundle(const InnerBundleInfo &info)
+{
+    // Effective cache bundle name derivation mirrors
+    // ReconcileCacheHelper::BuildParam (persisted clone-app flag wins).
+    const std::string cacheBundleName = info.IsDualModeCloneApp()
+        ? DualModeHelper::GetDualModeBundleName(info.GetBundleName()) : info.GetBundleName();
+    // v11: single shared copy per bundle under the public directory — the
+    // removal carries no user-dimension addressing. Best-effort (INV-3).
+    ErrCode ret = InstalldClient::GetInstance()->RemoveReconcileCache(cacheBundleName);
+    if (ret != ERR_OK) {
+        APP_LOGW("remove reconcile cache failed, errCode=%{public}d, bundleName: %{public}s",
+            ret, cacheBundleName.c_str());
     }
 }
 
@@ -442,7 +482,7 @@ ErrCode AppServiceFwkInstaller::CheckAndParseFiles(
 
     std::vector<std::string> checkedHspPaths;
     // check hsp paths
-    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths);
+    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths, false, PackageCheckMode::PREINSTALL);
     CHECK_RESULT(result, "Hsp file check failed %{public}d");
 
     // check file type
@@ -745,6 +785,14 @@ ErrCode AppServiceFwkInstaller::ProcessNativeLibrary(
 {
     APP_LOGI_NOFUNC("ProcessNativeLibrary %{public}s %{public}s", bundlePath.c_str(), moduleDir.c_str());
     if (!newInfo.FetchNativeSoAttrs(moduleName, cpuAbi_, nativeLibraryPath_)) {
+        // the so attrs fetch failed (module missing, or the parse-time abi
+        // derivation left the native library path empty): the dedup manifest must
+        // still be processed, otherwise a dedup package whose abi derivation
+        // missed would silently skip the so link; an empty target so path fails
+        // the helper closed with 8519951 when the manifest is not empty, a hap
+        // without one keeps passing through.
+        auto dedupResult = DedupSoHelper::ProcessDedupSoFiles(bundlePath, newInfo, "", cpuAbi_);
+        CHECK_RESULT(dedupResult, "fail to ProcessDedupSoFiles, error is %{public}d");
         return ERR_OK;
     }
     isCompressNativeLibs_ = newInfo.IsCompressNativeLibs(moduleName);
@@ -795,6 +843,20 @@ ErrCode AppServiceFwkInstaller::ProcessNativeLibrary(
         CHECK_RESULT(result, "Fail to GetNativeLibraryFileNames, error is %{public}d");
         newInfo.SetNativeLibraryFileNames(moduleName, fileNames);
     }
+    // dedup so: link the so files recorded in the HAP dedupfiles.json into the
+    // real so path, written in place by moduleUpdate (no staging rotate here; a
+    // failure is closed by the existing ProcessInstall ScopeGuard state
+    // migration, the still-working old info is never removed). The call runs
+    // for the uncompressed form and for an empty native library path (the
+    // abi-derivation-failure fallback) too: the helper fails both closed with
+    // 8519951 instead of installing a service whose so is missing at runtime.
+    std::string realSoPath;
+    if (isCompressNativeLibs_ && !nativeLibraryPath_.empty()) {
+        realSoPath = versionDir + AppExecFwk::ServiceConstants::PATH_SEPARATOR +
+            nativeLibraryPath_ + AppExecFwk::ServiceConstants::PATH_SEPARATOR;
+    }
+    auto dedupResult = DedupSoHelper::ProcessDedupSoFiles(bundlePath, newInfo, realSoPath, cpuAbi_);
+    CHECK_RESULT(dedupResult, "fail to ProcessDedupSoFiles, error is %{public}d");
     return ERR_OK;
 }
 
@@ -817,6 +879,12 @@ ErrCode AppServiceFwkInstaller::SaveBundleInfoToStorage()
         return ERR_APPEXECFWK_INSTALL_STATE_ERROR;
     }
 
+    // Reconcile cache (v10, ADR-13/INV-8): write the cache BEFORE the fresh
+    // record lands in the DB below. Cross-user type (APP_SERVICE_FWK): the
+    // record carries the empty user set (v14 — no user concept, no per-user
+    // DB records to derive from). Best-effort (INV-3): a write failure only
+    // logs.
+    ReconcileCacheHelper::CreateCache(newInnerBundleInfo_);
     if (!dataMgr_->AddInnerBundleInfo(bundleName_, newInnerBundleInfo_)) {
         dataMgr_->UpdateBundleInstallState(bundleName_, InstallState::UNINSTALL_START);
         dataMgr_->UpdateBundleInstallState(bundleName_, InstallState::UNINSTALL_SUCCESS);
@@ -879,6 +947,10 @@ void AppServiceFwkInstaller::RollBack()
         return;
     }
 
+    // Reconcile cache (v10, R-15): drop the pre-written cache BEFORE the DB
+    // rollback below removes the record (install-failure rollback is
+    // delete-then-rollback, no rebuild). Best-effort (INV-3).
+    RemoveCacheForBundle(newInnerBundleInfo_);
     // RemoveCache
     RemoveInfo(bundleName_);
 }
@@ -1024,6 +1096,13 @@ ErrCode AppServiceFwkInstaller::UninstallLowerVersion(const std::vector<std::str
         return ERR_APPEXECFWK_UPDATE_BUNDLE_INSTALL_STATUS_ERROR;
     }
 
+    // Reconcile cache (v10, ADR-13/R-15): the lower-version module removal
+    // below deletes module records from the DB — drop the cache BEFORE the
+    // first delete; the flow then continues to MarkInstallFinish, whose
+    // pre-DB write rebuilds from the post-removal state. Cross-user type:
+    // the derivation resolves to the base-user dimension (user 0).
+    // Best-effort (INV-3).
+    RemoveCacheForBundle(info);
     std::vector<std::string> moduleVec = info.GetModuleNameVec();
     InnerBundleInfo oldInfo = info;
     for (const auto &package : moduleVec) {
@@ -1193,7 +1272,14 @@ ErrCode AppServiceFwkInstaller::MarkInstallFinish()
         return ERR_APPEXECFWK_FETCH_BUNDLE_ERROR;
     }
     info.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
+    info.SetBundleCheckBySpm(true);
     info.SetInstallMark(bundleName_, info.GetCurModuleName(), InstallExceptionStatus::INSTALL_FINISH);
+    // Reconcile cache (v10, ADR-13/INV-8): the final record-level DB write of
+    // the pipeline (fresh installs land here after SaveBundleInfoToStorage,
+    // module updates after ProcessModuleUpdate) — the cache write precedes it
+    // with the fetched final record content. Cross-user type: base-user
+    // dimension (user 0). Best-effort (INV-3).
+    ReconcileCacheHelper::CreateCache(info);
     if (!dataMgr_->UpdateInnerBundleInfo(info, true)) {
         if (!dataMgr_->UpdateInnerBundleInfo(info, true)) {
             APP_LOGE("save mark failed, -n %{public}s", bundleName_.c_str());

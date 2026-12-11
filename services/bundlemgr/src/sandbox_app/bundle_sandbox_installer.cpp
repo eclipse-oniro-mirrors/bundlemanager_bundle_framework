@@ -68,6 +68,11 @@ ErrCode BundleSandboxInstaller::InstallSandboxApp(const std::string &bundleName,
         APP_LOGE("the bundle name is empty");
         return ERR_APPEXECFWK_SANDBOX_INSTALL_PARAM_ERROR;
     }
+    if (dataMgr_ == nullptr) {
+        APP_LOGE("Get dataMgr shared_ptr failed");
+        return ERR_APPEXECFWK_SANDBOX_INSTALL_APP_NOT_EXISTED;
+    }
+    std::lock_guard bundleGuard(dataMgr_->GetBundleMutex(bundleName));
     bundleName_ = bundleName;
 
     // 1. check whether original application installed or not
@@ -96,6 +101,11 @@ ErrCode BundleSandboxInstaller::InstallSandboxApp(const std::string &bundleName,
     if (!info.GetInnerBundleUserInfo(userId_, userInfo)) {
         APP_LOGE("the origin application is not installed at current user");
         return ERR_APPEXECFWK_SANDBOX_INSTALL_NOT_INSTALLED_AT_SPECIFIED_USERID;
+    }
+    ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult != ERR_OK) {
+        APP_LOGE("sandbox package size check failed %{public}d", sizeResult);
+        return sizeResult;
     }
     info.CleanInnerBundleUserInfos();
     ScopeGuard sandboxAppGuard([&] { SandboxAppRollBack(info, userId_); });
@@ -148,6 +158,7 @@ ErrCode BundleSandboxInstaller::InstallSandboxApp(const std::string &bundleName,
             return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
         }
         userInfo.uid = identityUid;
+        userInfo.appUid = identityUid;
         userInfo.gids.emplace_back(identityUid);
     }
     BundleUtil::MakeFsConfig(info.GetBundleName(), ServiceConstants::HMDFS_CONFIG_PATH, info.GetAppProvisionType(),

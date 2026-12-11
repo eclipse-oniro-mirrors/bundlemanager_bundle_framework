@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2024-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -32,6 +32,7 @@
 #include "installd_client.h"
 #include "ipc_skeleton.h"
 #include "perf_profile.h"
+#include "reconcile_cache_helper.h"
 #include "share_file_helper.h"
 #include "scope_guard.h"
 
@@ -67,7 +68,8 @@ BundleMultiUserInstaller::~BundleMultiUserInstaller()
     APP_LOGD("~");
 }
 
-ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleName, const int32_t userId)
+ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleName, const int32_t userId,
+    bool isEdmCalling, bool hasInstallBundle)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     APP_LOGI("-n %{public}s -u %{public}d begin", bundleName.c_str(), userId);
@@ -85,7 +87,7 @@ ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleNam
 
     PerfProfile::GetInstance().SetBundleInstallStartTime(GetTickCount());
     startTime_ = BundleUtil::GetCurrentTimeMs();
-    result = ProcessBundleInstall(bundleName, userId);
+    result = ProcessBundleInstall(bundleName, userId, isEdmCalling, hasInstallBundle);
     NotifyBundleEvents installRes = {
         .type = NotifyType::INSTALL,
         .resultCode = result,
@@ -118,7 +120,29 @@ ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleNam
     return result;
 }
 
-ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundleName, const int32_t userId)
+ErrCode BundleMultiUserInstaller::CheckInstallExistedEdmPolicy(
+    const InnerBundleInfo &info, int32_t userId, bool isEnterpriseType, bool isEdmCalling, bool hasInstallBundle)
+{
+    if (isEnterpriseType) {
+        if (isEdmCalling) {
+            return BaseBundleInstaller::InstallNormalAppControl(info.GetAppId(), info.GetAppIdentifier(), userId);
+        } else {
+            APP_LOGE("the origin application is enterprise, not allow to install here");
+            return ERR_APPEXECFWK_INSTALL_EXISTED_ENTERPRISE_BUNDLE_NOT_ALLOWED;
+        }
+    } else {
+        if (isEdmCalling && !hasInstallBundle) {
+            APP_LOGE("edm calling only allow enterprise distribution type, bundle: %{public}s type: %{public}s",
+                info.GetBundleName().c_str(), info.GetAppDistributionType().c_str());
+            return ERR_APPEXECFWK_PERMISSION_DENIED;
+        } else {
+            return ERR_OK;
+        }
+    }
+}
+
+ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundleName, const int32_t userId,
+    bool isEdmCalling, bool hasInstallBundle)
 {
     if (bundleName.empty()) {
         APP_LOGE("bundleName empty");
@@ -143,6 +167,13 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     if (!isExist) {
         APP_LOGE("the bundle is not installed");
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    // BOPD mode blocks install-existed (multi-user) for third-party apps; system/pre-install apps are allowed.
+    // Gate on the fetched app type (not caller-supplied) before any per-user uid/data/token creation.
+    if (info.GetAppType() == Constants::AppType::THIRD_PARTY_APP && dataMgr_->IsBopdModeEnabled()) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle %{public}s is not allowed in bopd mode",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED;
     }
     dataMgr_->DisableBundle(bundleName);
     isBundleCrossAppSharedConfig_ = info.IsBundleCrossAppSharedConfig();
@@ -182,15 +213,17 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     }
 
     appDistributionType_ = info.GetAppDistributionType();
-    if (appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE
-        || appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_NORMAL
-        || appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_MDM) {
-        APP_LOGE("the origin application is enterprise, not allow to install here");
-        return ERR_APPEXECFWK_INSTALL_EXISTED_ENTERPRISE_BUNDLE_NOT_ALLOWED;
-    }
     if (appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_INTERNALTESTING) {
         APP_LOGE("the origin application is inrternaltesting, not allow to install here");
         return ERR_APPEXECFWK_INSTALL_FAILED_CONTROLLED;
+    }
+    const bool isEnterpriseType = appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE ||
+                                  appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_NORMAL ||
+                                  appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_MDM;
+    const ErrCode policyResult =
+        CheckInstallExistedEdmPolicy(info, userId, isEnterpriseType, isEdmCalling, hasInstallBundle);
+    if (policyResult != ERR_OK) {
+        return policyResult;
     }
 
     if (!BundleInstallChecker::CheckSpaceIsolation(userId, info)) {
@@ -219,6 +252,7 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     BundleUtil::MakeFsConfig(info.GetBundleName(), ServiceConstants::HMDFS_CONFIG_PATH, info.GetAppProvisionType(),
         Constants::APP_PROVISION_TYPE_FILE_NAME);
     int32_t uid = newUserInfo.uid;
+    int32_t identityUid = 0;
 
     // 4. generate the accesstoken id and inherit original permissions
     Security::AccessToken::AccessTokenIDEx newTokenIdEx;
@@ -232,7 +266,6 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
         if (dataMgr_->GetAppProvisionInfo(bundleName, userId, appProvisionInfo) != ERR_OK) {
             APP_LOGE("GetAppProvisionInfo failed bundleName:%{public}s", bundleName.c_str());
         }
-        int32_t identityUid = 0;
         if (spmSession_.InitToken(info, userId, 0, newTokenIdEx, checkResult,
             appProvisionInfo.appServiceCapabilities, nullptr, false, &identityUid) != ERR_OK) {
             auto result = BundlePermissionMgr::GetCheckResultMsg(checkResult);
@@ -284,6 +317,7 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     }
     if (BundleSpmManager::IsEnabled()) {
         newUserInfo.uid = uid;
+        newUserInfo.appUid = uid;
         newUserInfo.gids.clear();
         newUserInfo.gids.emplace_back(uid);
     }
@@ -333,8 +367,24 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
             bundleName.c_str(), spmCommitRet);
         return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
     }
+    // Reconcile cache (v10, ADR-13/INV-8): refresh the single shared cache
+    // record BEFORE the user record lands in the DB below. Adding a user
+    // leaves the bundle-level record content unchanged, so this is a
+    // same-name atomic replace of the one shared copy (v11). Best-effort
+    // (INV-3): a write failure only logs, never changes the install result.
+    // v13 (R-1): stage the new user into the in-flight info first — the
+    // record's user set is derived from this map, so the write must see the
+    // post-add state (the record mirrors the final DB state, the same
+    // contract as MarkInstallFinish's in-flight info).
+    info.AddInnerBundleUserInfo(newUserInfo);
+    ReconcileCacheHelper::CreateCache(info);
     result = dataMgr_->AddInnerBundleUserInfo(bundleName, newUserInfo);
     if (result != ERR_OK) {
+        // Reconcile cache (v10, R-15): drop the pre-written cache BEFORE the
+        // armed user-record rollback removes the new user's record at scope
+        // exit (delete-then-rollback, no rebuild; the record is a single
+        // shared copy, v11). Best-effort (INV-3).
+        ReconcileCacheHelper::RemoveCache(info);
         // The session is already committed but the DB write failed: the explicit
         // undo below owns the deletion — dismiss the guard so it does not issue
         // a second DeleteIdentity for the same (already deleted) identity.
@@ -420,6 +470,8 @@ void BundleMultiUserInstaller::CreateDataGroupDir(const std::string &bundleName,
     // expand the new user's data group infos on both sides. A missing entry is a no-op.
     dataMgr_->GenerateNewUserDataGroupInfos(bundleName, userId, false);
     dataMgr_->GenerateNewUserDataGroupInfos(bundleName, userId, true);
+    dataMgr_->GenerateNewUserIpcGroupInfos(bundleName, userId, false);
+    dataMgr_->GenerateNewUserIpcGroupInfos(bundleName, userId, true);
 }
 
 void BundleMultiUserInstaller::CreateEl5Dir(InnerBundleInfo &info, const int32_t userId, const int32_t &uid)

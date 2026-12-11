@@ -364,14 +364,14 @@ void BundleResourceHelper::ProcessBundleResourceChange()
     std::string language;
     std::string theme;
     int32_t id;
-    int32_t themeIcon;
+    uint32_t themeIcon = 0;
     uint32_t type;
     for (const auto &[key, value] : jsonBuf.items()) {
         if (key.find(BundleResourceConstants::THEME) == 0) {
             const auto &jsonBufEnd = value.end();
             GetValueIfFindKey<int32_t>(value, jsonBufEnd, BundleResourceConstants::THEME_ID, id,
                 JsonType::NUMBER, false, parseResult, ArrayType::NOT_ARRAY);
-            GetValueIfFindKey<int32_t>(value, jsonBufEnd, BundleResourceConstants::THEME_ICON, themeIcon,
+            GetValueIfFindKey<uint32_t>(value, jsonBufEnd, BundleResourceConstants::THEME_ICON, themeIcon,
                 JsonType::NUMBER, false, parseResult, ArrayType::NOT_ARRAY);
             GetValueIfFindKey<uint32_t>(value, jsonBufEnd, BundleResourceConstants::TYPE, type,
                 JsonType::NUMBER, false, parseResult, ArrayType::NOT_ARRAY);
@@ -446,6 +446,20 @@ void BundleResourceHelper::DeleteUninstallBundleResourceForUser(const int32_t us
         return;
     }
     (void)manager->DeleteUninstallBundleResourceForUser(userId);
+#endif
+}
+
+void BundleResourceHelper::DeleteThemeTimestamp(int32_t userId)
+{
+#ifdef BUNDLE_FRAMEWORK_BUNDLE_RESOURCE
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    if (manager == nullptr) {
+        APP_LOGE("failed, manager is nullptr");
+        return;
+    }
+    if (!manager->DeleteThemeTimestamp(userId)) {
+        APP_LOGE("delete theme timestamp failed, userId: %{public}d", userId);
+    }
 #endif
 }
 

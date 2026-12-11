@@ -943,6 +943,81 @@ HWTEST_F(SpmModuleParserTest, ParseSpmModule_5100, Function | SmallTest | Level1
 }
 
 /**
+ * @tc.name: ParseSpmModule_5200
+ * @tc.desc: FA model module (with distro) reads permissions from reqPermissions.
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_5200, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": {
+              "package": "com.test.entry",
+              "distro": { "moduleName": "entry", "moduleType": "entry" },
+              "reqPermissions": [ { "name": "faPerm" } ]
+            } })",
+        info));
+    ASSERT_EQ(info.requestPermission.size(), 1u);
+    EXPECT_EQ(info.requestPermission[0].name, "faPerm");
+}
+
+/**
+ * @tc.name: ParseSpmModule_5300
+ * @tc.desc: FA model module (with distro) ignores a mistaken requestPermissions field.
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_5300, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": {
+              "package": "com.test.entry",
+              "distro": { "moduleName": "entry", "moduleType": "entry" },
+              "requestPermissions": [ { "name": "stagePerm" } ],
+              "reqPermissions": [ { "name": "faPerm" } ]
+            } })",
+        info));
+    ASSERT_EQ(info.requestPermission.size(), 1u);
+    EXPECT_EQ(info.requestPermission[0].name, "faPerm");
+}
+
+/**
+ * @tc.name: ParseSpmModule_5400
+ * @tc.desc: Stage model module (without distro) reads requestPermissions even when reqPermissions exists.
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_5400, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": {
+              "name": "m",
+              "requestPermissions": [ { "name": "stagePerm" } ],
+              "reqPermissions": [ { "name": "faPerm" } ]
+            } })",
+        info));
+    ASSERT_EQ(info.requestPermission.size(), 1u);
+    EXPECT_EQ(info.requestPermission[0].name, "stagePerm");
+}
+
+/**
+ * @tc.name: ParseSpmModule_5500
+ * @tc.desc: FA model module (with distro) without reqPermissions succeeds with empty permissions.
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_5500, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": {
+              "package": "com.test.entry",
+              "distro": { "moduleName": "entry", "moduleType": "entry" }
+            } })",
+        info));
+    EXPECT_TRUE(info.requestPermission.empty());
+}
+
+/**
  * @tc.name: GetSandboxDataDirName_0100
  * @tc.desc: Ordinary instances preserve the original bundle name.
  */
@@ -1052,6 +1127,126 @@ HWTEST_F(SpmModuleParserTest, GetSandboxDataDirName_0700, Function | SmallTest |
     for (const auto &testCase : cases) {
         EXPECT_EQ(GetSandboxDataDirName("com.example.app", testCase.appIndex), testCase.expected);
     }
+}
+
+// ============================================================
+// 10. sharedUID (app section) / deviceTypes (module section)
+// ============================================================
+
+/**
+ * @tc.name: ParseSpmModule_SharedUID_0100
+ * @tc.desc: app-level "sharedUID": true is parsed into info.sharedUID.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_SharedUID_0100, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    ASSERT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test", "sharedUID": true },
+            "module": { "name": "main" } })",
+        info));
+    EXPECT_TRUE(info.sharedUID);
+}
+
+/**
+ * @tc.name: ParseSpmModule_SharedUID_0200
+ * @tc.desc: app-level "sharedUID": false is parsed into info.sharedUID.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_SharedUID_0200, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    ASSERT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test", "sharedUID": false },
+            "module": { "name": "main" } })",
+        info));
+    EXPECT_FALSE(info.sharedUID);
+}
+
+/**
+ * @tc.name: ParseSpmModule_SharedUID_0300
+ * @tc.desc: Missing sharedUID resets a reused output object to the default false.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_SharedUID_0300, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_FALSE(info.sharedUID);
+    info.sharedUID = true;
+    ASSERT_TRUE(ParseSpmModule(VALID_MINIMAL_JSON, info));
+    EXPECT_FALSE(info.sharedUID);
+}
+
+/**
+ * @tc.name: ParseSpmModule_SharedUID_0400_NonBoolTolerated
+ * @tc.desc: Non-boolean sharedUID values fall back to false without failing the parse.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_SharedUID_0400_NonBoolTolerated, Function | SmallTest | Level1)
+{
+    const std::vector<std::string> nonBoolValues = { R"("true")", "1", "null" };
+    for (const auto &value : nonBoolValues) {
+        InnerModuleInfoForSpm info;
+        std::string moduleJson = R"({ "app": { "bundleName": "com.test", "sharedUID": )" +
+            value + R"( }, "module": { "name": "main" } })";
+        EXPECT_TRUE(ParseSpmModule(moduleJson, info)) << value;
+        EXPECT_FALSE(info.sharedUID) << value;
+    }
+}
+
+/**
+ * @tc.name: ParseSpmModule_DeviceTypes_0100
+ * @tc.desc: Missing deviceTypes leaves an empty vector; a valid array is kept item by item.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_DeviceTypes_0100, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info1;
+    EXPECT_TRUE(ParseSpmModule(VALID_MINIMAL_JSON, info1));
+    EXPECT_TRUE(info1.deviceTypes.empty());
+
+    InnerModuleInfoForSpm info2;
+    ASSERT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": { "name": "m", "deviceTypes": [ "2in1", "phone" ] } })",
+        info2));
+    ASSERT_EQ(info2.deviceTypes.size(), 2u);
+    EXPECT_EQ(info2.deviceTypes[0], "2in1");
+    EXPECT_EQ(info2.deviceTypes[1], "phone");
+}
+
+/**
+ * @tc.name: ParseSpmModule_DeviceTypes_0200
+ * @tc.desc: deviceTypes that is not an array should fail.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_DeviceTypes_0200, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    EXPECT_FALSE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": { "name": "m", "deviceTypes": "phone" } })",
+        info));
+}
+
+/**
+ * @tc.name: ParseSpmModule_DeviceTypes_0300
+ * @tc.desc: Non-string or empty deviceTypes items are skipped while valid items are kept.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_DeviceTypes_0300, Function | SmallTest | Level1)
+{
+    InnerModuleInfoForSpm info;
+    ASSERT_TRUE(ParseSpmModule(
+        R"({ "app": { "bundleName": "com.test" },
+            "module": {
+              "name": "m",
+              "deviceTypes": [ "2in1", 123, "", null, true, "phone" ]
+            } })",
+        info));
+    ASSERT_EQ(info.deviceTypes.size(), 2u);
+    EXPECT_EQ(info.deviceTypes[0], "2in1");
+    EXPECT_EQ(info.deviceTypes[1], "phone");
 }
 
 }  // namespace AppExecFwk

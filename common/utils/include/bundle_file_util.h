@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_APPEXECFWK_STANDARD_COMMON_LOG_INCLUDE_BUNDLE_FILE_UTIL_H
 #define FOUNDATION_APPEXECFWK_STANDARD_COMMON_LOG_INCLUDE_BUNDLE_FILE_UTIL_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ class BundleFileUtil {
 public:
     static bool CheckFilePath(const std::string &bundlePath, std::string &realPath);
     static bool CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths);
+    static constexpr int64_t LEGACY_INSTALL_PACKAGE_SIZE_LIMIT = 4LL * 1024 * 1024 * 1024;
+    static int64_t GetMaxInstallPackageSize();
     static bool CheckFileType(const std::string &fileName, const std::string &extensionName);
     static bool CheckFileName(const std::string &fileName);
     static bool CheckFileSize(const std::string &bundlePath, const int64_t fileSize);

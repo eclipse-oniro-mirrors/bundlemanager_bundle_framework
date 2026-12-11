@@ -41,6 +41,26 @@ public:
 
     int OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override;
 
+    /**
+     * @brief Transfers the reconcile-cache query of one variable bundle name
+     *        to the installd parse chain, for the bundle_test_tool query command.
+     * @param bundleName Indicates the variable bundle name addressing the cache
+     *        record (single shared copy under the public cache directory).
+     * @param reply Indicates the reply to be written: Int32(result) + Bool(isExist) +
+     *              ReconcileCacheParam marshalling stream (only when isExist is true).
+     * @return Returns the business result (8521226 when the caller is not authorized,
+     *         installd transfer errors otherwise propagated) when the reply is written;
+     *         returns ERR_APPEXECFWK_PARCEL_ERROR when the reply cannot be written.
+     * @note The reply carries the record field set as a marshalling stream because the
+     *       ReconcileCacheParam type lives in the service-internal layer and is not
+     *       visible to this host layer; the implementation serializes it in place.
+     */
+    virtual ErrCode QueryReconcileCache(const std::string &bundleName, MessageParcel &reply)
+    {
+        return reply.WriteInt32(ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR) ? ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR
+                                                                       : ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
 private:
     /**
      * @brief Handles the GetApplicationInfo function called from a IBundleMgr proxy object.
@@ -425,6 +445,13 @@ private:
      * @return Returns ERR_OK if called successfully; returns error code otherwise.
      */
     ErrCode HandleGetBundleResourceArchiveInfo(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the CheckBundleExistByDeveloperIdAndAssetGroup function called from a IBundleMgr proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns ERR_OK if called successfully; returns error code otherwise.
+     */
+    ErrCode HandleCheckBundleExistByDeveloperIdAndAssetGroup(MessageParcel &data, MessageParcel &reply);
     /**
      * @brief Handles the GetHapModuleInfo function called from a IBundleMgr proxy object.
      * @param data Indicates the data to be read.
@@ -812,8 +839,6 @@ private:
 
     ErrCode HandleGetBundleStats(MessageParcel &data, MessageParcel &reply);
 
-    ErrCode HandleGetBundleStatsAsync(MessageParcel &data, MessageParcel &reply);
-
     ErrCode HandleBatchGetBundleStats(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleGetAllBundleStats(MessageParcel &data, MessageParcel &reply);
@@ -882,6 +907,10 @@ private:
 
     ErrCode HandleGetAllSharedBundleInfo(MessageParcel &data, MessageParcel &reply);
 
+    ErrCode HandleSetAlternateModuleEnabled(MessageParcel &data, MessageParcel &reply);
+    ErrCode HandleGetAlternateModuleState(MessageParcel &data, MessageParcel &reply);
+    ErrCode HandleQueryReconcileCache(MessageParcel &data, MessageParcel &reply);
+
     ErrCode HandleGetSharedBundleInfo(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleGetSharedBundleInfoBySelf(MessageParcel &data, MessageParcel &reply);
@@ -908,6 +937,8 @@ private:
 
     ErrCode HandleQueryDataGroupInfos(MessageParcel &data, MessageParcel &reply);
 
+    ErrCode HandleQueryIpcGroupInfos(MessageParcel &data, MessageParcel &reply);
+
     ErrCode HandleGetPreferenceDirByGroupId(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleQueryAppGalleryBundleName(MessageParcel &data, MessageParcel &reply);
@@ -933,6 +964,8 @@ private:
 
     ErrCode HandleGetJsonProfileForSelf(MessageParcel &data, MessageParcel &reply);
 
+    ErrCode HandleGetLaunchServices(MessageParcel &data, MessageParcel &reply);
+
     ErrCode HandleGetBundleResourceProxy(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetSkillManagerProxy(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleSetAdditionalInfo(MessageParcel &data, MessageParcel &reply);
@@ -945,6 +978,8 @@ private:
     ErrCode HandleCreateBundleDataDir(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleCreateBundleDataDirWithEl(MessageParcel &data, MessageParcel &reply);
+
+    ErrCode HandleCreateBundleDataDirByBundleName(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleMigrateData(MessageParcel &data, MessageParcel &reply);
     /**
@@ -1059,6 +1094,7 @@ private:
     ErrCode HandleGetAllLocalPluginInfoForSelf(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetDirByBundleNameAndAppIndex(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleGetAllBundleDirs(MessageParcel &data, MessageParcel &reply);
+    ErrCode HandleGetExtensionSandboxDataDir(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleRegisterPluginEventCallback(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleUnregisterPluginEventCallback(MessageParcel &data, MessageParcel &reply);
     ErrCode HandleSetAppDistributionTypes(MessageParcel &data, MessageParcel &reply);

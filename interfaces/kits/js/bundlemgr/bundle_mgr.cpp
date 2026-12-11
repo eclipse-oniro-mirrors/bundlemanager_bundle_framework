@@ -262,6 +262,11 @@ static void ConvertResource(napi_env env, napi_value objResource, const Resource
 
 static void ConvertApplicationInfo(napi_env env, napi_value objAppInfo, const ApplicationInfo &appInfo)
 {
+    napi_value nKeepDataOnUninstall;
+    NAPI_CALL_RETURN_VOID(env, napi_get_boolean(env, appInfo.keepDataOnUninstall, &nKeepDataOnUninstall));
+    NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, "keepDataOnUninstall",
+        nKeepDataOnUninstall));
+
     napi_value nName;
     NAPI_CALL_RETURN_VOID(env, napi_create_string_utf8(env, appInfo.name.c_str(), NAPI_AUTO_LENGTH, &nName));
     NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, "name", nName));
@@ -2803,14 +2808,14 @@ napi_value ClearBundleCache(napi_env env, napi_callback_info info)
                     InnerCleanBundleCacheCallback(asyncCallbackInfo->bundleName, asyncCallbackInfo->cleanCacheCallback);
                 if (asyncCallbackInfo->ret && asyncCallbackInfo->cleanCacheCallback != nullptr) {
                     // wait for OnCleanCacheFinished
-                    APP_LOGI("clean exec wait");
+                    APP_LOGD("clean exec wait");
                     if (asyncCallbackInfo->cleanCacheCallback->WaitForCompletion()) {
                         asyncCallbackInfo->ret = asyncCallbackInfo->cleanCacheCallback->GetErr() ? false : true;
                     } else {
                         APP_LOGI("clean exec timeout");
                         asyncCallbackInfo->ret = false;
                     }
-                    APP_LOGI("clean exec end");
+                    APP_LOGD("clean exec end");
                 }
             }
         },
@@ -5130,8 +5135,7 @@ static void InnerInstall(napi_env env, const std::vector<std::string> &bundleFil
         APP_LOGE("install invalid path");
         installResult.resultCode = IStatusReceiver::ERR_INSTALL_FILE_PATH_INVALID;
         installResult.resultMsg = "STATUS_INSTALL_FAILURE_INVALID";
-    } else if (res == ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT ||
-        res == ERR_APPEXECFWK_INSTALL_INODE_INSUFFICIENT) {
+    } else if (res == ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT) {
         APP_LOGE("install failed due to no space left");
         installResult.resultCode = IStatusReceiver::ERR_INSTALL_DISK_MEM_INSUFFICIENT;
         installResult.resultMsg = "STATUS_FAILED_NO_SPACE_LEFT";

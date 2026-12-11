@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #define private public
+#include "bundle_framework_core_ipc_interface_code.h"
 #include "bundle_mgr_host.h"
 #include "securec.h"
 #include "bms_fuzztest_util.h"
@@ -38,6 +39,38 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         MessageOption option;
         BundleMgrHost bundleMgrHost;
         bundleMgrHost.OnRemoteRequest(code, datas, reply, option);
+    }
+    for (auto code : {BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED,
+        BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE,
+        BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE}) {
+        MessageParcel datas;
+        datas.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+        datas.WriteBuffer(data, size);
+        datas.RewindRead(0);
+        MessageParcel reply;
+        MessageOption option;
+        BundleMgrHost bundleMgrHost;
+        bundleMgrHost.OnRemoteRequest(static_cast<uint32_t>(code), datas, reply, option);
+        FuzzedDataProvider fdp(data, size);
+        MessageParcel structured;
+        structured.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+        if (code == BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE) {
+            // HandleQueryReconcileCache reads bundleName (String) only — the
+            // v11 single-copy layout carries no userId Int32; the
+            // alternate-module codes read two strings, an Int64 and
+            // (conditionally) a Bool instead, so the structured parcel is
+            // built per code to keep every field consumed in order.
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+        } else {
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+            structured.WriteString(fdp.ConsumeRandomLengthString(BMSFuzzTestUtil::STRING_MAX_LENGTH));
+            structured.WriteInt64(fdp.ConsumeIntegral<int64_t>());
+            if (code == BundleMgrInterfaceCode::SET_ALTERNATE_MODULE_ENABLED) {
+                structured.WriteBool(fdp.ConsumeBool());
+            }
+        }
+        MessageParcel structuredReply;
+        bundleMgrHost.OnRemoteRequest(static_cast<uint32_t>(code), structured, structuredReply, option);
     }
     return true;
 }

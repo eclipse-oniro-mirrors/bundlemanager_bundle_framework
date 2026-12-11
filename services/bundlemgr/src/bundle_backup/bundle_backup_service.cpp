@@ -89,16 +89,7 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
     }
 #endif
     jsonObject[ServiceConstants::BACKUP_DEFAULT_APPS_KEY] = defaultApps;
-    // Total-size pre-check against the CAPACITY_SIZE limit enforced by LoadFromFile on
-    // restore; fail fast to avoid a backup that can never be restored.
-    ErrCode sizeRet = ERR_OK;
-    std::string config = jsonObject.dump();
-    if (config.size() > static_cast<size_t>(Constants::CAPACITY_SIZE)) {
-        APP_LOGE("backup config too large: %{public}zu", config.size());
-        sizeRet = ERR_APPEXECFWK_BACKUP_FILE_IO_ERROR;
-    }
-    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet
-        : (certRet != ERR_OK ? certRet : (defaultAppRet != ERR_OK ? defaultAppRet : sizeRet));
+    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : defaultAppRet);
     APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, defaultApp: %{public}d, ret: %{public}d",
         shortcutRet, certRet, defaultAppRet, backupRet);
     return backupRet;

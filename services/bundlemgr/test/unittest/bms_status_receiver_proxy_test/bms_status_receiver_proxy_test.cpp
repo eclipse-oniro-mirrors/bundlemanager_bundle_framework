@@ -76,6 +76,18 @@ HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_InstallInternalError_0100, 
 }
 
 /**
+ * @tc.name: TransformResult_AlternateModuleInvalid_0100
+ * @tc.desc: Test the alternate module content error uses the existing install result code.
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_AlternateModuleInvalid_0100, Function | SmallTest | Level0)
+{
+    receiver_->TransformResult(ERR_APPEXECFWK_INSTALL_ALTERNATE_MODULE_INVALID);
+    EXPECT_EQ(receiver_->resultCode_, IStatusReceiver::ERR_INSTALL_PARAM_ERROR);
+    EXPECT_EQ(receiver_->resultMsg_, std::string("[MSG_ERR_INSTALL_ALTERNATE_MODULE_INVALID]"));
+}
+
+/**
  * @tc.name: TransformResult_ParseUnexpected_0100
  * @tc.desc: Test TransformResult with ERR_APPEXECFWK_PARSE_UNEXPECTED
  * @tc.type: FUNC
@@ -121,6 +133,18 @@ HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_NativeInstallFailed_0100, F
     receiver_->OnFinished(ERR_APPEXECFWK_NATIVE_INSTALL_FAILED, "");
     EXPECT_EQ(receiver_->resultCode_, IStatusReceiver::ERR_INSTALL_NATIVE_FAILED);
     EXPECT_EQ(receiver_->resultMsg_, std::string("[MSG_ERR_NATIVE_INSTALL_FAILED]"));
+}
+
+/**
+ * @tc.name: TransformResult_InstallBopdModeDisabled_0100
+ * @tc.desc: Test TransformResult with ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_InstallBopdModeDisabled_0100, Function | SmallTest | Level0)
+{
+    receiver_->OnFinished(ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED, "");
+    EXPECT_EQ(receiver_->resultCode_, IStatusReceiver::ERR_INSTALL_CODE_APP_CONTROLLED_FAILED);
+    EXPECT_EQ(receiver_->resultMsg_, std::string("[MSG_ERR_INSTALL_CODE_APP_CONTROLLED_FAILED]"));
 }
 
 /**
@@ -217,5 +241,27 @@ HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_MultipleCalls_0100, Functio
     receiver_->OnFinished(99999999, "");
     EXPECT_EQ(receiver_->resultCode_, IStatusReceiver::ERR_UNKNOWN);
     EXPECT_EQ(receiver_->resultMsg_, std::string("[ERR_UNKNOWN]"));
+}
+
+/**
+ * @tc.name: TransformResult_DedupSoErrors_0100
+ * @tc.desc: Test TransformResult maps every dedup so install error
+ *           (CONFIG_UNAVAILABLE / NO_MATCH / LINK_FAILED / VERSION_MISMATCH)
+ *           to the converged client code ERR_INSTALL_DEDUP_SO_LINK_FAILED.
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsStatusReceiverProxyTest, TransformResult_DedupSoErrors_0100, Function | SmallTest | Level0)
+{
+    const int32_t dedupSoErrors[] = {
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_CONFIG_UNAVAILABLE,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_NO_MATCH,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_VERSION_MISMATCH,
+    };
+    for (int32_t dedupSoError : dedupSoErrors) {
+        receiver_->OnFinished(dedupSoError, "");
+        EXPECT_EQ(receiver_->resultCode_, IStatusReceiver::ERR_INSTALL_DEDUP_SO_LINK_FAILED);
+        EXPECT_EQ(receiver_->resultMsg_, std::string("[ERR_INSTALL_DEDUP_SO_LINK_FAILED]"));
+    }
 }
 }  // namespace

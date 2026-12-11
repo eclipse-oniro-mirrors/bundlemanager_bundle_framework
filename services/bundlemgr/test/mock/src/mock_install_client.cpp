@@ -23,6 +23,18 @@ std::vector<int32_t> retList = {};
 bool g_isDir = false;
 ErrCode g_errCode = ERR_OK;
 bool g_vectorEmpty = true;
+// LinkDedupedSo knobs: call count, captured last params, installd IPC ret
+// and the injected musl result code. Internal linkage: another mock used by
+// other suites defines the same knob names; test files arm them via the
+// *ForTest accessors below, never extern.
+static int32_t g_linkDedupedSoCallCount = 0;
+static int32_t g_linkDedupedSoIpcRet = ERR_OK;
+static uint32_t g_linkDedupedSoResultCode = 0;
+namespace {
+std::string g_lastLinkDedupedSoBundleName;
+std::string g_lastLinkDedupedSoLibraryPath;
+std::string g_lastLinkDedupedSoSha256;
+}
 ErrCode g_testErrCode = ERR_OK;
 uint64_t g_inodeCount = 0;
 std::vector<std::string> g_addedCertPaths = {};
@@ -70,6 +82,42 @@ void SetErrCodeForTest(ErrCode value)
 void SetVectorEmptyForTest(bool value)
 {
     g_vectorEmpty = value;
+}
+
+void ResetLinkDedupedSoStateForTest()
+{
+    g_linkDedupedSoCallCount = 0;
+    g_linkDedupedSoIpcRet = ERR_OK;
+    g_linkDedupedSoResultCode = 0;
+    g_lastLinkDedupedSoBundleName.clear();
+    g_lastLinkDedupedSoLibraryPath.clear();
+    g_lastLinkDedupedSoSha256.clear();
+}
+
+int32_t GetLinkDedupedSoCallCountForTest()
+{
+    return g_linkDedupedSoCallCount;
+}
+
+bool GetLastLinkDedupedSoParamForTest(std::string &bundleName, std::string &libraryPath, std::string &sha256)
+{
+    if (g_linkDedupedSoCallCount == 0) {
+        return false;
+    }
+    bundleName = g_lastLinkDedupedSoBundleName;
+    libraryPath = g_lastLinkDedupedSoLibraryPath;
+    sha256 = g_lastLinkDedupedSoSha256;
+    return true;
+}
+
+void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet)
+{
+    g_linkDedupedSoIpcRet = ipcRet;
+}
+
+void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode)
+{
+    g_linkDedupedSoResultCode = resultCode;
 }
 
 ErrCode InstalldClient::CreateBundleDir(
@@ -166,8 +214,42 @@ ErrCode InstalldClient::ExtractHnpFilesByScene(const ExtractHnpFilesParam &extra
     return 0;
 }
 
+namespace {
+// Capture knobs for ProcessBundleInstallNative (HNP install param
+// assertions). Internal linkage only: the sibling mock installd_client.cpp
+// used by other suites defines the same names; tests reach this state
+// exclusively through the *ForTest accessors below.
+bool g_processBundleInstallNativeCalled = false;
+int32_t g_processBundleInstallNativeCallCount = 0;
+InstallHnpParam g_lastInstallHnpParam;
+}
+
+void ResetProcessBundleInstallNativeParamForTest()
+{
+    g_processBundleInstallNativeCalled = false;
+    g_processBundleInstallNativeCallCount = 0;
+    g_lastInstallHnpParam = InstallHnpParam();
+}
+
+bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam)
+{
+    if (!g_processBundleInstallNativeCalled) {
+        return false;
+    }
+    installHnpParam = g_lastInstallHnpParam;
+    return true;
+}
+
+int32_t GetProcessBundleInstallNativeCallCountForTest()
+{
+    return g_processBundleInstallNativeCallCount;
+}
+
 ErrCode InstalldClient::ProcessBundleInstallNative(const InstallHnpParam &installHnpParam)
 {
+    g_processBundleInstallNativeCalled = true;
+    ++g_processBundleInstallNativeCallCount;
+    g_lastInstallHnpParam = installHnpParam;
     return 0;
 }
 
@@ -241,7 +323,8 @@ ErrCode InstalldClient::GetDiskUsageFromPath(const std::vector<std::string> &pat
     return 0;
 }
 
-ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, const int32_t userId, const int32_t appIndex)
 {
     if (g_testErrCode != ERR_OK) {
         inodeCount = 0;
@@ -273,19 +356,21 @@ ErrCode InstalldClient::CleanBundleDataDirByName(const std::string &bundleName, 
 
 ErrCode InstalldClient::GetBundleStats(const std::string &bundleName, const int32_t userId,
     std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids,
-    const int32_t appIndex, const uint32_t statFlag, const std::vector<std::string> &moduleNameList)
+    const int32_t appIndex, const uint32_t statFlag, const std::vector<std::string> &moduleNameList,
+    int64_t *inodeCount)
 {
     return 0;
 }
 
 ErrCode InstalldClient::BatchGetBundleStats(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats)
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId)
 {
     return 0;
 }
 
-ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids,
+    const std::vector<std::string> &bundleNames, const int32_t userId)
 {
     return 0;
 }
@@ -563,6 +648,11 @@ ErrCode InstalldClient::AddCertAndEnableKey(const std::string &certPath, const s
     return ERR_OK;
 }
 
+ErrCode InstalldClient::GetEnterpriseCertInfo(const std::string &certPath, EnterpriseCertInfo &certInfo)
+{
+    return ERR_OK;
+}
+
 ErrCode InstalldClient::SetEncryptionPolicy(const EncryptionParam &encryptionParam, std::string &keyId)
 {
     if (retIndex >= 0 && retIndex < static_cast<int32_t>(retList.size())) {
@@ -755,6 +845,52 @@ ErrCode InstalldClient::ClearSessionProvisionCache(int32_t sessionId)
 
 ErrCode InstalldClient::MigrateBundleDirsOwner(const CreateDirParam &createDirParam)
 {
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256, uint32_t &resultCode)
+{
+    g_linkDedupedSoCallCount++;
+    g_lastLinkDedupedSoBundleName = bundleName;
+    g_lastLinkDedupedSoLibraryPath = libraryPath;
+    g_lastLinkDedupedSoSha256 = sha256;
+    resultCode = g_linkDedupedSoResultCode;
+    return g_linkDedupedSoIpcRet;
+}
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    // best-effort cache maintenance is out of scope here; the record is a
+    // single shared copy per bundle (v11, no user dimension)
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    param = ReconcileCacheParam();
+    return ERR_OK;
+}
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // best-effort cache maintenance is out of scope here (v13 batch query
+    // transfer double — the walk itself lives in the real installd)
+    params.clear();
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // best-effort cache maintenance is out of scope here (v15 batch create
+    // transfer double — the per-record fan-out lives in the real installd)
+    failedCount = 0;
     return ERR_OK;
 }
 }  // namespace AppExecFwk

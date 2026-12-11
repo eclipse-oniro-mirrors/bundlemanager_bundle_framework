@@ -46,6 +46,7 @@ public:
      * @return Returns ERR_OK if the files are parsed successfully; returns error code otherwise.
      */
     ErrCode ParseFiles(const InstallCheckParam &checkParam);
+    ErrCode PrepareFiles(int64_t &totalSize, bool isPreInstallApp, bool checkTotalSize);
 
     ErrCode CheckWithInstalledInfo();
     /**
@@ -102,6 +103,11 @@ public:
         const std::vector<Security::Verify::HapVerifyResult> &hapVerifyResults);
 private:
     ErrCode CheckAppLabelInfo();
+    ErrCode CheckAlternateModuleContents() const;
+    ErrCode CheckRetainedPcModules() const;
+    std::vector<std::string> inputPaths_;
+    bool isLargeInstall_ = false;
+    ErrCode CheckAlternateModuleModules() const;
     ErrCode CheckBundleTypeWithInstalledVersion();
     ErrCode ExtractSharedBundles(const std::string &bundlePath, InnerBundleInfo &newInfo);
     ErrCode MkdirIfNotExist(BundleDirScene scene, const std::string &dir);
@@ -129,12 +135,14 @@ private:
     void UpdateInnerModuleInfo(const std::string packageName, const InnerModuleInfo &innerModuleInfo);
     ErrCode MarkInstallFinish();
     void UpdateRouterInfoForSharedBundle(const InnerBundleInfo &newBundleInfo);
+    void RemoveCacheForBundle(const InnerBundleInfo &info);
 
     bool isBundleExist_ = false;
     bool isEnterpriseBundle_ = false;
     bool isPreInstalledBundle_ = false;
     bool isCompressNativeLibs_ = true;
     bool isSoFakeDecompression_ = false;
+    bool installStarted_ = false;
     // the real path or the parent directory of hsp files to be installed.
     std::string sharedBundlePath_;
     std::string bundleName_;

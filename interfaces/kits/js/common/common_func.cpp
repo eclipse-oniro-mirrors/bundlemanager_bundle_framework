@@ -96,6 +96,7 @@ static std::unordered_map<int32_t, int32_t> ERR_MAP = {
     { ERR_BUNDLE_MANAGER_PARAM_ERROR, ERROR_PARAM_CHECK_ERROR },
     { ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST, ERROR_BUNDLE_NOT_EXIST },
     { ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST, ERROR_MODULE_NOT_EXIST },
+    { ERR_BUNDLE_MANAGER_MODULE_VERSION_NOT_EXIST, ERROR_MODULE_VERSION_NOT_EXIST },
     { ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST, ERROR_ABILITY_NOT_EXIST },
     { ERR_BUNDLE_MANAGER_APPINDEX_NOT_EXIST, ERROR_INVALID_APPINDEX },
     { ERR_BUNDLE_MANAGER_APP_CLONE_NOT_EXIST, ERROR_APP_CLONE_NOT_EXIST },
@@ -174,6 +175,8 @@ static std::unordered_map<int32_t, int32_t> ERR_MAP = {
     { ERR_APPEXECFWK_NATIVE_INSTALL_FAILED, ERROR_INSTALL_NATIVE_FAILED},
     { ERR_APPEXECFWK_NATIVE_UNINSTALL_FAILED, ERROR_UNINSTALL_NATIVE_FAILED},
     { ERR_APPEXECFWK_UNINSTALL_DISPOSED_RULE_FAILED, ERROR_APPLICATION_UNINSTALL },
+    { ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED, ERROR_INSTALL_FAILED_CONTROLLED },
+    { ERR_BUNDLE_MANAGER_RECOVER_DISPOSED_RULE_NOT_CONFIGURED, ERROR_RECOVER_DISPOSED_RULE_NOT_CONFIGURED },
     { ERR_APPEXECFWK_APP_INDEX_OUT_OF_RANGE, ERROR_INVALID_APPINDEX},
     { ERR_APPEXECFWK_CLONE_INSTALL_PARAM_ERROR, ERROR_BUNDLE_NOT_EXIST },
     { ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_EXISTED, ERROR_BUNDLE_NOT_EXIST },
@@ -199,6 +202,7 @@ static std::unordered_map<int32_t, int32_t> ERR_MAP = {
     { ERR_APPEXECFWK_INSTALL_APP_IN_BLACK_LIST, ERROR_INSTALL_FAILED_CONTROLLED },
     { ERR_APPEXECFWK_INSTALL_APP_IN_PRIVATE_SPACE_BLACK_LIST, ERROR_INSTALL_FAILED_CONTROLLED },
     { ERR_APPEXECFWK_INSTALL_APP_IN_SUB_USER_BLACK_LIST, ERROR_INSTALL_FAILED_CONTROLLED },
+    { ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED, ERROR_INSTALL_FAILED_CONTROLLED },
     { ERR_APPEXECFWK_CLONE_INSTALL_APP_INDEX_EXCEED_MAX_NUMBER, ERROR_INVALID_APPINDEX },
     { ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE, ERROR_APP_NOT_SUPPORTED_MULTI_TYPE },
     { ERR_APPEXECFWK_CLONE_QUERY_NO_CLONE_APP, ERROR_INVALID_APPINDEX },
@@ -208,10 +212,10 @@ static std::unordered_map<int32_t, int32_t> ERR_MAP = {
     { ERR_APPEXECFWK_INSTALL_ENTERPRISE_BUNDLE_NOT_ALLOWED, ERROR_INSTALL_ENTERPRISE_BUNDLE_NOT_ALLOWED },
     { ERR_APPEXECFWK_INSTALL_EXISTED_ENTERPRISE_BUNDLE_NOT_ALLOWED,
         ERROR_INSTALL_EXISTED_ENTERPRISE_NOT_ALLOWED_ERROR },
-    {ERR_BUNDLE_MANAGER_INVALID_UNINSTALL_RULE, ERROR_INVALID_UNINSTALL_RULE},
     {ERR_APP_DISTRIBUTION_TYPE_NOT_ALLOW_INSTALL, ERROR_APP_DISTRIBUTION_TYPE_NOT_ALLOW_INSTALL},
     { ERR_APPEXECFWK_INSTALL_FAILED_AND_RESTORE_TO_PREINSTALLED, ERROR_INSTALL_FAILED_AND_RESTORE_TO_PREINSTALLED },
-    { ERR_BUNDLE_MANAGER_INVALID_UNINSTALL_RULE, ERROR_INVALID_UNINSTALL_RULE },
+    { ERR_BUNDLE_MANAGER_INVALID_UNINSTALL_RULE, ERROR_INVALID_DISPOSED_RULE },
+    { ERR_BUNDLE_MANAGER_INVALID_RECOVER_RULE, ERROR_INVALID_DISPOSED_RULE },
     { ERR_BUNDLE_MANAGER_MIGRATE_DATA_SOURCE_PATH_INVALID, ERROR_SOURCE_PATHS_AREINVALID },
     { ERR_BUNDLE_MANAGER_MIGRATE_DATA_DESTINATION_PATH_INVALID, ERROR_DESTINATION_PATHS_AREINVALID },
     { ERR_BUNDLE_MANAGER_MIGRATE_DATA_USER_AUTHENTICATION_FAILED, ERROR_USER_AUTHENTICATION_FAILED },
@@ -248,7 +252,6 @@ static std::unordered_map<int32_t, int32_t> ERR_MAP = {
     { ERR_APPEXECFWK_PLUGIN_INSTALL_NOT_ALLOW, ERROR_INSTALL_PARSE_FAILED },
     { ERR_SKILLS_INSTALL_NOT_ALLOW, ERROR_INSTALL_PARSE_FAILED },
     { ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT, ERROR_INSTALL_NO_DISK_SPACE_LEFT },
-    { ERR_APPEXECFWK_INSTALL_INODE_INSUFFICIENT, ERROR_INSTALL_NO_DISK_SPACE_LEFT },
     { ERR_APPEXECFWK_INSTALL_FILE_PATH_EMPTY, ERROR_INSTALL_HAP_FILEPATH_INVALID },
     { ERR_APPEXECFWK_INSTALL_INVALID_FILE_NAME_SIZE, ERROR_INSTALL_HAP_FILEPATH_INVALID },
     { ERR_APPEXECFWK_INSTALL_FILE_PATH_IS_NOT_REAL, ERROR_INSTALL_HAP_FILEPATH_INVALID },
@@ -593,6 +596,24 @@ std::string CommonFunc::GetStringFromNAPI(napi_env env, napi_value value)
     result.resize(size);
     if (napi_get_value_string_utf8(env, value, result.data(), (size + NAPI_RETURN_ONE), &size) != napi_ok) {
         return "";
+    }
+    return result;
+}
+
+std::string CommonFunc::ConvertInvalidShortcutsToString(
+    const std::map<std::string, std::vector<std::string>> &invalidShortcuts)
+{
+    std::string result;
+    for (const auto &item : invalidShortcuts) {
+        if (!result.empty()) {
+            result += "; ";
+        }
+        result += item.first;
+        result += ":";
+        for (size_t i = 0; i < item.second.size(); ++i) {
+            result += (i == 0) ? " " : ", ";
+            result += item.second[i];
+        }
     }
     return result;
 }
@@ -1720,6 +1741,11 @@ void CommonFunc::ConvertResource(napi_env env, const Resource &resource, napi_va
 void CommonFunc::ConvertApplicationInfo(napi_env env, napi_value objAppInfo, const ApplicationInfo &appInfo)
 {
     AutoHandleScope scopeGuard(env);
+    napi_value nKeepDataOnUninstall;
+    NAPI_CALL_RETURN_VOID(env, napi_get_boolean(env, appInfo.keepDataOnUninstall, &nKeepDataOnUninstall));
+    NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, "keepDataOnUninstall",
+        nKeepDataOnUninstall));
+
     napi_value nName;
     NAPI_CALL_RETURN_VOID(env, napi_create_string_utf8(env, appInfo.name.c_str(), NAPI_AUTO_LENGTH, &nName));
     NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, NAME, nName));
@@ -1817,6 +1843,10 @@ void CommonFunc::ConvertApplicationInfo(napi_env env, napi_value objAppInfo, con
     napi_value nUid;
     NAPI_CALL_RETURN_VOID(env, napi_create_int32(env, appInfo.uid, &nUid));
     NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, "uid", nUid));
+
+    napi_value nAppUid;
+    NAPI_CALL_RETURN_VOID(env, napi_create_int32(env, appInfo.appUid, &nAppUid));
+    NAPI_CALL_RETURN_VOID(env, napi_set_named_property(env, objAppInfo, "appUid", nAppUid));
 
     napi_value nIconResource;
     NAPI_CALL_RETURN_VOID(env, napi_create_object(env, &nIconResource));
