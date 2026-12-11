@@ -3671,8 +3671,15 @@ ErrCode BaseBundleInstaller::InnerProcessInstallByPreInstallInfo(
             }
             const std::string effectiveBundleName = GetEffectiveBundleName(oldInfo);
 
+            // The pre-install exemption must follow the persisted record, not only the
+            // caller-supplied flag: the recover API carries isPreInstallApp=false, so a
+            // pre-install app uninstalled by this user but still installed for other users
+            // would be intercepted by app control rules, diverging from the reinstall
+            // branch (InnerProcessInstallByPreInstallInfo !isAppExist_ path) which forces
+            // isPreInstallApp=true for pre-install bundles.
             ErrCode ret = InstallNormalAppControl(
-                oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_, installParam.isPreInstallApp);
+                oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_,
+                installParam.isPreInstallApp || oldInfo.IsPreInstallApp());
             if (ret != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "%{private}s check install app control failed", oldInfo.GetAppId().c_str());
                 return ret;

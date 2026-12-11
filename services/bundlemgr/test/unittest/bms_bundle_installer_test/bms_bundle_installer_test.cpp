@@ -5415,6 +5415,102 @@ HWTEST_F(BmsBundleInstallerTest, UpdateAppInstallControlled_0100, Function | Sma
     installer.tempInfo_.GetTempBundleInfo(tempInfo);
     EXPECT_EQ(tempInfo.GetBundleStatus(), InnerBundleInfo::BundleStatus::ENABLED);
 }
+
+/**
+ * @tc.number: RecoverPreInstallAppControl_0001
+ * @tc.name: test InnerProcessInstallByPreInstallInfo with app control
+ * @tc.desc: 1.recover a preinstall app which is still installed for other users
+ *           2.the recover caller does not set isPreInstallApp
+ *           3.the app must not be intercepted by the EDM install control rule
+ */
+HWTEST_F(BmsBundleInstallerTest, RecoverPreInstallAppControl_0001, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Simulate a preinstall app record which still exists for another user:
+    // the current user uninstalled it while other users keep it installed.
+    const std::string bundleName = "com.example.preinstall.recover";
+    InnerBundleInfo innerBundleInfo;
+    innerBundleInfo.baseApplicationInfo_->bundleName = bundleName;
+    innerBundleInfo.SetApplicationBundleType(BundleType::APP);
+    innerBundleInfo.baseBundleInfo_->appId = APPID;
+    innerBundleInfo.SetIsPreInstallApp(true);
+    InnerBundleUserInfo otherUserInfo;
+    otherUserInfo.bundleUserInfo.userId = USERID + 1;
+    otherUserInfo.bundleName = bundleName;
+    innerBundleInfo.AddInnerBundleUserInfo(otherUserInfo);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_[bundleName] = innerBundleInfo;
+
+    std::vector<std::string> appIds;
+    appIds.emplace_back(APPID);
+    auto resultAddAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        AddAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        appIds, AppControlConstants::APP_DISALLOWED_INSTALL, USERID);
+    EXPECT_EQ(resultAddAppInstallAppControlDisallow, OHOS::ERR_OK);
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    int32_t uid = 0;
+    InstallParam installParam;
+    // The recover caller does not set isPreInstallApp (defaults to false).
+    installParam.userId = USERID;
+    ErrCode ret = installer.InnerProcessInstallByPreInstallInfo(bundleName, installParam, uid);
+    EXPECT_NE(ret, ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_INSTALL);
+
+    auto resultDeleteAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        DeleteAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        AppControlConstants::APP_DISALLOWED_INSTALL, appIds, USERID);
+    EXPECT_EQ(resultDeleteAppInstallAppControlDisallow, OHOS::ERR_OK);
+    dataMgr->bundleInfos_.erase(bundleName);
+}
+
+/**
+ * @tc.number: RecoverPreInstallAppControl_0002
+ * @tc.name: test InnerProcessInstallByPreInstallInfo with app control
+ * @tc.desc: 1.recover a non-preinstall app which is still installed for other users
+ *           2.the recover caller does not set isPreInstallApp
+ *           3.the app must still be intercepted by the EDM install control rule
+ */
+HWTEST_F(BmsBundleInstallerTest, RecoverPreInstallAppControl_0002, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Simulate a non-preinstall app record which still exists for another user.
+    const std::string bundleName = "com.example.normal.recover";
+    InnerBundleInfo innerBundleInfo;
+    innerBundleInfo.baseApplicationInfo_->bundleName = bundleName;
+    innerBundleInfo.SetApplicationBundleType(BundleType::APP);
+    innerBundleInfo.baseBundleInfo_->appId = APPID;
+    innerBundleInfo.SetIsPreInstallApp(false);
+    InnerBundleUserInfo otherUserInfo;
+    otherUserInfo.bundleUserInfo.userId = USERID + 1;
+    otherUserInfo.bundleName = bundleName;
+    innerBundleInfo.AddInnerBundleUserInfo(otherUserInfo);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_[bundleName] = innerBundleInfo;
+
+    std::vector<std::string> appIds;
+    appIds.emplace_back(APPID);
+    auto resultAddAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        AddAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        appIds, AppControlConstants::APP_DISALLOWED_INSTALL, USERID);
+    EXPECT_EQ(resultAddAppInstallAppControlDisallow, OHOS::ERR_OK);
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    int32_t uid = 0;
+    InstallParam installParam;
+    installParam.userId = USERID;
+    ErrCode ret = installer.InnerProcessInstallByPreInstallInfo(bundleName, installParam, uid);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_INSTALL);
+
+    auto resultDeleteAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        DeleteAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        AppControlConstants::APP_DISALLOWED_INSTALL, appIds, USERID);
+    EXPECT_EQ(resultDeleteAppInstallAppControlDisallow, OHOS::ERR_OK);
+    dataMgr->bundleInfos_.erase(bundleName);
+}
 #endif
 
 /**
