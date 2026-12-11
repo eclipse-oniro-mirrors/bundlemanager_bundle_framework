@@ -15,6 +15,7 @@
 
 #include "installd/installd_host_impl.h"
 
+#include <cstdint>
 #include <vector>
 
 #include "app_log_wrapper.h"
@@ -34,10 +35,16 @@ CreateDirParam g_lastMigrateBundleDirsOwnerParam;
 struct MockReconcileCacheCall {
     ReconcileCacheParam param;  // CreateReconcileCache: the full record
     std::string bundleName;     // Remove/ParseReconcileCache: addressing name
+    // Shared monotonic counter stamped on every recorded single-record op,
+    // so assertions can order calls ACROSS the create/remove vectors (e.g.
+    // the by-param version uninstall must Remove before it rebuilds with
+    // Create).
+    uint64_t seq = 0;
 };
 std::vector<MockReconcileCacheCall> g_createReconcileCacheCalls;
 std::vector<MockReconcileCacheCall> g_removeReconcileCacheCalls;
 std::vector<MockReconcileCacheCall> g_parseReconcileCacheCalls;
+uint64_t g_reconcileCacheOpSeq = 0;
 ErrCode g_mockReconcileCacheResult = ERR_OK;
 // v13: batch query observability — call count plus an armable result list
 // (per-file failure skipping is installd-side walk logic, outside this mock).
@@ -54,6 +61,7 @@ void ResetMockInstalldReconcileCache()
     g_createReconcileCacheCalls.clear();
     g_removeReconcileCacheCalls.clear();
     g_parseReconcileCacheCalls.clear();
+    g_reconcileCacheOpSeq = 0;
     g_mockReconcileCacheResult = ERR_OK;
     g_queryAllReconcileCacheCallCount = 0;
     g_mockQueryAllReconcileCacheResult.clear();
@@ -77,6 +85,15 @@ bool GetMockInstalldCreateReconcileCacheCall(size_t index, ReconcileCacheParam &
         return false;
     }
     param = g_createReconcileCacheCalls[index].param;
+    return true;
+}
+
+bool GetMockInstalldCreateReconcileCacheCallSeq(size_t index, uint64_t &seq)
+{
+    if (index >= g_createReconcileCacheCalls.size()) {
+        return false;
+    }
+    seq = g_createReconcileCacheCalls[index].seq;
     return true;
 }
 
@@ -118,6 +135,15 @@ bool GetMockInstalldRemoveReconcileCacheCall(size_t index, std::string &bundleNa
         return false;
     }
     bundleName = g_removeReconcileCacheCalls[index].bundleName;
+    return true;
+}
+
+bool GetMockInstalldRemoveReconcileCacheCallSeq(size_t index, uint64_t &seq)
+{
+    if (index >= g_removeReconcileCacheCalls.size()) {
+        return false;
+    }
+    seq = g_removeReconcileCacheCalls[index].seq;
     return true;
 }
 
@@ -827,6 +853,7 @@ ErrCode InstalldHostImpl::CreateReconcileCache(const ReconcileCacheParam &param)
 {
     MockReconcileCacheCall call;
     call.param = param;
+    call.seq = g_reconcileCacheOpSeq++;
     g_createReconcileCacheCalls.push_back(call);
     return g_mockReconcileCacheResult;
 }
@@ -835,6 +862,7 @@ ErrCode InstalldHostImpl::RemoveReconcileCache(const std::string &bundleName)
 {
     MockReconcileCacheCall call;
     call.bundleName = bundleName;
+    call.seq = g_reconcileCacheOpSeq++;
     g_removeReconcileCacheCalls.push_back(call);
     return g_mockReconcileCacheResult;
 }
@@ -844,6 +872,7 @@ ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
 {
     MockReconcileCacheCall call;
     call.bundleName = bundleName;
+    call.seq = g_reconcileCacheOpSeq++;
     g_parseReconcileCacheCalls.push_back(call);
     param = ReconcileCacheParam();
     return g_mockReconcileCacheResult;

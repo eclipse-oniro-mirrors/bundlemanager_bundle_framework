@@ -1540,10 +1540,24 @@ void SetQueryAllReconcileCacheResultForTest(ErrCode ret, const std::vector<Recon
 ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
     int32_t &failedCount)
 {
-    // v15 batch create: forward through the real proxy chain so the lifecycle
-    // true-IPC observation holds (walk -> client -> proxy -> host -> mock
-    // host impl records the batch) — mirroring the single-record forwarding
-    // form; the per-record fan-out lives installd-side.
+    // Mirror of the caller-side pre-check in InstalldProxy::BatchCreateReconcileCache:
+    // the mock environment routes CallService to the local stub host, so the
+    // real proxy (where an out-of-bound count is refused before the wire)
+    // never executes here — without this mirror the batch-boundary contract
+    // (invalid caller input, host never reached) is unobservable in tests.
+    // Keep this mirror (branch, error code, failedCount=0) in sync when the
+    // proxy-side pre-check changes: installd_proxy.cpp is the source of truth.
+    failedCount = 0;
+    int32_t count = static_cast<int32_t>(params.size());
+    if (count < 0 || count > MAX_RECONCILE_CACHE_PARCEL_COUNT) {
+        APP_LOGE("invalid reconcile cache count %{public}d", count);
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    // v15 batch create: forward through the in-process stub chain (client ->
+    // local stub host via the IPC framework, no proxy and no parcel wire) so
+    // the lifecycle observation holds — the mock host impl records the batch,
+    // mirroring the single-record forwarding form; the per-record fan-out
+    // lives installd-side.
     return CallService(&IInstalld::BatchCreateReconcileCache, params, std::ref(failedCount));
 }
 }  // namespace AppExecFwk
