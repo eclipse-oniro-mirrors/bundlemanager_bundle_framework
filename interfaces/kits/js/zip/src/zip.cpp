@@ -551,7 +551,9 @@ bool Unzip(const std::string &srcFile, const std::string &destFile, OPTIONS opti
             .filterCB = ExcludeNoFilesFilter,
             .logSkippedFiles = true
         };
+        APP_LOGI_NOFUNC("ZlibDiag Unzip begin");
         ZipResult result = UnzipWithFilterCallback(srcFileDir, destDir, options, unzipParam);
+        APP_LOGI_NOFUNC("ZlibDiag Unzip end, ret=%{public}d", result.errCode);
         if (zlibCallbackInfo != nullptr) {
             zlibCallbackInfo->OnZipUnZipFinish(result.errCode, result.detailMessage);
         }
@@ -649,13 +651,16 @@ bool Zip(const std::string &srcPath, const std::string &destPath, const OPTIONS 
     }
 
     auto innerTask = [srcDir, destFile, includeHiddenFiles, zlibCallbackInfo, options]() {
+        APP_LOGI_NOFUNC("ZlibDiag Zip begin, includeHidden=%{public}d", static_cast<int>(includeHiddenFiles));
         if (includeHiddenFiles) {
             ErrCode err = ZipWithFilterCallback(srcDir, destFile, options, ExcludeNoFilesFilter);
+            APP_LOGI_NOFUNC("ZlibDiag Zip end, ret=%{public}d", err);
             if (zlibCallbackInfo != nullptr) {
                 zlibCallbackInfo->OnZipUnZipFinish(err);
             }
         } else {
             ErrCode err = ZipWithFilterCallback(srcDir, destFile, options, ExcludeHiddenFilesFilter);
+            APP_LOGI_NOFUNC("ZlibDiag Zip end, ret=%{public}d", err);
             if (zlibCallbackInfo != nullptr) {
                 zlibCallbackInfo->OnZipUnZipFinish(err);
             }
@@ -759,13 +764,17 @@ bool Zips(const std::vector<std::string> &srcFiles, const std::string &destPath,
     }
 
     auto innerTask = [srcFilesPath, destFile, includeHiddenFiles, zlibCallbackInfo, options]() {
+        APP_LOGI_NOFUNC("ZlibDiag Zip begin, fileCnt=%{public}zu, includeHidden=%{public}d",
+            srcFilesPath.size(), static_cast<int>(includeHiddenFiles));
         if (includeHiddenFiles) {
             ErrCode err = ZipsWithFilterCallback(srcFilesPath, destFile, options, ExcludeNoFilesFilter);
+            APP_LOGI_NOFUNC("ZlibDiag Zip end, ret=%{public}d", err);
             if (zlibCallbackInfo != nullptr) {
                 zlibCallbackInfo->OnZipUnZipFinish(err);
             }
         } else {
             ErrCode err = ZipsWithFilterCallback(srcFilesPath, destFile, options, ExcludeHiddenFilesFilter);
+            APP_LOGI_NOFUNC("ZlibDiag Zip end, ret=%{public}d", err);
             if (zlibCallbackInfo != nullptr) {
                 zlibCallbackInfo->OnZipUnZipFinish(err);
             }
