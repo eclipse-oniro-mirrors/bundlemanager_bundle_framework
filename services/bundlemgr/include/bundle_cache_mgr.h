@@ -85,12 +85,13 @@ public:
 private:
     static void CleanAllBundleCacheTaskWithSize(
         const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
-        int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime);
+        int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime,
+        const std::string &callerApp);
     // Per-bundle/clone-app clean loop used by CleanAllBundleCacheTaskWithSize; returns the aggregate result
     // and updates cleanedSize.
     static ErrCode CleanAllBundleCacheLoopWithSize(
         const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
-        int32_t userId, uint64_t &cleanedSize);
+        int32_t userId, uint64_t &cleanedSize, int32_t &cleanedAppCount);
 
     inline static std::atomic<bool> isCleaningAllCache_{false};
     inline static std::shared_mutex cleaningMutex_;

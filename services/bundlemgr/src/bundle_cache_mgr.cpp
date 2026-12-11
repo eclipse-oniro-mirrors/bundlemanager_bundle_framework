@@ -22,6 +22,7 @@
 #include "bms_extension_client.h"
 #include "dual_mode_helper.h"
 #include "process_cache_callback_host.h"
+#include "bundle_common_event_mgr.h"
 #include "bundle_mgr_service.h"
 #include "bundle_util.h"
 #include "res_sched_client.h"
@@ -421,7 +422,7 @@ ErrCode BundleCacheMgr::CleanBundleCacheWithSize(const std::string &bundleName, 
 
 ErrCode BundleCacheMgr::CleanAllBundleCacheLoopWithSize(
     const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
-    int32_t userId, uint64_t &cleanedSize)
+    int32_t userId, uint64_t &cleanedSize, int32_t &cleanedAppCount)
 {
     ErrCode result = ERR_OK;
     for (const auto &item : validBundles) {
@@ -446,8 +447,10 @@ ErrCode BundleCacheMgr::CleanAllBundleCacheLoopWithSize(
                 result = ret;
                 APP_LOGW("CleanBundleCloneCache %{public}s failed, userId: %{public}d, appIndex: %{public}d",
                     bundleName.c_str(), userId, appIndex);
+            } else {
+                ++cleanedAppCount;
+                cleanedSize += singleCleanedSize;
             }
-            cleanedSize += singleCleanedSize;
         }
     }
     return result;
@@ -455,7 +458,8 @@ ErrCode BundleCacheMgr::CleanAllBundleCacheLoopWithSize(
 
 void BundleCacheMgr::CleanAllBundleCacheTaskWithSize(
     const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
-    int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime)
+    int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime,
+    const std::string &callerApp)
 {
     if (!BundleCacheMgr::TryMarkAllCleaning()) {
         APP_LOGI("CleanAllBundleCacheWithSize is already being cleaned");
@@ -463,18 +467,28 @@ void BundleCacheMgr::CleanAllBundleCacheTaskWithSize(
         return;
     }
     uint64_t cleanedSize = 0;
+    int32_t cleanedAppCount = 0;
     ErrCode result = ERR_OK;
     {
         ScopeGuard guard([]() {
             BundleCacheMgr::MarkCleaningDone();
         });
         APP_LOGI("thread for CleanAllBundleCacheWithSize start");
-        result = CleanAllBundleCacheLoopWithSize(validBundles, userId, cleanedSize);
+        result = CleanAllBundleCacheLoopWithSize(validBundles, userId, cleanedSize, cleanedAppCount);
         LOG_I(BMS_TAG_EXT, "CleanAllBundleCacheWithSize final result: %{public}d", result);
         ReportCleanAllCachePerfScene(1);
     }
     // release the all-cleaning mark before notifying, so an immediate retry is not spuriously rejected
     processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(result, cleanedSize);
+    // kit full clean: publish whenever something was actually cleaned; partial
+    // failures still report the size/count that succeeded
+    if (cleanedSize > 0) {
+        auto commonEventMgr = DelayedSingleton<BundleCommonEventMgr>::GetInstance();
+        if (commonEventMgr != nullptr) {
+            commonEventMgr->NotifyCleanCacheEventAsync(
+                { callerApp, userId, "cleanAllBundleCacheAndGetSize", cleanedAppCount, cleanedSize });
+        }
+    }
     auto endTime = BundleUtil::GetCurrentTimeMs();
     auto elapsedTime = endTime - startTime;
     if (elapsedTime >= CACHE_TIMEOUT_MS) {
@@ -512,9 +526,13 @@ ErrCode BundleCacheMgr::CleanAllBundleCacheWithSize(const sptr<IProcessCacheCall
         processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(ERR_OK, 0);
         return ERR_OK;
     }
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
+    std::string callingBundleName;
+    (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
+    std::string callerApp = callingBundleName.empty() ? std::to_string(callingUid) : callingBundleName;
     ReportCleanAllCachePerfScene(0);
     std::thread(CleanAllBundleCacheTaskWithSize,
-        validBundles, userId, processCacheCallback, startTime).detach();
+        validBundles, userId, processCacheCallback, startTime, callerApp).detach();
     return ERR_OK;
 }
 }  // namespace AppExecFwk

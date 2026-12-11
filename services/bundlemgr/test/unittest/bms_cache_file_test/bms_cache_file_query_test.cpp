@@ -461,4 +461,67 @@ HWTEST_F(BmsCacheFileQueryTest, BmsCacheFileQueryTest_0100, TestSize.Level1)
     EXPECT_EQ(GetParseReconcileCacheCallCountForTest(), 0);
 }
 #endif
+/**
+ * @tc.number: BmsCacheFileQueryTest_0300
+ * @tc.name: GetCleanCacheCallerAppPrefersBundleName
+ * @tc.desc: The cache clean event caller field keeps the resolved bundle name
+ *           verbatim when one exists for the calling uid.
+ */
+HWTEST_F(BmsCacheFileQueryTest, BmsCacheFileQueryTest_0300, TestSize.Level1)
+{
+    EXPECT_EQ(BundleMgrHostImpl::GetCleanCacheCallerApp("com.example.cleaner", 12345),
+        "com.example.cleaner");
+    EXPECT_EQ(BundleMgrHostImpl::GetCleanCacheCallerApp("com.example.cleaner", 0),
+        "com.example.cleaner");
+}
+/**
+ * @tc.number: BmsCacheFileQueryTest_0301
+ * @tc.name: GetCleanCacheCallerAppFallsBackToUid
+ * @tc.desc: When GetBundleNameForUid left the bundle name empty (uid without a
+ *           bundle record), the caller field carries the calling uid as a
+ *           string so subscribers can still identify the origin.
+ */
+HWTEST_F(BmsCacheFileQueryTest, BmsCacheFileQueryTest_0301, TestSize.Level1)
+{
+    EXPECT_EQ(BundleMgrHostImpl::GetCleanCacheCallerApp("", 12345), "12345");
+    EXPECT_EQ(BundleMgrHostImpl::GetCleanCacheCallerApp("", 0), "0");
+}
+/**
+ * @tc.number: BmsCacheFileQueryTest_0302
+ * @tc.name: NotifyCleanCacheEventZeroSizeGuard
+ * @tc.desc: The host impl drops the notify when nothing was cleaned
+ *           (cleanedSize == 0), so subscribers never see no-op clean reports.
+ */
+HWTEST_F(BmsCacheFileQueryTest, BmsCacheFileQueryTest_0302, TestSize.Level1)
+{
+    auto hostImpl = std::make_shared<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    CleanCacheEventParams params;
+    params.callerApp = "com.example.cleaner";
+    params.userId = QUERY_TEST_USER_ID;
+    params.apiName = "cleanBundleCacheFilesAndGetSize";
+    params.cleanedAppCount = 0;
+    params.cleanedSize = 0;
+    // Guarded call: returns immediately without touching the event queue.
+    hostImpl->NotifyCleanCacheEvent(params);
+}
+/**
+ * @tc.number: BmsCacheFileQueryTest_0303
+ * @tc.name: NotifyCleanCacheEventEnqueueNoCrash
+ * @tc.desc: A non-zero cleaned size enqueues the async publish through the
+ *           BundleCommonEventMgr singleton without crashing (event content is
+ *           verified by BmsBundleCommonEventMgrTest).
+ */
+HWTEST_F(BmsCacheFileQueryTest, BmsCacheFileQueryTest_0303, TestSize.Level1)
+{
+    auto hostImpl = std::make_shared<BundleMgrHostImpl>();
+    ASSERT_NE(hostImpl, nullptr);
+    CleanCacheEventParams params;
+    params.callerApp = "com.example.cleaner";
+    params.userId = QUERY_TEST_USER_ID;
+    params.apiName = "CleanBundlePartialCacheAutomatic";
+    params.cleanedAppCount = 1;
+    params.cleanedSize = 4096;
+    hostImpl->NotifyCleanCacheEvent(params);
+}
 }  // namespace OHOS
