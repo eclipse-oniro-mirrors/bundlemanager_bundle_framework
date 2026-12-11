@@ -305,6 +305,11 @@ bool BundleMgrHostImpl::GetApplicationInfos(
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return false;
     }
+    if (BundlePermissionMgr::IsSystemApp() &&
+        !BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("GetApplicationInfos cross user denied, userId:%{public}d", userId);
+        return false;
+    }
     if (!BundlePermissionMgr::IsNativeTokenType() &&
         (BundlePermissionMgr::GetHapApiVersion() >= ServiceConstants::API_VERSION_NINE)) {
         LOG_D(BMS_TAG_QUERY,
@@ -694,6 +699,11 @@ bool BundleMgrHostImpl::GetBundleInfos(int32_t flags, std::vector<BundleInfo> &b
     if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED)) {
         APP_LOGE_NOFUNC("GetBundleInfos permission denied %{public}d %{public}d",
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return false;
+    }
+    if (BundlePermissionMgr::IsSystemApp() &&
+        !BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("GetBundleInfos cross user denied, userId:%{public}d", userId);
         return false;
     }
     APP_LOGI_NOFUNC("GetBundleInfos -p:%{public}d, -f:%{public}d, -u:%{public}d",
@@ -1528,6 +1538,11 @@ bool BundleMgrHostImpl::QueryAllAbilityInfos(const Want &want, int32_t userId, s
     if (!BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED)) {
         APP_LOGE_NOFUNC("QueryAllAbilityInfos permission denied %{public}d %{public}d",
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return false;
+    }
+    if (BundlePermissionMgr::IsSystemApp() &&
+        !BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("QueryAllAbilityInfos cross user denied, userId:%{public}d", userId);
         return false;
     }
     APP_LOGD("verify permission success, begin to QueryAllAbilityInfos");
@@ -5771,7 +5786,8 @@ ErrCode BundleMgrHostImpl::GetProvisionMetadata(const std::string &bundleName, i
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
-    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+    if (BundlePermissionMgr::IsSystemApp() &&
+        !BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
         APP_LOGE_NOFUNC("GetProvisionMetadata permission denied, "
             "no cross-user permission, userId:%{public}d, uid:%{public}d, pid:%{public}d",
             userId, IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
@@ -7516,6 +7532,10 @@ ErrCode BundleMgrHostImpl::GetCloneBundleInfo(const std::string &bundleName, int
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
+    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("GetCloneBundleInfo cross user denied, userId:%{public}d", userId);
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
     APP_LOGD("verify permission success, begin to GetCloneBundleInfo");
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr == nullptr) {
@@ -7613,6 +7633,10 @@ ErrCode BundleMgrHostImpl::GetCloneAppIndexes(const std::string &bundleName, std
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
+    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("GetCloneAppIndexes cross user denied, userId:%{public}d", userId);
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
     APP_LOGD("verify permission success, begin to GetCloneAppIndexes");
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr == nullptr) {
@@ -7636,6 +7660,10 @@ ErrCode BundleMgrHostImpl::GetCliSandboxAppIndexes(const std::string &bundleName
         && !BundlePermissionMgr::IsBundleSelfCalling(bundleName)) {
         APP_LOGE_NOFUNC("GetCliSandboxAppIndexes permission denied %{public}d %{public}d",
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
+        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    }
+    if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {
+        APP_LOGE_NOFUNC("GetCliSandboxAppIndexes cross user denied, userId:%{public}d", userId);
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
     APP_LOGD("verify permission success, begin to GetCliSandboxAppIndexes");

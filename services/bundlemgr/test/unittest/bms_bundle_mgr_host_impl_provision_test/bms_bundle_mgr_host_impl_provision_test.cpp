@@ -475,6 +475,26 @@ HWTEST_F(BmsBundleMgrHostImplProvisionTest, GetProvisionMetadata_AcrossUserDenie
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
 }
 
+/**
+ * @tc.number: GetProvisionMetadata_AcrossUserNonSystemAppSkip_0100
+ * @tc.name: test GetProvisionMetadata non-system app skips cross-user check
+ * @tc.desc: 1.non-system app with privileged permission ok
+ *           2.cross-user permission denied
+ *           3.call GetProvisionMetadata with other user id
+ *           4.cross-user check skipped for non-system app, proceeds to normal query
+ */
+HWTEST_F(BmsBundleMgrHostImplProvisionTest, GetProvisionMetadata_AcrossUserNonSystemAppSkip_0100,
+    Function | SmallTest | Level1)
+{
+    SetSystemAppForTest(false);
+    SetVerifyCallingPermissionForTest(true);
+    SetNativeTokenTypeForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    std::vector<Metadata> provisionMetadatas;
+    ErrCode ret = bundleMgrHostImpl_->GetProvisionMetadata(TEST_BUNDLE_NAME, OTHER_USER_ID, provisionMetadatas);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
 HWTEST_F(BmsBundleMgrHostImplProvisionTest, GetJsonProfile_AcrossUserDenied_0100,
     Function | SmallTest | Level1)
 {
