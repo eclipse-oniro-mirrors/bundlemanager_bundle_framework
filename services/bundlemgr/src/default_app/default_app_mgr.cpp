@@ -61,8 +61,10 @@ constexpr const char* WORD = "WORD";
 constexpr const char* EXCEL = "EXCEL";
 constexpr const char* PPT = "PPT";
 constexpr const char* EMAIL = "EMAIL";
+constexpr const char* TEXT = "TEXT";
+constexpr const char* ARCHIVE = "ARCHIVE";
 constexpr const char* APP_TYPES_KEY[] = {
-    IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT
+    IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, TEXT, ARCHIVE
 };
 const std::set<std::string> APP_TYPES_VALUE[] = {
     {"general.image"},
@@ -93,9 +95,24 @@ const std::set<std::string> APP_TYPES_VALUE[] = {
         "org.openxmlformats.presentationml.addin.macroenabled",
         "org.openxmlformats.presentationml.presentation.macroenabled",
         "org.openxmlformats.presentationml.slideshow.macroenabled",
-        "org.openxmlformats.presentationml.template.macroenabled"}
+        "org.openxmlformats.presentationml.template.macroenabled"},
+    {"general.plain-text",
+        "general.source-code",
+        "general.html",
+        "general.xml"},
+    {"general.zip-archive",
+        "general.tar-archive",
+        "general.bz2-archive",
+        "com.rarlab.rar-archive",
+        "org.7-zip.7-zip-archive",
+        "org.gnu.gnu-zip-archive"}
 };
-const std::set<std::string> supportAppTypes = {BROWSER, IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, EMAIL};
+static_assert(sizeof(APP_TYPES_KEY) / sizeof(APP_TYPES_KEY[0]) ==
+    sizeof(APP_TYPES_VALUE) / sizeof(APP_TYPES_VALUE[0]),
+    "APP_TYPES_KEY and APP_TYPES_VALUE must be aligned by index");
+const std::set<std::string> supportAppTypes = {
+    BROWSER, IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, EMAIL, TEXT, ARCHIVE
+};
 }
 
 DefaultAppMgr& DefaultAppMgr::GetInstance()

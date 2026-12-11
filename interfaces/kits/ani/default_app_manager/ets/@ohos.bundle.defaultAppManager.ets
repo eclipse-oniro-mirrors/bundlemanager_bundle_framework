@@ -38,7 +38,9 @@ export default namespace defaultAppManager {
     WORD = 'Word Viewer',
     EXCEL = 'Excel Viewer',
     PPT = 'PPT Viewer',
-    EMAIL = 'Email'
+    EMAIL = 'Email',
+    TEXT = 'Text Viewer',
+    ARCHIVE = 'Archive Viewer'
   }
 
   native function isDefaultApplicationNative(type: string, isSync: boolean): boolean;
