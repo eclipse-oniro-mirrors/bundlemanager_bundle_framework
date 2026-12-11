@@ -22,6 +22,7 @@
 #include "napi/native_api.h"
 #include "napi/native_node_api.h"
 
+#include "appexecfwk_errors.h"
 #include "clean_cache_callback_host.h"
 #include "nocopyable.h"
 
@@ -32,16 +33,29 @@ public:
     CleanCacheCallback();
     virtual ~CleanCacheCallback();
     void OnCleanCacheFinished(bool err) override;
+    void OnCleanCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) override;
 
     bool GetErr() const
     {
         return err_;
     }
 
+    int32_t GetResult() const
+    {
+        return ret_;
+    }
+
+    uint64_t GetCleanSize() const
+    {
+        return cleanSize_;
+    }
+
     bool WaitForCompletion();
 
 private:
     bool err_ = false;
+    int32_t ret_ = ERR_OK;
+    uint64_t cleanSize_ = 0;
     std::mutex mutex_;
     bool complete_ = false;
     std::promise<void> promise_;

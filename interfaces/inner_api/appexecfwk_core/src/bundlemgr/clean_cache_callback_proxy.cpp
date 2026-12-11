@@ -15,6 +15,8 @@
 
 #include "clean_cache_callback_proxy.h"
 
+#include <cinttypes>
+
 #include "app_log_wrapper.h"
 #include "bundle_framework_core_ipc_interface_code.h"
 #include "ipc_types.h"
@@ -59,6 +61,40 @@ void CleanCacheCallbackProxy::OnCleanCacheFinished(bool succeeded)
         static_cast<int32_t>(CleanCacheCallbackInterfaceCode::ON_CLEAN_CACHE_CALLBACK), data, reply, option);
     if (ret != NO_ERROR) {
         APP_LOGW("call OnCleanCacheFinished fail, for transact failed, error code: %{public}d", ret);
+    }
+}
+
+void CleanCacheCallbackProxy::OnCleanCacheFinishedWithSize(int32_t result, uint64_t cleanedSize)
+{
+    APP_LOGI("clean cache result %{public}d, cleanedSize: %{public}" PRIu64, result, cleanedSize);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!data.WriteInterfaceToken(CleanCacheCallbackProxy::GetDescriptor())) {
+        APP_LOGE("fail to OnCleanCacheFinishedWithSize due to write MessageParcel fail");
+        return;
+    }
+
+    if (!data.WriteInt32(result)) {
+        APP_LOGE("fail to call OnCleanCacheFinishedWithSize, for write parcel result failed");
+        return;
+    }
+
+    if (!data.WriteUint64(cleanedSize)) {
+        APP_LOGE("fail to call OnCleanCacheFinishedWithSize, for write parcel cleanedSize failed");
+        return;
+    }
+
+    sptr<IRemoteObject> remote = Remote();
+    if (remote == nullptr) {
+        APP_LOGE("fail to call OnCleanCacheFinishedWithSize, for Remote() is nullptr");
+        return;
+    }
+
+    int32_t ret = remote->SendRequest(
+        static_cast<int32_t>(CleanCacheCallbackInterfaceCode::ON_CLEAN_CACHE_CALLBACK_WITH_SIZE), data, reply, option);
+    if (ret != NO_ERROR) {
+        APP_LOGW("call OnCleanCacheFinishedWithSize fail, for transact failed, error code: %{public}d", ret);
     }
 }
 }  // namespace AppExecFwk

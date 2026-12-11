@@ -384,6 +384,10 @@ namespace bundleManager {
 
   native function cleanAllBundleCacheNative(): void;
 
+  native function cleanBundleCacheFilesAndGetSizeNative(bundleName: string, appIndex: int): long;
+
+  native function cleanAllBundleCacheAndGetSizeNative(): long;
+
   native function getCloneMaxCountNative(): int;
 
   native function getAppProvisionInfoNative(bundleName: string, userId: int, isSync: boolean): AppProvisionInfo;
@@ -1552,6 +1556,46 @@ namespace bundleManager {
       let p1 = taskpool.execute(execFun);
       p1.then((): void => {
         resolve(Promise.resolve());
+      }, (err: Error): void => {
+        reject(err as BusinessError);
+      });
+    }
+    );
+    return p;
+  }
+
+  function cleanBundleCacheFilesAndGetSize(bundleName: string, appIndex: int): Promise<long> {
+    if (appIndex < MAIN_APP_INDEX ||
+      (appIndex > getCloneMaxCountNative() && appIndex < CLI_SANDBOX_APP_INDEX_MIN) ||
+      (appIndex > CLI_SANDBOX_APP_INDEX_MAX &&
+        appIndex != DUAL_MODE_CLONE_APP_INDEX)) {
+      throw createBusinessError(ERROR_INVALID_APPINDEX_CODE, ERROR_INVALID_APPINDEX_MSG);
+    }
+    let p = new Promise<long>((resolve: (size: long) => void, reject: (error: Error) => void) => {
+      let execFun = (): long => {
+        return cleanBundleCacheFilesAndGetSizeNative(bundleName, appIndex);
+      };
+      let p1 = taskpool.execute(execFun);
+      p1.then((e: Any) => {
+        let size: long = e as long;
+        resolve(size);
+      }, (err: Error): void => {
+        reject(err as BusinessError);
+      });
+    }
+    );
+    return p;
+  }
+
+  function cleanAllBundleCacheAndGetSize(): Promise<long> {
+    let p = new Promise<long>((resolve: (size: long) => void, reject: (error: Error) => void) => {
+      let execFun = (): long => {
+        return cleanAllBundleCacheAndGetSizeNative();
+      };
+      let p1 = taskpool.execute(execFun);
+      p1.then((e: Any) => {
+        let size: long = e as long;
+        resolve(size);
       }, (err: Error): void => {
         reject(err as BusinessError);
       });

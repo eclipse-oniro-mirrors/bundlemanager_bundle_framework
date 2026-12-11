@@ -26,6 +26,7 @@
 #include "ipc_types.h"
 #include "iremote_stub.h"
 #include "iservice_registry.h"
+#include "mock/mock_proxy_test_callback.h"
 #include "process_cache_callback_host.h"
 #include "system_ability_definition.h"
 #include "want.h"
@@ -41,131 +42,11 @@ namespace {
 const int32_t ERR_CODE = 8388613;
 const int32_t UNKNOWN_ERROR = -31;
 const uint32_t ACCESS_TOKEN_ID = 1765341;
-const int32_t MAX_WAITING_TIME = 600;
 const int32_t MAX_SHORTCUT_INFOS = 101;
 }
 
-class ProcessCacheCallbackImpl : public ProcessCacheCallbackHost {
-public:
-    ProcessCacheCallbackImpl() : cacheStat_(std::make_shared<std::promise<uint64_t>>()),
-        cleanResult_(std::make_shared<std::promise<int32_t>>()) {}
-    ~ProcessCacheCallbackImpl() override
-    {}
-    void OnGetAllBundleCacheFinished(uint64_t cacheStat) override;
-    void OnCleanAllBundleCacheFinished(int32_t result) override;
-    uint64_t GetCacheStat() override;
-    int32_t GetDelRet();
-private:
-    std::shared_ptr<std::promise<uint64_t>> cacheStat_;
-    std::shared_ptr<std::promise<int32_t>> cleanResult_;
-    DISALLOW_COPY_AND_MOVE(ProcessCacheCallbackImpl);
-};
-
-void ProcessCacheCallbackImpl::OnGetAllBundleCacheFinished(uint64_t cacheStat)
-{
-    if (cacheStat_ != nullptr) {
-        cacheStat_->set_value(cacheStat);
-    }
-}
-
-void ProcessCacheCallbackImpl::OnCleanAllBundleCacheFinished(int32_t result)
-{
-    if (cleanResult_ != nullptr) {
-        cleanResult_->set_value(result);
-    }
-}
-
-uint64_t ProcessCacheCallbackImpl::GetCacheStat()
-{
-    if (cacheStat_ != nullptr) {
-        auto future = cacheStat_->get_future();
-        std::chrono::milliseconds span(MAX_WAITING_TIME);
-        if (future.wait_for(span) == std::future_status::timeout) {
-            return 0;
-        }
-        return future.get();
-    }
-    return 0;
-};
-
-int32_t ProcessCacheCallbackImpl::GetDelRet()
-{
-    if (cleanResult_ != nullptr) {
-        auto future = cleanResult_->get_future();
-        std::chrono::milliseconds span(MAX_WAITING_TIME);
-        if (future.wait_for(span) == std::future_status::timeout) {
-            return -1;
-        }
-        return future.get();
-    }
-    return -1;
-};
-
-class ICleanCacheCallbackTest : public ICleanCacheCallback {
-public:
-    void OnCleanCacheFinished(bool succeeded);
-    sptr<IRemoteObject> AsObject();
-};
-
-void ICleanCacheCallbackTest::OnCleanCacheFinished(bool succeeded) {}
-
-sptr<IRemoteObject> ICleanCacheCallbackTest::AsObject()
-{
-    sptr<ISystemAbilityManager> systemAbilityManager =
-        SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
-    return systemAbilityManager->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
-}
-
-class IBundleStatusCallbackTest : public IBundleStatusCallback {
-public:
-    void OnBundleStateChanged(const uint8_t installType, const int32_t resultCode, const std::string &resultMsg,
-        const std::string &bundleName);
-    void OnBundleAdded(const std::string &bundleName, const int userId);
-    void OnBundleUpdated(const std::string &bundleName, const int userId);
-    void OnBundleRemoved(const std::string &bundleName, const int userId);
-    sptr<IRemoteObject> AsObject();
-};
-
-void IBundleStatusCallbackTest::OnBundleStateChanged(const uint8_t installType,
-    const int32_t resultCode, const std::string &resultMsg, const std::string &bundleName)
-{}
-
-void IBundleStatusCallbackTest::OnBundleAdded(const std::string &bundleName, const int userId)
-{}
-
-void IBundleStatusCallbackTest::OnBundleUpdated(const std::string &bundleName, const int userId)
-{}
-
-void IBundleStatusCallbackTest::OnBundleRemoved(const std::string &bundleName, const int userId)
-{}
-
-sptr<IRemoteObject> IBundleStatusCallbackTest::AsObject()
-{
-    return nullptr;
-}
-
-class IBundleEventCallbackTest : public IBundleEventCallback {
-    void OnReceiveEvent(const EventFwk::CommonEventData eventData);
-    sptr<IRemoteObject> AsObject();
-};
-
-void IBundleEventCallbackTest::OnReceiveEvent(const EventFwk::CommonEventData eventData)
-{}
-
-sptr<IRemoteObject> IBundleEventCallbackTest::AsObject()
-{
-    return nullptr;
-}
-
-class MockBundleEventCallbackHost : public BundleEventCallbackHost {
-public:
-    MockBundleEventCallbackHost() = default;
-    ~MockBundleEventCallbackHost() = default;
-    void OnReceiveEvent(const EventFwk::CommonEventData eventData) override {}
-};
-
 // stub whose OnRemoteRequest writes a prepared errCode (and optional info) for the
-// optimal-query codes, to cover the remote reply branches of the proxy
+// optimal-query and clean-all-with-size codes, to cover the remote reply branches of the proxy
 class MockOptimalQueryStub : public IRemoteStub<IBundleMgr> {
 public:
     MockOptimalQueryStub() = default;
@@ -173,6 +54,7 @@ public:
 
     ErrCode queryExtRet = ERR_OK;
     ErrCode sandboxRet = ERR_OK;
+    ErrCode cleanAllCacheRet = ERR_OK;
     bool writeInfoParcelable = true;
     ExtensionAbilityInfo mockInfo;
 
@@ -180,6 +62,8 @@ public:
     {
         if (code == static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_EXTENSION_ABILITY_INFO_OPTIMAL)) {
             reply.WriteInt32(queryExtRet);
+        } else if (code == static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE)) {
+            reply.WriteInt32(cleanAllCacheRet);
         } else {
             reply.WriteInt32(sandboxRet);
         }
@@ -1327,6 +1211,169 @@ HWTEST_F(BmsBundleMgrProxyTest, CleanBundleCacheFilesForSelf_0100, Function | Me
     cleanCacheCallback =  new (std::nothrow) ICleanCacheCallbackTest();
     res = bundleMgrProxy.CleanBundleCacheFilesForSelf(cleanCacheCallback);
     EXPECT_EQ(res, ERR_BUNDLE_MANAGER_IPC_TRANSACTION);
+}
+
+/**
+ * @tc.number: CleanBundleCacheFilesWithSize_0100
+ * @tc.name: test the CleanBundleCacheFilesWithSize
+ * @tc.desc: 1. system running normally
+ *           2. test CleanBundleCacheFilesWithSize
+ */
+HWTEST_F(BmsBundleMgrProxyTest, CleanBundleCacheFilesWithSize_0100, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> impl;
+    BundleMgrProxy bundleMgrProxy(impl);
+    std::string bundleName = "";
+    sptr<ICleanCacheCallback> cleanCacheCallback;
+    int32_t userId = 100;
+    int32_t appIndex = 1;
+    auto res = bundleMgrProxy.CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
+    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+    bundleName = "bundleName";
+    res = bundleMgrProxy.CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
+    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_PARAM_ERROR);
+    cleanCacheCallback = new (std::nothrow) ICleanCacheCallbackTest();
+    res = bundleMgrProxy.CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
+    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_IPC_TRANSACTION);
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0100
+ * @tc.name: test the CleanAllBundleCacheWithSize
+ * @tc.desc: 1. system running normally
+ *           2. test CleanAllBundleCacheWithSize
+ */
+HWTEST_F(BmsBundleMgrProxyTest, CleanAllBundleCacheWithSize_0100, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> impl;
+    BundleMgrProxy bundleMgrProxy(impl);
+    sptr<ProcessCacheCallbackImpl> delCache = new (std::nothrow) ProcessCacheCallbackImpl();
+    auto ret = bundleMgrProxy.CleanAllBundleCacheWithSize(delCache);
+    EXPECT_NE(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0200
+ * @tc.name: test the CleanAllBundleCacheWithSize with null callback
+ * @tc.desc: 1. system running normally
+ *           2. processCacheCallback is nullptr
+ *           3. expect PARAM_ERROR without transact
+ */
+HWTEST_F(BmsBundleMgrProxyTest, CleanAllBundleCacheWithSize_0200, Function | MediumTest | Level1)
+{
+    sptr<IRemoteObject> impl;
+    BundleMgrProxy bundleMgrProxy(impl);
+    auto ret = bundleMgrProxy.CleanAllBundleCacheWithSize(nullptr);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: CleanAllBundleCacheWithSize_0300
+ * @tc.name: test the CleanAllBundleCacheWithSize with error reply
+ * @tc.desc: 1. remote replies with a non-zero error code
+ *           2. test CleanAllBundleCacheWithSize returns the remote error code
+ */
+HWTEST_F(BmsBundleMgrProxyTest, CleanAllBundleCacheWithSize_0300, Function | MediumTest | Level1)
+{
+    sptr<MockOptimalQueryStub> stub = new MockOptimalQueryStub();
+    stub->cleanAllCacheRet = ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    stub->writeInfoParcelable = false;
+    BundleMgrProxy bundleMgrProxy(stub->AsObject());
+    sptr<ProcessCacheCallbackImpl> delCache = new (std::nothrow) ProcessCacheCallbackImpl();
+    auto ret = bundleMgrProxy.CleanAllBundleCacheWithSize(delCache);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: HandleCleanBundleCacheFilesWithSize_0100
+ * @tc.name: test the HandleCleanBundleCacheFilesWithSize with empty payload
+ * @tc.desc: 1. system running normally
+ *           2. dispatch via OnRemoteRequest (Handle is private), only interface token written
+ */
+HWTEST_F(BmsBundleMgrProxyTest, HandleCleanBundleCacheFilesWithSize_0100, Function | MediumTest | Level1)
+{
+    BundleMgrHost host;
+    MessageParcel data;
+    data.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = host.OnRemoteRequest(
+        static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE), data, reply, option);
+    EXPECT_NE(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: HandleCleanBundleCacheFilesWithSize_0200
+ * @tc.name: test the HandleCleanBundleCacheFilesWithSize with valid payload
+ * @tc.desc: 1. system running normally
+ *           2. dispatch via OnRemoteRequest (Handle is private), valid callback object written,
+ *              base-class default impl returns SERVICE_INTERNAL_ERROR
+ *           3. expect ERR_OK and reply carries the inner ErrCode
+ */
+HWTEST_F(BmsBundleMgrProxyTest, HandleCleanBundleCacheFilesWithSize_0200, Function | MediumTest | Level1)
+{
+    BundleMgrHost host;
+    sptr<ICleanCacheCallback> cleanCacheCallback = new (std::nothrow) ICleanCacheCallbackTest();
+    ASSERT_NE(cleanCacheCallback, nullptr);
+    MessageParcel data;
+    data.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+    data.WriteString("bundleName");
+    data.WriteRemoteObject(cleanCacheCallback->AsObject());
+    data.WriteInt32(100);
+    data.WriteInt32(0);
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = host.OnRemoteRequest(
+        static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE), data, reply, option);
+    EXPECT_EQ(ret, ERR_OK);
+    int32_t replyErr = ERR_OK;
+    ASSERT_TRUE(reply.ReadInt32(replyErr));
+    EXPECT_EQ(replyErr, ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: HandleCleanAllBundleCacheWithSize_0100
+ * @tc.name: test the HandleCleanAllBundleCacheWithSize with empty payload
+ * @tc.desc: 1. system running normally
+ *           2. dispatch via OnRemoteRequest (Handle is private), only interface token written
+ *           3. expect PARCEL_ERROR
+ */
+HWTEST_F(BmsBundleMgrProxyTest, HandleCleanAllBundleCacheWithSize_0100, Function | MediumTest | Level1)
+{
+    BundleMgrHost host;
+    MessageParcel data;
+    data.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = host.OnRemoteRequest(
+        static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE), data, reply, option);
+    EXPECT_NE(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: HandleCleanAllBundleCacheWithSize_0200
+ * @tc.name: test the HandleCleanAllBundleCacheWithSize with valid payload
+ * @tc.desc: 1. system running normally
+ *           2. dispatch via OnRemoteRequest (Handle is private), valid process cache callback host
+ *              object written, base-class default impl returns SERVICE_INTERNAL_ERROR
+ *           3. expect ERR_OK and reply carries the inner ErrCode
+ */
+HWTEST_F(BmsBundleMgrProxyTest, HandleCleanAllBundleCacheWithSize_0200, Function | MediumTest | Level1)
+{
+    BundleMgrHost host;
+    sptr<ProcessCacheCallbackImpl> processCacheCallback = new (std::nothrow) ProcessCacheCallbackImpl();
+    ASSERT_NE(processCacheCallback, nullptr);
+    MessageParcel data;
+    data.WriteInterfaceToken(BundleMgrHost::GetDescriptor());
+    data.WriteRemoteObject(processCacheCallback->AsObject());
+    MessageParcel reply;
+    MessageOption option;
+    auto ret = host.OnRemoteRequest(
+        static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE), data, reply, option);
+    EXPECT_EQ(ret, ERR_OK);
+    int32_t replyErr = ERR_OK;
+    ASSERT_TRUE(reply.ReadInt32(replyErr));
+    EXPECT_EQ(replyErr, ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR);
 }
 
 /**

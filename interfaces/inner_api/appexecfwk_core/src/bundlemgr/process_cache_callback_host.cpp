@@ -56,6 +56,12 @@ int ProcessCacheCallbackHost::OnRemoteRequest(
             OnCleanAllBundleCacheFinished(result);
             break;
         }
+        case static_cast<uint32_t>(ProcessCacheCallbackInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE): {
+            int32_t result = data.ReadInt32();
+            uint64_t cleanedSize = data.ReadUint64();
+            OnCleanAllBundleCacheFinishedWithSize(result, cleanedSize);
+            break;
+        }
         default:
             return IPCObjectStub::OnRemoteRequest(code, data, reply, option);
     }
@@ -93,6 +99,24 @@ void ProcessCacheCallbackHost::OnCleanAllBundleCacheFinished(int32_t result)
     }
     cleanAllcomplete_ = true;
     cleanAllPromise_.set_value(result);
+}
+
+void ProcessCacheCallbackHost::OnCleanAllBundleCacheFinishedWithSize(int32_t result, uint64_t cleanedSize)
+{
+    std::lock_guard<std::mutex> lock(cleanAllMutex_);
+    if (cleanAllcomplete_) {
+        return;
+    }
+    cleanAllcomplete_ = true;
+    cleanSize_ = cleanedSize;
+    cleanAllPromise_.set_value(result);
+    APP_LOGD("OnCleanAllBundleCacheFinishedWithSize, result: %{public}d, cleanedSize: %{public}" PRIu64,
+        result, cleanedSize);
+}
+
+uint64_t ProcessCacheCallbackHost::GetCleanSize()
+{
+    return cleanSize_;
 }
 
 int32_t ProcessCacheCallbackHost::GetCleanRet()

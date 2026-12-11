@@ -61,8 +61,37 @@ public:
     static void TryMarkCleaning();
     static void MarkCleaningDone(const std::string &bundleName, const int32_t userId, const int32_t appIndex);
     static void MarkCleaningDone();
+    static bool TryMarkAllCleaning();
+    static bool TryMarkAppCleaning(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex);
+    /**
+     * @brief clean cache of a specified application and get the cleaned size.
+     * @param bundleName indicates the bundle name of the application.
+     * @param userId indicates the user id.
+     * @param appIndex indicates the app index.
+     * @param moduleNames indicates the module names.
+     * @param cleanedSize indicates the size of the cache data that is cleaned.
+     * @return Returns ERR_OK if clean cache; returns errCode otherwise.
+     */
+    static ErrCode CleanBundleCacheWithSize(const std::string &bundleName, int32_t userId,
+        int32_t appIndex, const std::vector<std::string> &moduleNames, uint64_t &cleanedSize);
+    /**
+     * @brief clean cache of all bundles and get the cleaned size.
+     * @param processCacheCallback indicates the callback to be invoked for returning the result and the cleaned size.
+     * @return Returns ERR_OK if clean all bundle cache; returns errCode otherwise.
+     */
+    static ErrCode CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> &processCacheCallback);
 
 private:
+    static void CleanAllBundleCacheTaskWithSize(
+        const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
+        int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime);
+    // Per-bundle/clone-app clean loop used by CleanAllBundleCacheTaskWithSize; returns the aggregate result
+    // and updates cleanedSize.
+    static ErrCode CleanAllBundleCacheLoopWithSize(
+        const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
+        int32_t userId, uint64_t &cleanedSize);
+
     inline static std::atomic<bool> isCleaningAllCache_{false};
     inline static std::shared_mutex cleaningMutex_;
     inline static std::unordered_set<std::string> cleaningList_;

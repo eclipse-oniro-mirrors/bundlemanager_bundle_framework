@@ -24,6 +24,7 @@
 #include "business_error.h"
 #include "common_func.h"
 #include "ipc_skeleton.h"
+#include "napi_constants.h"
 #include "verify_manager_client.h"
 
 namespace OHOS {
@@ -261,6 +262,77 @@ ErrCode BundleManagerHelper::InnerCleanBundleCacheCallback(
             bundleName.c_str(), userId, appIndex);
     }
     return CommonFunc::ConvertErrCode(result);
+}
+
+ErrCode BundleManagerHelper::InnerCleanBundleCacheWithSizeCallback(const std::string &bundleName,
+    int32_t appIndex, const OHOS::sptr<CleanCacheCallback> cleanCacheCallback, uint64_t &cleanedSize)
+{
+    if (cleanCacheCallback == nullptr) {
+        APP_LOGE("callback nullptr");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    auto iBundleMgr = CommonFunc::GetBundleMgr();
+    if (iBundleMgr == nullptr) {
+        APP_LOGE("can not get iBundleMgr");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    int32_t userId = IPCSkeleton::GetCallingUid() / Constants::BASE_USER_RANGE;
+    ErrCode result = iBundleMgr->CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
+    if (result != ERR_OK) {
+        APP_LOGE("call error, bundleName is %{public}s, userId is %{public}d, appIndex is %{public}d",
+            bundleName.c_str(), userId, appIndex);
+        return CommonFunc::ConvertErrCode(result);
+    }
+
+    // wait for OnCleanCacheFinishedWithSize
+    APP_LOGI("clean with size exec wait");
+    if (!cleanCacheCallback->WaitForCompletion()) {
+        APP_LOGE("clean with size exec timeout");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    cleanedSize = cleanCacheCallback->GetCleanSize();
+    int32_t cleanResult = cleanCacheCallback->GetResult();
+    if (cleanResult == ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT) {
+        return CommonFunc::ConvertErrCode(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT);
+    }
+    if (cleanResult != ERR_OK) {
+        APP_LOGE("clean with size failed, cleanResult is %{public}d", cleanResult);
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleManagerHelper::InnerCleanAllBundleCacheWithSizeCallback(
+    const OHOS::sptr<ProcessCacheCallbackHost> processCacheCallback, uint64_t &cleanedSize)
+{
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("callback nullptr");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    auto iBundleMgr = CommonFunc::GetBundleMgr();
+    if (iBundleMgr == nullptr) {
+        APP_LOGE("can not get iBundleMgr");
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    ErrCode result = iBundleMgr->CleanAllBundleCacheWithSize(processCacheCallback);
+    if (result != ERR_OK) {
+        APP_LOGE("call CleanAllBundleCacheWithSize error");
+        return CommonFunc::ConvertErrCode(result);
+    }
+
+    // wait for OnCleanAllBundleCacheFinishedWithSize, same as legacy CleanAllBundleCache (unbounded)
+    APP_LOGI("CleanAllBundleCacheWithSize exec wait");
+    int32_t cleanResult = processCacheCallback->GetCleanRet();
+    APP_LOGI("CleanAllBundleCacheWithSize exec end, result is %{public}d", cleanResult);
+    cleanedSize = processCacheCallback->GetCleanSize();
+    if (cleanResult == ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT) {
+        return CommonFunc::ConvertErrCode(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT);
+    }
+    if (cleanResult != ERR_OK) {
+        APP_LOGE("CleanAllBundleCacheWithSize failed, cleanResult is %{public}d", cleanResult);
+        return ERROR_BUNDLE_SERVICE_EXCEPTION;
+    }
+    return ERR_OK;
 }
 
 ErrCode BundleManagerHelper::InnerGetAppProvisionInfo(

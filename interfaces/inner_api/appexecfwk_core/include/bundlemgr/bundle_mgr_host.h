@@ -501,6 +501,13 @@ private:
      * @return Returns ERR_OK if called successfully; returns error code otherwise.
      */
     ErrCode HandleCleanBundleCacheFiles(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the CleanBundleCacheFilesWithSize function called from a IBundleMgr proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns ERR_OK if called successfully; returns error code otherwise.
+     */
+    ErrCode HandleCleanBundleCacheFilesWithSize(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleCleanBundleCacheFilesForSelf(MessageParcel &data, MessageParcel &reply);
     /**
@@ -850,6 +857,14 @@ private:
     ErrCode HandleGetAllBundleCacheStat(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleCleanAllBundleCache(MessageParcel &data, MessageParcel &reply);
+
+    /**
+     * @brief Handles the CleanAllBundleCacheWithSize function called from a IBundleMgr proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns ERR_OK if called successfully; returns error code otherwise.
+     */
+    ErrCode HandleCleanAllBundleCacheWithSize(MessageParcel &data, MessageParcel &reply);
 
     ErrCode HandleGetExtendResourceManager(MessageParcel &data, MessageParcel &reply);
 

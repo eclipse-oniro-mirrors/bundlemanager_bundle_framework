@@ -123,6 +123,9 @@ constexpr ErrCode ERROR_APP_CLONE_NOT_EXIST = 17700094;
 constexpr ErrCode ERROR_APP_CLONE_PREFERENCE_NOT_EXIST = 17700095;
 constexpr ErrCode ERROR_MODULE_VERSION_NOT_EXIST = 17700096;
 
+// clean cache task conflict errCode
+constexpr ErrCode ERROR_CLEAN_CACHE_TASK_CONFLICT = 17700102;
+
 // bundle service exception
 constexpr ErrCode ERROR_BUNDLE_SERVICE_EXCEPTION = 17700101;
 

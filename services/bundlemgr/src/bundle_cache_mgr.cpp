@@ -16,6 +16,7 @@
 #include "app_log_tag_wrapper.h"
 #include "bundle_cache_mgr.h"
 
+#include <chrono>
 #include <cinttypes>
 #include <unordered_map>
 #include "bms_extension_client.h"
@@ -365,6 +366,15 @@ bool BundleCacheMgr::TryMarkCleaning(const std::string &bundleName, const int32_
     return inserted;
 }
 
+bool BundleCacheMgr::TryMarkAppCleaning(const std::string &bundleName, const int32_t userId,
+    const int32_t appIndex)
+{
+    std::unique_lock lock(cleaningMutex_);
+    auto [it, inserted] = cleaningList_.emplace(
+        bundleName + "_" + std::to_string(userId) + "_" + std::to_string(appIndex));
+    return inserted;
+}
+
 void BundleCacheMgr::TryMarkCleaning()
 {
     std::unique_lock lock(cleaningMutex_);
@@ -381,6 +391,131 @@ void BundleCacheMgr::MarkCleaningDone()
 {
     std::unique_lock lock(cleaningMutex_);
     isCleaningAllCache_.store(false);
+}
+
+bool BundleCacheMgr::TryMarkAllCleaning()
+{
+    std::unique_lock lock(cleaningMutex_);
+    if (isCleaningAllCache_.load()) {
+        return false;
+    }
+    isCleaningAllCache_.store(true);
+    return true;
+}
+
+ErrCode BundleCacheMgr::CleanBundleCacheWithSize(const std::string &bundleName, int32_t userId,
+    int32_t appIndex, const std::vector<std::string> &moduleNames, uint64_t &cleanedSize)
+{
+    uint64_t beforeSize = 0;
+    GetBundleCacheSizeByAppIndex(bundleName, userId, appIndex, moduleNames, beforeSize);
+    ErrCode result = CleanBundleCloneCache(bundleName, userId, appIndex, moduleNames);
+    uint64_t afterSize = 0;
+    GetBundleCacheSizeByAppIndex(bundleName, userId, appIndex, moduleNames, afterSize);
+    if (afterSize > beforeSize) {
+        APP_LOGW_NOFUNC("clean cache with size error, beforeSize = %{public}" PRIu64 ", afterSize = %{public}" PRIu64,
+            beforeSize, afterSize);
+    }
+    cleanedSize = (afterSize > beforeSize) ? 0 : (beforeSize - afterSize);
+    return result;
+}
+
+ErrCode BundleCacheMgr::CleanAllBundleCacheLoopWithSize(
+    const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
+    int32_t userId, uint64_t &cleanedSize)
+{
+    ErrCode result = ERR_OK;
+    for (const auto &item : validBundles) {
+        std::string bundleName = std::get<INDEX_BUNDLE_NAME>(item);
+        std::vector<std::string> moduleNames = std::get<INDEX_MODULE_NAMES>(item);
+        std::vector<int32_t> allCloneAppIndex = std::get<INDEX_CLONE_APP_INDEX>(item);
+        for (const auto &appIndex : allCloneAppIndex) {
+            if (!TryMarkAppCleaning(bundleName, userId, appIndex)) {
+                LOG_I(BMS_TAG_INSTALLER, "%{public}s -u %{public}d -i %{public}d is being cleaned, skip",
+                    bundleName.c_str(), userId, appIndex);
+                continue;
+            }
+            ScopeGuard appGuard([&bundleName, &userId, &appIndex]() {
+                MarkCleaningDone(bundleName, userId, appIndex);
+            });
+            // CleanAll targets non-running apps whose cache size stays stable during cleaning, so accumulate
+            // the before-clean size directly (perf: no re-stat after each clean).
+            uint64_t singleCleanedSize = 0;
+            GetBundleCacheSizeByAppIndex(bundleName, userId, appIndex, moduleNames, singleCleanedSize);
+            ErrCode ret = CleanBundleCloneCache(bundleName, userId, appIndex, moduleNames);
+            if (ret != ERR_OK) {
+                result = ret;
+                APP_LOGW("CleanBundleCloneCache %{public}s failed, userId: %{public}d, appIndex: %{public}d",
+                    bundleName.c_str(), userId, appIndex);
+            }
+            cleanedSize += singleCleanedSize;
+        }
+    }
+    return result;
+}
+
+void BundleCacheMgr::CleanAllBundleCacheTaskWithSize(
+    const std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> &validBundles,
+    int32_t userId, const sptr<IProcessCacheCallback> &processCacheCallback, int64_t startTime)
+{
+    if (!BundleCacheMgr::TryMarkAllCleaning()) {
+        APP_LOGI("CleanAllBundleCacheWithSize is already being cleaned");
+        processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(ERR_BUNDLE_MANAGER_CLEAN_CACHE_TASK_CONFLICT, 0);
+        return;
+    }
+    uint64_t cleanedSize = 0;
+    ErrCode result = ERR_OK;
+    {
+        ScopeGuard guard([]() {
+            BundleCacheMgr::MarkCleaningDone();
+        });
+        APP_LOGI("thread for CleanAllBundleCacheWithSize start");
+        result = CleanAllBundleCacheLoopWithSize(validBundles, userId, cleanedSize);
+        LOG_I(BMS_TAG_EXT, "CleanAllBundleCacheWithSize final result: %{public}d", result);
+        ReportCleanAllCachePerfScene(1);
+    }
+    // release the all-cleaning mark before notifying, so an immediate retry is not spuriously rejected
+    processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(result, cleanedSize);
+    auto endTime = BundleUtil::GetCurrentTimeMs();
+    auto elapsedTime = endTime - startTime;
+    if (elapsedTime >= CACHE_TIMEOUT_MS) {
+        ReportCacheTimeOutEvent(HighRiskOperationType::CLEAN_ALL_BUNDLE_CACHE_TIMEOUT,
+            userId, startTime, endTime);
+    }
+}
+
+ErrCode BundleCacheMgr::CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> &processCacheCallback)
+{
+    APP_LOGD("start");
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("CleanAllBundleCacheWithSize processCacheCallback is null");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    const int64_t startTime = BundleUtil::GetCurrentTimeMs();
+    auto bms = DelayedSingleton<BundleMgrService>::GetInstance();
+    if (bms == nullptr) {
+        APP_LOGE("BundleMgrService is null");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    auto dataMgr = bms->GetDataMgr();
+    if (dataMgr == nullptr) {
+        APP_LOGE("CleanAllBundleCacheWithSize dataMgr is null");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    auto userId = AccountHelper::GetUserIdByCallerType();
+    if (userId <= Constants::U1) {
+        APP_LOGE("Invalid userid: %{public}d", userId);
+        return ERR_BUNDLE_MANAGER_INVALID_PARAMETER;
+    }
+    std::vector<std::tuple<std::string, std::vector<std::string>, std::vector<int32_t>>> validBundles;
+    dataMgr->GetBundleCacheInfos(userId, validBundles, true);
+    if (validBundles.empty()) {
+        processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(ERR_OK, 0);
+        return ERR_OK;
+    }
+    ReportCleanAllCachePerfScene(0);
+    std::thread(CleanAllBundleCacheTaskWithSize,
+        validBundles, userId, processCacheCallback, startTime).detach();
+    return ERR_OK;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS
