@@ -337,6 +337,12 @@ bool CacheNeedsRebuild(const std::string &name)
     ReconcileCacheParam current;
     const auto ret = ExtractInstalldBusinessErrCode(
         InstalldClient::GetInstance()->ParseReconcileCache(name, current));
+    if (ret == ERR_OK) {
+        APP_LOGI("bundle_cache already present for %{public}s", name.c_str());
+    } else if (ret != ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST &&
+        ret != ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED) {
+        APP_LOGW("bundle_cache recheck failed for %{public}s, ret=%{public}d", name.c_str(), ret);
+    }
     return ret == ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST ||
         ret == ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED;
 }
@@ -559,11 +565,15 @@ UserRestoreResult RestoreBootReconcileUser(const BootScope &scope, const InnerBu
             return UserRestoreResult::DEFERRED;
         }
     } else if (ret != ERR_OK) {
+        APP_LOGW("bundle_cache GetHapIdentity failed for %{public}s user %{public}d, ret=%{public}d",
+            name.c_str(), userId, ret);
         return UserRestoreResult::DEFERRED;
     }
 
     if (!scope.IsRunning() || identity.uid <= 0 || BundleUtil::GetUserIdByUid(identity.uid) != userId ||
         installd->MigrateBundleDirsOwner(BuildOwnerMigrationParam(info, userId, identity.uid)) != ERR_OK) {
+        APP_LOGW("bundle_cache identity or owner restore deferred for %{public}s user %{public}d",
+            name.c_str(), userId);
         return UserRestoreResult::DEFERRED;
     }
     ApplyRestoredUserIdentity(identity, user);
@@ -610,6 +620,7 @@ bool RestoreBundleFromCache(const BootScope &scope, const std::string &name,
     ReconcileCacheParam cache;
     const auto ret = InstalldClient::GetInstance()->ParseReconcileCache(name, cache);
     if (ret != ERR_OK || cache.bundleName != name) {
+        APP_LOGW("bundle_cache read or name check failed for %{public}s, ret=%{public}d", name.c_str(), ret);
         return false;
     }
     std::vector<std::string> paths;
@@ -751,17 +762,20 @@ void RebuildMissingBundleCache(const InnerBundleInfo &installed)
     }
     // The installed record already holds the parsed HAP metadata and the full user list.
     ReconcileCacheHelper::CreateCache(installed);
+    APP_LOGI("bundle_cache rebuild finished for %{public}s", installed.GetBundleName().c_str());
 }
 
 void ReconcileMissingCache(const BootScope &scope, const CacheRepair &repair)
 {
     auto modeLock = scope.db.TryLockForBundleOperation();
     if (!modeLock) {
+        APP_LOGW("bundle_cache mode lock busy for %{public}s", repair.name.c_str());
         return;
     }
     std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
     InnerBundleInfo current;
     if (!packageLock.owns_lock() || !ReadCurrentBundleForCacheRepair(scope, repair, current)) {
+        APP_LOGW("bundle_cache bundle busy or changed for %{public}s", repair.name.c_str());
         return;
     }
     if (CacheNeedsRebuild(repair.cacheName) && scope.IsRunning()) {
@@ -883,11 +897,13 @@ void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
 {
     auto modeLock = scope.db.TryLockForBundleOperation();
     if (!modeLock) {
+        APP_LOGW("bundle_cache mode lock busy for %{public}s", repair.name.c_str());
         return;
     }
     std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
     InnerBundleInfo current;
     if (!packageLock.owns_lock() || !ReadCurrentBundleForCacheRepair(scope, repair, current)) {
+        APP_LOGW("bundle_cache bundle busy or changed for %{public}s", repair.name.c_str());
         return;
     }
 
@@ -897,10 +913,13 @@ void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
     if (InstalldClient::GetInstance()->ParseReconcileCache(repair.cacheName, fileRecord) != ERR_OK ||
         fileRecord.bundleName != repair.cacheName || !ReconcileCacheHelper::BuildParam(current, memoryRecord) ||
         HasSameCacheFileRecord(memoryRecord, fileRecord)) {
+        APP_LOGI("bundle_cache refresh skipped after recheck for %{public}s", repair.name.c_str());
         return;
     }
     if (!RefreshMismatchedCacheFile(scope, current, fileRecord)) {
         APP_LOGW("boot reconcile mismatched cache file repair deferred for %{public}s", repair.name.c_str());
+    } else {
+        APP_LOGI("bundle_cache refreshed for %{public}s", repair.name.c_str());
     }
 }
 
@@ -936,6 +955,8 @@ void CollectMissingBundleRepairs(const CacheFileRecords &files, const std::set<s
 
 void ApplyCacheRepair(const BootScope &scope, const CacheRepair &repair)
 {
+    APP_LOGI("bundle_cache repair %{public}s, action=%{public}d", repair.name.c_str(),
+        static_cast<int32_t>(repair.action));
     switch (repair.action) {
         case CacheRepairAction::REBUILD_CACHE:
             ReconcileMissingCache(scope, repair);
@@ -946,11 +967,15 @@ void ApplyCacheRepair(const BootScope &scope, const CacheRepair &repair)
         case CacheRepairAction::RESTORE_BUNDLE:
             if (!RestoreBundleFromCache(scope, repair.name, repair.preinstall)) {
                 APP_LOGW("boot reconcile cache recovery deferred for %{public}s", repair.name.c_str());
+            } else {
+                APP_LOGI("bundle_cache restored DB for %{public}s", repair.name.c_str());
             }
             return;
         case CacheRepairAction::RESTORE_PREINSTALLED:
             if (!RestoreMissingPreinstalledBundle(scope, *repair.preinstall)) {
                 APP_LOGW("boot reconcile preinstall recovery deferred for %{public}s", repair.name.c_str());
+            } else {
+                APP_LOGI("bundle_cache restored preinstall for %{public}s", repair.name.c_str());
             }
             return;
     }
@@ -1000,6 +1025,9 @@ bool ReconcileBundleCache(const BootScope &scope)
             return false;
         }
         ApplyCacheRepair(scope, repair);
+    }
+    if (scope.IsRunning()) {
+        APP_LOGI("bundle_cache reconcile finished, candidates=%{public}zu", repairs.size());
     }
     return scope.IsRunning();
 }
