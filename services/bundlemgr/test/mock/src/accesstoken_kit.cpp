@@ -14,6 +14,7 @@
  */
 
 #include "accesstoken_kit.h"
+#include "access_token_error.h"
 
 #include <map>
 #include <set>
@@ -723,6 +724,53 @@ int32_t AccessTokenKit::CheckHapPermissionInfo(int32_t sessionId, InstallTypeEnu
     ++g_spmCheckHapPermissionInfoCallCount;
     g_spmCheckHapPermissionInfoLastMode = static_cast<int32_t>(mode);
     return g_spmCheckHapPermissionInfoRet;
+}
+
+namespace {
+thread_local std::vector<HapTokenIdentity> bootIdentities;
+thread_local std::vector<int32_t> bootPathResults;
+thread_local std::vector<size_t> bootBatchSizes;
+thread_local int32_t bootListResult = ERR_SERVICE_ABNORMAL;
+thread_local int32_t bootQueries = 0;
+}
+
+void SetBootReconcileResponses(int32_t listResult, const std::vector<HapTokenIdentity>& identities,
+    const std::vector<int32_t>& pathResults)
+{
+    bootListResult = listResult;
+    bootIdentities = identities;
+    bootPathResults = pathResults;
+    bootBatchSizes.clear();
+    bootQueries = 0;
+}
+
+std::vector<size_t> GetBootReconcileBatchSizes()
+{
+    return bootBatchSizes;
+}
+
+int32_t GetBootReconcileQueryCount()
+{
+    return bootQueries;
+}
+
+int32_t AccessTokenKit::GetHapTokenIdentityList(std::vector<HapTokenIdentity>& infos)
+{
+    ++bootQueries;
+    infos = bootIdentities;
+    return bootListResult;
+}
+
+int32_t AccessTokenKit::ReconcileHapPathInfoList(const std::vector<HapReconcileInfo>& infos)
+{
+    auto index = bootBatchSizes.size();
+    bootBatchSizes.emplace_back(infos.size());
+    return index < bootPathResults.size() ? bootPathResults[index] : RET_SUCCESS;
+}
+
+int32_t AccessTokenKit::GetHapIdentity(const HapBaseInfo& info, Identity& identity)
+{
+    return ERR_TOKENID_NOT_EXIST;
 }
 
 int32_t AccessTokenKit::PrepareHapIdentity(int32_t& sessionId, const HapBaseInfo& info,

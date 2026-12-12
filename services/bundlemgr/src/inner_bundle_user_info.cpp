@@ -39,6 +39,15 @@ constexpr const char* INNER_BUNDLE_USER_INFO_CUR_ALTERNATE_ICON_NAME = "curAlter
 constexpr const char* INNER_BUNDLE_USER_INFO_IPC_GROUP_INFOS = "ipcGroupInfos";
 } // namespace
 
+void InnerBundleUserInfo::WriteIdentityFields(nlohmann::json &record) const
+{
+    record[INNER_BUNDLE_USER_INFO_UID] = uid;
+    record[INNER_BUNDLE_USER_INFO_APP_UID] = appUid;
+    record[INNER_BUNDLE_USER_INFO_GIDS] = gids;
+    record[INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID] = accessTokenId;
+    record[INNER_BUNDLE_USER_INFO_ACCESS_TOKEN_ID_EX] = accessTokenIdEx;
+}
+
 void to_json(nlohmann::json& jsonObject, const InnerBundleUserInfo& innerBundleUserInfo)
 {
     jsonObject = nlohmann::json {

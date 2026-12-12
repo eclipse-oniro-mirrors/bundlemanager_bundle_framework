@@ -218,6 +218,26 @@ void BundleDataStorageRdb::UpdateDataBase(std::map<std::string, InnerBundleInfo>
     APP_LOGD("Update database done");
 }
 
+bool BundleDataStorageRdb::ReplaceInstalledIdentity(const std::string &key, const InnerBundleUserInfo &expected,
+    const InnerBundleUserInfo &replacement)
+{
+    std::string original;
+    if (!rdbDataManager_ || !rdbDataManager_->QueryData(key, original)) {
+        return false;
+    }
+    auto json = nlohmann::json::parse(original, nullptr, false);
+    if (json.is_discarded() || !InnerBundleInfo::ReplacePersistedIdentity(json, expected, replacement)) {
+        return false;
+    }
+    NativeRdb::AbsRdbPredicates predicates(BUNDLE_RDB_TABLE_NAME);
+    predicates.EqualTo(ServiceConstants::BMS_KEY, key);
+    predicates.EqualTo(ServiceConstants::BMS_VALUE, original);
+    NativeRdb::ValuesBucket values;
+    values.PutString(ServiceConstants::BMS_VALUE, json.dump());
+    int32_t changed = 0;
+    return rdbDataManager_->UpdateData(values, predicates, changed) && changed == 1;
+}
+
 bool BundleDataStorageRdb::SaveStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
     EventReport::ReportDataPartitionUsageEvent();

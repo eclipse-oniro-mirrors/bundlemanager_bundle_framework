@@ -1297,6 +1297,13 @@ public:
     ErrCode GetAppProvisionInfo(const std::string &bundleName, int32_t userId,
         AppProvisionInfo &appProvisionInfo);
     void GetBundleNameList(const int32_t userId, std::vector<std::string>& bundleNameList);
+    // Only bundleInfos_ (the visible mode) participates. Install state changes invalidate
+    // the name until this boot pass ends, including an uninstall followed by a reinstall.
+    std::shared_ptr<std::set<std::string>> BeginBootReconcile(std::vector<std::string> &names);
+    bool ReadBootReconcileInfo(const std::string &name, InnerBundleInfo &info) const;
+    bool IsBootReconcileEligible(const std::string &name) const;
+    bool SaveBootReconcileIdentity(const std::string &name, int32_t userId, const InnerBundleUserInfo &expected,
+        int32_t uid, int32_t appUid, Security::AccessToken::AccessTokenIDEx token);
     std::vector<std::string> GetSystemAppNames(int32_t userId) const;
     /**
      * @brief Collects PrintServiceDirInfo of all driver applications and their clones.
@@ -2192,6 +2199,7 @@ private:
     mutable std::mutex pluginCallbackMutex_;
     mutable std::mutex eventCallbackMutex_;
     mutable std::shared_mutex bundleInfoMutex_;
+    std::weak_ptr<std::set<std::string>> bootReconcileNames_; // protected by bundleInfoMutex_
     // === DUAL_MODE: switch <-> install/update/uninstall mutual exclusion ===
     // Switch takes the exclusive side with try_to_lock (BUSY fast-fail, 8519944); bundle
     // operations (queued tasks via the BundleInstallerManager::AddTask wrapper, plus the

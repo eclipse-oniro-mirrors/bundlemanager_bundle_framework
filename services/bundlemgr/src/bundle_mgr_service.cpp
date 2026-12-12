@@ -23,6 +23,7 @@
 #endif
 #include "aot/aot_device_idle_listener.h"
 #include "bundle_common_event.h"
+#include "bundle_boot_reconcile.h"
 #include "bundle_memory_guard.h"
 #include "bundle_resource_helper.h"
 #include "datetime_ex.h"
@@ -464,6 +465,7 @@ const std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistr
 
 void BundleMgrService::SelfClean()
 {
+    std::atomic_store(&bootReconcileLifetime_, std::shared_ptr<void>());
     if (ready_) {
         ready_ = false;
         if (registerToService_) {
@@ -602,6 +604,9 @@ void BundleMgrService::RegisterService()
         }
         APP_LOGI("BundleMgrService register to sam success");
         registerToService_ = true;
+        std::shared_ptr<void> lifetime = std::make_shared<bool>(true);
+        std::atomic_store(&bootReconcileLifetime_, lifetime);
+        ScheduleBundleBootReconcile(dataMgr_, lifetime);
         // Send register.ready when in cleanup mode (after AddSystemAbility succeeded).
         if (dataMgr_ != nullptr && dataMgr_->IsCleanupModeEnabled()) {
             BmsKeyEventMgr::ProcessRegisterReady();

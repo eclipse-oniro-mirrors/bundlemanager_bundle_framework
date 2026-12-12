@@ -149,6 +149,9 @@ namespace {
 // assertions, e.g. proving the dedicated other-mode rebuild pass queried a
 // variant's dir). Test cases reset it before driving the flow under test.
 std::vector<std::string> g_isExistDirPaths;
+// Applies only to the path configured by the current test.
+thread_local std::string g_bootReconcileDataDir;
+thread_local int32_t g_bootReconcileDataDirUid = 0;
 }
 
 // Test-only helpers for the IsExistDir query captures; declare them in test files.
@@ -206,6 +209,12 @@ void ResetMigrateBundleDirsOwnerStateForTest()
     g_migrateBundleDirsOwnerCallCount = 0;
     g_migrateBundleDirsOwnerRet = 0;
     g_lastMigrateBundleDirsOwnerParam = CreateDirParam();
+}
+
+void SetBootReconcileDataDirForTest(const std::string &path, int32_t uid)
+{
+    g_bootReconcileDataDir = path;
+    g_bootReconcileDataDirUid = uid;
 }
 
 int32_t GetMigrateBundleDirsOwnerCallCountForTest()
@@ -896,6 +905,11 @@ ErrCode InstalldClient::GetFileStat(const std::string &file, BundleDirScene scen
         APP_LOGE("params are invalid");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
+    if (file == g_bootReconcileDataDir && scene == BundleDirScene::GET_USER_DATA_FILE_STAT) {
+        fileStat.isDir = true;
+        fileStat.uid = g_bootReconcileDataDirUid;
+        return ERR_OK;
+    }
 
     return CallService(&IInstalld::GetFileStat, file, scene, fileStat);
 }
@@ -1420,6 +1434,9 @@ ErrCode InstalldClient::MigrateBundleDirsOwner(const CreateDirParam &createDirPa
 {
     g_migrateBundleDirsOwnerCallCount++;
     g_lastMigrateBundleDirsOwnerParam = createDirParam;
+    if (!g_bootReconcileDataDir.empty() && g_migrateBundleDirsOwnerRet == ERR_OK) {
+        g_bootReconcileDataDirUid = createDirParam.uid;
+    }
     return g_migrateBundleDirsOwnerRet;
 }
 

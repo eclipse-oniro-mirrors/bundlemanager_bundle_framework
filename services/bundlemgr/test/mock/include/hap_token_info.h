@@ -93,11 +93,25 @@ public:
 struct Identity final {
     FullTokenID tokenId = 0;
     int32_t uid = 0;
+    int32_t appUid = 0;
 };
 
 enum class MultipleMode : int32_t {
     DEFAULT_OR_MAIN_MODE = 0,
     SUB_MODE = 1,
+};
+
+struct HapTokenIdentity final {
+    HapBaseInfo baseInfo;
+    Identity identity;
+};
+
+struct HapReconcileInfo final {
+    std::string bundleName;
+    MultipleMode mode = MultipleMode::DEFAULT_OR_MAIN_MODE;
+    std::vector<std::string> hapPaths;
+    std::vector<PreAuthorizationInfo> preAuthorizationInfo;
+    bool isPreinstalled = false;
 };
 
 struct BundleHapList final {

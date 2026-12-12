@@ -236,6 +236,8 @@ public:
      * @return
      */
     void ToJson(nlohmann::json &jsonObject) const;
+    static bool ReplacePersistedIdentity(nlohmann::json &record, const InnerBundleUserInfo &expected,
+        const InnerBundleUserInfo &replacement);
     /**
      * @brief Transform the json object to InnerBundleInfo object.
      * @param jsonObject Indicates the obtained json object.
