@@ -108,6 +108,47 @@ ErrCode BmsExtensionClient::QueryAbilityInfos(const Want &want, int32_t flags, i
     return ERR_OK;
 }
 
+ErrCode BmsExtensionClient::QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+    std::vector<ExtensionAbilityInfo> &extensionInfos) const
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    LOG_D(BMS_TAG_QUERY, "start to query extensionAbilityInfos from bms extension");
+    auto dataMgr = GetDataMgr();
+    if (dataMgr == nullptr) {
+        LOG_W(BMS_TAG_QUERY, "dataMgr is nullptr");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    if (userId != Constants::ALL_USERID) {
+        int32_t requestUserId = dataMgr->GetUserId(userId);
+        if (requestUserId == Constants::INVALID_USERID) {
+            return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
+        }
+        userId = requestUserId;
+    }
+
+    std::string bundleName = want.GetElement().GetBundleName();
+    InnerBundleInfo info;
+    if (!bundleName.empty() && dataMgr->QueryInnerBundleInfo(bundleName, info)) {
+        LOG_D(BMS_TAG_QUERY, "bundle %{public}s exist no need to query bms ext", bundleName.c_str());
+        return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
+    }
+
+    if (bmsExtensionImpl_ == nullptr) {
+        LOG_W(BMS_TAG_QUERY, "bmsExtensionImpl_ is nullptr");
+        return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    }
+    ErrCode res = bmsExtensionImpl_->QueryExtensionAbilityInfos(want, flags, userId, extensionInfos);
+    if (res != ERR_OK) {
+        APP_LOGW_NOFUNC("query extensions_ext code %{public}d", res);
+        return res;
+    }
+    if (extensionInfos.empty()) {
+        LOG_D(BMS_TAG_QUERY, "no extension info can be found from bms extension");
+        return ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST;
+    }
+    return ERR_OK;
+}
+
 ErrCode BmsExtensionClient::BatchQueryAbilityInfos(const std::vector<Want> &wants, int32_t flags, int32_t userId,
     std::vector<AbilityInfo> &abilityInfos, bool isNewVersion) const
 {

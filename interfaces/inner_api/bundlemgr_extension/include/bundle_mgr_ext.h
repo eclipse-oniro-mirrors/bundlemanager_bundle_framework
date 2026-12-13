@@ -23,12 +23,13 @@
 #include "bundle_option.h"
 #include "bundle_resource_info.h"
 #include "code_protect_bundle_info.h"
-#include "launcher_ability_resource_info.h"
+#include "extension_ability_info.h"
 #include "interfaces/hap_verify.h"
 #include "parameter.h"
 #include "shortcut_info.h"
 #include "want.h"
 #include "abs_rdb_predicates.h"
+#include "bundle_resource/launcher_ability_resource_info.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -251,6 +252,11 @@ public:
         return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
     }
     virtual ErrCode DeleteDesktopShortcutInfo(const ShortcutInfo &shortcutInfo, int32_t userId)
+    {
+        return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
+    }
+    virtual ErrCode QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+        std::vector<ExtensionAbilityInfo> &extensionInfos)
     {
         return ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR;
     }
