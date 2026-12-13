@@ -30,6 +30,7 @@ struct DefaultAppData {
     void ToJson(nlohmann::json& jsonObject) const;
     int32_t FromJson(const nlohmann::json& jsonObject);
     void ParseDefaultApplicationConfig(const nlohmann::json& jsonObject);
+    static bool ParseElement(const nlohmann::json& jsonObject, Element& element);
 };
 
 void to_json(nlohmann::json &jsonObject, const Element& element);
