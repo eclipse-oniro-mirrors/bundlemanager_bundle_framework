@@ -13259,18 +13259,6 @@ bool BundleDataMgr::SaveBootReconcileBundle(InnerBundleInfo &info)
         return false;
     }
 
-    if (bundleStateStorage_) {
-        for (int32_t userId : info.GetUsers()) {
-            BundleUserInfo state;
-            if (!bundleStateStorage_->GetBundleStateStorage(name, userId, state)) {
-                continue;
-            }
-            info.SetApplicationEnabled(state.enabled, state.setEnabledCaller, userId);
-            for (const auto &ability : state.disabledAbilities) {
-                info.SetAbilityEnabled("", ability, false, userId);
-            }
-        }
-    }
     // The caller serializes with the installer by holding the package mutex.
     std::unique_lock lock(bundleInfoMutex_);
     std::lock_guard stateLock(stateMutex_);
@@ -13294,51 +13282,52 @@ bool BundleDataMgr::SaveBootReconcileBundle(InnerBundleInfo &info)
     return true;
 }
 
-bool BundleDataMgr::UpdateBootReconcileBundle(InnerBundleInfo &profile,
-    const std::vector<InnerBundleUserInfo> &recoveredUsers)
+bool BundleDataMgr::UpdateBootReconcileBundle(InnerBundleInfo &profile)
 {
     const auto name = profile.GetBundleName();
     std::unique_lock lock(bundleInfoMutex_);
     const auto it = bundleInfos_.find(name);
-    if (it == bundleInfos_.end() || !dataStorage_) {
+    if (it == bundleInfos_.end() || !dataStorage_ || it->second.IsDualModeCloneApp() || profile.IsDualModeCloneApp()) {
         return false;
     }
-
-    const auto &installed = it->second;
-    const auto key = installed.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name;
     std::lock_guard stateLock(stateMutex_);
-    const auto state = installStates_.find(key);
+    const auto state = installStates_.find(name);
     if (state == installStates_.end() || (state->second != InstallState::INSTALL_SUCCESS &&
         state->second != InstallState::UPDATING_SUCCESS)) {
         return false;
     }
 
-    InnerBundleInfo updated = installed;
-    updated.RefreshReconcileProfile(profile);
-    for (const auto &user : recoveredUsers) {
-        if (!updated.HasInnerBundleUserInfo(user.bundleUserInfo.userId)) {
-            updated.AddInnerBundleUserInfo(user);
-        }
-    }
-    if (!dataStorage_->SaveStorageBundleInfo(updated)) {
+    // Publish the complete scanned record only after the replacement has been persisted.
+    profile.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
+    if (!dataStorage_->SaveStorageBundleInfo(profile)) {
         return false;
     }
-
-    if (installed.GetApplicationBundleType() != updated.GetApplicationBundleType()) {
+    if (it->second.GetApplicationBundleType() != profile.GetApplicationBundleType()) {
         std::lock_guard hspLock(hspBundleNameMutex_);
-        if (updated.GetApplicationBundleType() == BundleType::APP_SERVICE_FWK) {
+        if (profile.GetApplicationBundleType() == BundleType::APP_SERVICE_FWK) {
             appServiceHspBundleName_.insert(name);
         } else {
             appServiceHspBundleName_.erase(name);
         }
     }
-    it->second = updated;
-    for (const auto &user : recoveredUsers) {
-        if (user.uid >= Constants::BASE_APP_UID && user.uid != user.bundleUserInfo.userId) {
-            InsertBundleIdMapEntry(user.uid, key);
+    {
+        std::unique_lock idLock(bundleIdMapMutex_);
+        for (const auto &[key, user] : it->second.GetInnerBundleUserInfos()) {
+            if (user.uid < Constants::BASE_APP_UID || user.uid == user.bundleUserInfo.userId) {
+                continue;
+            }
+            auto entry = bundleIdMap_.find(user.uid % Constants::BASE_USER_RANGE);
+            if (entry != bundleIdMap_.end() && entry->second == name) {
+                bundleIdMap_.erase(entry);
+            }
         }
     }
-    profile = updated;
+    it->second = profile;
+    for (const auto &[key, user] : profile.GetInnerBundleUserInfos()) {
+        if (user.uid >= Constants::BASE_APP_UID && user.uid != user.bundleUserInfo.userId) {
+            InsertBundleIdMapEntry(user.uid, name);
+        }
+    }
     return true;
 }
 

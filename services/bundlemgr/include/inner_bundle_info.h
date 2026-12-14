@@ -552,8 +552,6 @@ public:
      */
     void UpdateBaseApplicationInfo(const InnerBundleInfo &newInfo);
     void UpdatePartialInnerBundleInfo(const InnerBundleInfo &info);
-    // Refresh signed package metadata on an existing installed record.
-    void RefreshReconcileProfile(const InnerBundleInfo &profile);
     /**
      * @brief Get application enabled.
      * @param userId Indicates the user ID.

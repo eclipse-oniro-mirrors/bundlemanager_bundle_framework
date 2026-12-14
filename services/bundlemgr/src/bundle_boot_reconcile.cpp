@@ -454,10 +454,7 @@ bool BuildBootReconcileBundle(const std::vector<std::string> &paths, const std::
     info.SetAppCodePath(codeDir);
     info.SetAppDataBaseDir(ServiceConstants::BUNDLE_APP_DATA_BASE_DIR + ServiceConstants::BUNDLE_EL[1] +
         ServiceConstants::DATABASE + cacheName);
-    if (preinstall) {
-        info.SetRemovable(preinstall->IsRemovable());
-        info.SetDeviceModeDistributionPolicy(preinstall->GetDeviceModeDistributionPolicy());
-    }
+    info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::UNSPECIFIED);
     return true;
 }
 
@@ -511,8 +508,6 @@ bool RestoreBootSharedModules(const std::string &cacheName, const PreInstallBund
     return true;
 }
 
-enum class UserRestoreResult { RESTORED, NOT_INSTALLED, DEFERRED };
-
 void ApplyRestoredUserIdentity(const AT::Identity &identity, InnerBundleUserInfo &user)
 {
     AT::AccessTokenIDEx token {};
@@ -522,65 +517,44 @@ void ApplyRestoredUserIdentity(const AT::Identity &identity, InnerBundleUserInfo
     user.accessTokenId = token.tokenIdExStruct.tokenID;
     user.accessTokenIdEx = token.tokenIDEx;
     user.gids = {identity.uid};
-    user.updateTime = user.installTime;
-    user.firstInstallTime = user.installTime;
 }
 
-UserRestoreResult RestoreBootReconcileUser(const BootScope &scope, const InnerBundleInfo &info,
-    InnerBundleUserInfo &user, bool hasBundleRecord)
+bool RestoreBootReconcileUser(const BootScope &scope, const InnerBundleInfo &info, InnerBundleUserInfo &user)
 {
     const auto &name = info.GetBundleName();
     const int32_t userId = user.bundleUserInfo.userId;
     AT::HapBaseInfo base;
     base.bundleName = name;
     base.userID = userId;
-    base.instIndex = info.IsDualModeCloneApp() ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX :
-        Constants::INITIAL_APP_INDEX;
-
+    base.instIndex = Constants::INITIAL_APP_INDEX;
     auto installd = InstalldClient::GetInstance();
-    const auto path = ServiceConstants::BUNDLE_APP_DATA_BASE_DIR + ServiceConstants::BUNDLE_EL[0] +
-        ServiceConstants::PATH_SEPARATOR + std::to_string(userId) + ServiceConstants::BASE +
-        (info.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name);
-    FileStat stat;
-    if (installd->GetFileStat(path, BundleDirScene::GET_USER_DATA_FILE_STAT, stat) == ERR_OK && stat.isDir) {
-        user.installTime = stat.lastModifyTime;
-        if (stat.uid > 0 && BundleUtil::GetUserIdByUid(stat.uid) == userId) {
-            user.uid = stat.uid;
-            user.appUid = stat.uid;
-        }
-    }
-
     AT::Identity identity {};
     int32_t ret = AT::AccessTokenKit::GetHapIdentity(base, identity);
     NormalizeReconcileIdentity(identity);
     const bool missingIdentity = ret == ERR_OK && (!IsValidIdentity(identity) || identity.uid <= 0);
     if (ret == AT::AccessTokenError::ERR_TOKENID_NOT_EXIST || missingIdentity) {
-        // For a partially missing record, verify the file-only user's installation before allocating an identity.
-        if (hasBundleRecord && user.uid <= 0) {
-            return UserRestoreResult::NOT_INSTALLED;
-        }
         if (!scope.IsRunning() || !RestoreIdentity(info, base, user, identity, [&scope, &identity, userId] {
             return scope.IsRunning() && identity.uid > 0 && BundleUtil::GetUserIdByUid(identity.uid) == userId;
         })) {
-            return UserRestoreResult::DEFERRED;
+            return false;
         }
     } else if (ret != ERR_OK) {
         APP_LOGW("bundle_cache GetHapIdentity failed for %{public}s user %{public}d, ret=%{public}d",
             name.c_str(), userId, ret);
-        return UserRestoreResult::DEFERRED;
+        return false;
     }
 
     if (!scope.IsRunning() || identity.uid <= 0 || BundleUtil::GetUserIdByUid(identity.uid) != userId ||
         installd->MigrateBundleDirsOwner(BuildOwnerMigrationParam(info, userId, identity.uid)) != ERR_OK) {
         APP_LOGW("bundle_cache identity or owner restore deferred for %{public}s user %{public}d",
             name.c_str(), userId);
-        return UserRestoreResult::DEFERRED;
+        return false;
     }
     ApplyRestoredUserIdentity(identity, user);
-    return UserRestoreResult::RESTORED;
+    return true;
 }
 
-bool SaveBootReconcileBundle(const BootScope &scope, InnerBundleInfo &info,
+bool RestoreBootReconcileUsers(const BootScope &scope, InnerBundleInfo &info,
     const std::vector<int32_t> &users)
 {
     const auto type = info.GetApplicationBundleType();
@@ -593,8 +567,7 @@ bool SaveBootReconcileBundle(const BootScope &scope, InnerBundleInfo &info,
             user.bundleName = info.GetBundleName();
             user.bundleUserInfo.userId = userId;
             user.isRemovable = info.IsRemovable();
-            if (!scope.IsRunning() ||
-                RestoreBootReconcileUser(scope, info, user, false) != UserRestoreResult::RESTORED) {
+            if (!scope.IsRunning() || !RestoreBootReconcileUser(scope, info, user)) {
                 return false;
             }
             info.AddInnerBundleUserInfo(user);
@@ -604,7 +577,7 @@ bool SaveBootReconcileBundle(const BootScope &scope, InnerBundleInfo &info,
         }
         info.SetBundleCheckBySpm(BundleSpmManager::IsEnabled());
     }
-    return scope.IsRunning() && scope.db.SaveBootReconcileBundle(info);
+    return scope.IsRunning();
 }
 
 bool RestoreBundleFromCache(const BootScope &scope, const std::string &name,
@@ -628,19 +601,17 @@ bool RestoreBundleFromCache(const BootScope &scope, const std::string &name,
     for (const auto &module : cache.modules) {
         paths.push_back(module.hapPath);
     }
-    if (!BuildBootReconcileBundle(paths, name, preinstall, info) ||
-        static_cast<int32_t>(info.GetApplicationBundleType()) != cache.bundleType ||
-        info.GetVersionCode() != cache.versionCode) {
+    if (!BuildBootReconcileBundle(paths, name, preinstall, info)) {
         return false;
     }
     if (info.GetApplicationBundleType() == BundleType::SHARED &&
         !RestoreBootSharedModules(name, preinstall, info)) {
         return false;
     }
-    return SaveBootReconcileBundle(scope, info, cache.userIds);
+    return RestoreBootReconcileUsers(scope, info, cache.userIds) && dataMgr.SaveBootReconcileBundle(info);
 }
 
-bool InstallMissingPreinstalledBundle(const BootScope &scope, const PreInstallBundleInfo &preinstall,
+bool InstallCompressedPreload(const BootScope &scope, const PreInstallBundleInfo &preinstall,
     const std::vector<int32_t> &users)
 {
     const auto paths = preinstall.GetBundlePaths();
@@ -655,6 +626,7 @@ bool InstallMissingPreinstalledBundle(const BootScope &scope, const PreInstallBu
     param.needSendEvent = false;
     param.SetKillProcess(false);
     param.preinstallSourceFlag = ApplicationInfoFlag::FLAG_OTA_INSTALLED;
+    param.deviceModeDistributionPolicy = preinstall.GetDeviceModeDistributionPolicy();
     if (preinstall.GetBundleType() == BundleType::APP_SERVICE_FWK) {
         param.copyHapToInstallPath = false;
         AppServiceFwkInstaller installer;
@@ -665,10 +637,8 @@ bool InstallMissingPreinstalledBundle(const BootScope &scope, const PreInstallBu
         param.sharedBundleDirPaths = paths;
         return installer.InstallSystemSharedBundle(param, true, preinstall.GetAppType());
     }
-    param.deviceModeDistributionPolicy = preinstall.GetDeviceModeDistributionPolicy();
-    param.compressedPreload = preinstall.IsCompressed() ||
-        std::any_of(paths.begin(), paths.end(), BMSEventHandler::IsPreInstallCompressed);
-    param.copyHapToInstallPath = param.compressedPreload;
+    param.compressedPreload = true;
+    param.copyHapToInstallPath = true;
     const auto ret = installer.OTAInstallSystemBundleTargetUser(paths, param, preinstall.GetBundleName(),
         preinstall.GetAppType(), users);
     return ret == ERR_OK || ret == ERR_APPEXECFWK_INSTALL_ZERO_USER_WITH_NO_SINGLETON;
@@ -697,12 +667,23 @@ bool RestoreMissingPreinstalledBundle(const BootScope &scope, const PreInstallBu
         return false;
     }
     if (paths.empty()) {
-        // The normal installer acquires the package lock and writes the cache on commit.
-        packageLock.unlock();
-        return InstallMissingPreinstalledBundle(scope, preinstall, users);
+        const auto sources = preinstall.GetBundlePaths();
+        if (preinstall.IsCompressed() ||
+            std::any_of(sources.begin(), sources.end(), BMSEventHandler::IsPreInstallCompressed)) {
+            // Compressed preloads need the installer to extract the packages first.
+            packageLock.unlock();
+            return InstallCompressedPreload(scope, preinstall, users);
+        }
+        if (BundleUtil::CheckFilePath(sources, paths, false, PackageCheckMode::PREINSTALL) != ERR_OK) {
+            return false;
+        }
     }
-    if (!BuildBootReconcileBundle(paths, name, &preinstall, info) ||
-        !SaveBootReconcileBundle(scope, info, users)) {
+    if (!BuildBootReconcileBundle(paths, name, &preinstall, info)) {
+        return false;
+    }
+    info.SetRemovable(false);
+    info.SetDeviceModeDistributionPolicy(preinstall.GetDeviceModeDistributionPolicy());
+    if (!RestoreBootReconcileUsers(scope, info, users) || !dataMgr.SaveBootReconcileBundle(info)) {
         return false;
     }
     ReconcileCacheHelper::CreateCache(info);
@@ -751,38 +732,6 @@ bool ReadCurrentBundleForCacheRepair(const BootScope &scope, const CacheRepair &
         GetBootCacheName(current) == repair.cacheName;
 }
 
-void RebuildMissingBundleCache(const InnerBundleInfo &installed)
-{
-    auto paths = installed.GetAllHapPaths();
-    if (paths.empty() || std::any_of(paths.begin(), paths.end(), [](const auto &path) {
-        return !BundleUtil::IsExistFileNoLog(path);
-    })) {
-        APP_LOGW("boot reconcile missing HAP for %{public}s", installed.GetBundleName().c_str());
-        return;
-    }
-    // The installed record already holds the parsed HAP metadata and the full user list.
-    ReconcileCacheHelper::CreateCache(installed);
-    APP_LOGI("bundle_cache rebuild finished for %{public}s", installed.GetBundleName().c_str());
-}
-
-void ReconcileMissingCache(const BootScope &scope, const CacheRepair &repair)
-{
-    auto modeLock = scope.db.TryLockForBundleOperation();
-    if (!modeLock) {
-        APP_LOGW("bundle_cache mode lock busy for %{public}s", repair.name.c_str());
-        return;
-    }
-    std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
-    InnerBundleInfo current;
-    if (!packageLock.owns_lock() || !ReadCurrentBundleForCacheRepair(scope, repair, current)) {
-        APP_LOGW("bundle_cache bundle busy or changed for %{public}s", repair.name.c_str());
-        return;
-    }
-    if (CacheNeedsRebuild(repair.cacheName) && scope.IsRunning()) {
-        RebuildMissingBundleCache(current);
-    }
-}
-
 bool ScanProfileForReconcile(const InnerBundleInfo &installed, const ReconcileCacheParam &fileRecord,
     const PreInstallBundleInfo *preinstall, InnerBundleInfo &profile)
 {
@@ -822,6 +771,13 @@ bool ScanProfileForReconcile(const InnerBundleInfo &installed, const ReconcileCa
         }
     }
 
+    if (paths.empty() && preinstall) {
+        std::vector<std::string> sources;
+        if (BundleUtil::CheckFilePath(preinstallPaths, sources, false, PackageCheckMode::PREINSTALL) != ERR_OK) {
+            return false;
+        }
+        paths.insert(sources.begin(), sources.end());
+    }
     const std::vector<std::string> installedPaths(paths.begin(), paths.end());
     if (!BuildBootReconcileBundle(installedPaths, key, preinstall, profile)) {
         return false;
@@ -834,60 +790,53 @@ bool ScanProfileForReconcile(const InnerBundleInfo &installed, const ReconcileCa
         profile);
 }
 
-bool CollectRecoveredUsers(const BootScope &scope, const InnerBundleInfo &installed,
-    const InnerBundleInfo &profile, const ReconcileCacheParam &fileRecord, std::vector<InnerBundleUserInfo> &users)
+void ReconcileMissingCache(const BootScope &scope, const CacheRepair &repair)
 {
-    const auto type = profile.GetApplicationBundleType();
-    if (type == BundleType::SHARED || type == BundleType::APP_SERVICE_FWK) {
-        return true;
+    std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
+    InnerBundleInfo current;
+    if (!packageLock.owns_lock() || !ReadCurrentBundleForCacheRepair(scope, repair, current)) {
+        APP_LOGW("bundle_cache bundle busy or changed for %{public}s", repair.name.c_str());
+        return;
     }
-    const int32_t index = installed.IsDualModeCloneApp() ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX :
-        Constants::INITIAL_APP_INDEX;
-    const std::set<int32_t> fileUsers(fileRecord.userIds.begin(), fileRecord.userIds.end());
-    for (int32_t userId : fileUsers) {
-        if (!scope.IsRunning()) {
-            return false;
-        }
-        if (installed.HasInnerBundleUserInfo(userId) || !scope.db.HasUserId(userId) ||
-            scope.db.GetUninstallBundleInfoWithUserAndAppIndex(installed.GetBundleName(), userId, index)) {
-            continue;
-        }
+    if (!CacheNeedsRebuild(repair.cacheName) || !scope.IsRunning()) {
+        return;
+    }
 
-        InnerBundleUserInfo user;
-        user.bundleName = installed.GetBundleName();
-        user.bundleUserInfo.userId = userId;
-        user.isRemovable = installed.IsRemovable();
-        const auto result = RestoreBootReconcileUser(scope, profile, user, true);
-        if (result == UserRestoreResult::DEFERRED) {
-            return false;
-        }
-        if (result == UserRestoreResult::RESTORED) {
-            users.push_back(std::move(user));
-        }
+    // Only the installed user list comes from DB. Cache creation does not require ATM identities.
+    ReconcileCacheParam record;
+    record.bundleName = repair.cacheName;
+    InnerBundleInfo profile;
+    if (!ScanProfileForReconcile(current, record, repair.preinstall, profile) ||
+        !ReconcileCacheHelper::BuildParam(profile, record)) {
+        APP_LOGW("bundle_cache scan failed for %{public}s", repair.name.c_str());
+        return;
     }
-    return true;
+    const auto type = profile.GetApplicationBundleType();
+    if (type != BundleType::SHARED && type != BundleType::APP_SERVICE_FWK) {
+        const auto users = current.GetUsers();
+        record.userIds.assign(users.begin(), users.end());
+        std::sort(record.userIds.begin(), record.userIds.end());
+    }
+    if (!scope.IsRunning()) {
+        return;
+    }
+    const auto ret = InstalldClient::GetInstance()->CreateReconcileCache(record);
+    if (ret != ERR_OK) {
+        APP_LOGW("bundle_cache rebuild failed for %{public}s, ret=%{public}d", repair.name.c_str(), ret);
+        return;
+    }
+    APP_LOGI("bundle_cache rebuild finished for %{public}s", repair.name.c_str());
 }
 
 bool RefreshMismatchedCacheFile(const BootScope &scope, const InnerBundleInfo &installed,
-    const ReconcileCacheParam &fileRecord)
+    const ReconcileCacheParam &fileRecord, const PreInstallBundleInfo *preinstall)
 {
-    PreInstallBundleInfo preinstall;
-    const bool isPreinstalled = installed.IsPreInstallApp();
-    if (isPreinstalled && !scope.db.GetPreInstallBundleInfo(fileRecord.bundleName, preinstall)) {
-        preinstall.SetRemovable(installed.IsRemovable());
-        preinstall.SetDeviceModeDistributionPolicy(installed.GetDeviceModeDistributionPolicy());
-    }
     InnerBundleInfo profile;
-    if (!ScanProfileForReconcile(installed, fileRecord, isPreinstalled ? &preinstall : nullptr, profile)) {
+    if (!ScanProfileForReconcile(installed, fileRecord, preinstall, profile) ||
+        !RestoreBootReconcileUsers(scope, profile, fileRecord.userIds) ||
+        !scope.db.UpdateBootReconcileBundle(profile)) {
         return false;
     }
-    profile.SetDualModeCloneApp(installed.IsDualModeCloneApp());
-    std::vector<InnerBundleUserInfo> recoveredUsers;
-    if (!CollectRecoveredUsers(scope, installed, profile, fileRecord, recoveredUsers) || !scope.IsRunning() ||
-        !scope.db.UpdateBootReconcileBundle(profile, recoveredUsers)) {
-        return false;
-    }
-
     ReconcileCacheParam rebuilt;
     return ReconcileCacheHelper::BuildParam(profile, rebuilt) &&
         InstalldClient::GetInstance()->CreateReconcileCache(rebuilt) == ERR_OK;
@@ -895,11 +844,6 @@ bool RefreshMismatchedCacheFile(const BootScope &scope, const InnerBundleInfo &i
 
 void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
 {
-    auto modeLock = scope.db.TryLockForBundleOperation();
-    if (!modeLock) {
-        APP_LOGW("bundle_cache mode lock busy for %{public}s", repair.name.c_str());
-        return;
-    }
     std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
     InnerBundleInfo current;
     if (!packageLock.owns_lock() || !ReadCurrentBundleForCacheRepair(scope, repair, current)) {
@@ -916,7 +860,7 @@ void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
         APP_LOGI("bundle_cache refresh skipped after recheck for %{public}s", repair.name.c_str());
         return;
     }
-    if (!RefreshMismatchedCacheFile(scope, current, fileRecord)) {
+    if (!RefreshMismatchedCacheFile(scope, current, fileRecord, repair.preinstall)) {
         APP_LOGW("boot reconcile mismatched cache file repair deferred for %{public}s", repair.name.c_str());
     } else {
         APP_LOGI("bundle_cache refreshed for %{public}s", repair.name.c_str());
@@ -931,6 +875,13 @@ void CollectMissingBundleRepairs(const CacheFileRecords &files, const std::set<s
         const auto name = preinstall.GetBundleName();
         if (!name.empty() && !preinstall.IsDualModeCloneApp()) {
             preinstallByName.emplace(name, &preinstall);
+        }
+    }
+    // Reuse the preinstall paths for scanning installed bundles without another DB query.
+    for (auto &repair : repairs) {
+        auto it = preinstallByName.find(repair.name);
+        if (it != preinstallByName.end()) {
+            repair.preinstall = it->second;
         }
     }
     for (const auto &entry : files) {
@@ -1040,7 +991,7 @@ void ReconcileBundlesOnBoot(BundleDataMgr &db, const std::weak_ptr<void> &lifeti
         return;
     }
     BootScope scope {db, lifetime};
-    // Cache repairs hold the mode lock. Skip them on dual-mode devices so switching can proceed.
+    // Dual-mode devices only participate in ATM reconciliation.
     if (!DualModeHelper::IsDualModeDevice() && !ReconcileBundleCache(scope)) {
         return;
     }

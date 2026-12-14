@@ -2475,64 +2475,6 @@ void InnerBundleInfo::UpdateBaseApplicationInfo(const InnerBundleInfo &newInfo)
     baseApplicationInfo_->nativeChildProcessPreloadSoList = applicationInfo.nativeChildProcessPreloadSoList;
 }
 
-void InnerBundleInfo::RefreshReconcileProfile(const InnerBundleInfo &profile)
-{
-    baseBundleInfo_->versionCode = profile.baseBundleInfo_->versionCode;
-    baseBundleInfo_->versionName = profile.baseBundleInfo_->versionName;
-    baseBundleInfo_->buildVersion = profile.baseBundleInfo_->buildVersion;
-    baseApplicationInfo_->versionCode = profile.baseApplicationInfo_->versionCode;
-    baseApplicationInfo_->versionName = profile.baseApplicationInfo_->versionName;
-    baseApplicationInfo_->bundleType = profile.baseApplicationInfo_->bundleType;
-    SetAppType(profile.GetAppType());
-
-    std::vector<std::string> removedModules;
-    for (const auto &[package, module] : innerModuleInfos_) {
-        if (!module.hapPath.empty() && profile.innerModuleInfos_.count(package) == 0) {
-            removedModules.push_back(package);
-        }
-    }
-    for (const auto &package : removedModules) {
-        RemoveModuleInfo(package);
-    }
-
-    for (const auto &[package, source] : profile.innerModuleInfos_) {
-        auto [it, inserted] = innerModuleInfos_.try_emplace(package, source);
-        if (!inserted) {
-            // Locations chosen at install time and per-user module state live on the installed record.
-            auto &module = it->second;
-            module.hapPath = source.hapPath;
-            module.moduleName = source.moduleName;
-            module.mainAbility = source.mainAbility;
-            module.entryAbilityKey = source.entryAbilityKey;
-            module.isEntry = source.isEntry;
-            module.versionCode = source.versionCode;
-            module.versionName = source.versionName;
-            if (!source.entryAbilityKey.empty() &&
-                std::find(module.abilityKeys.begin(), module.abilityKeys.end(), source.entryAbilityKey) ==
-                    module.abilityKeys.end()) {
-                module.abilityKeys.push_back(source.entryAbilityKey);
-            }
-        }
-        const auto ability = profile.baseAbilityInfos_.find(source.entryAbilityKey);
-        if (ability != profile.baseAbilityInfos_.end()) {
-            baseAbilityInfos_.insert_or_assign(ability->first, ability->second);
-        }
-    }
-    AddModuleAbilityInfo(profile.baseAbilityInfos_);
-    AddModuleExtensionInfos(profile.baseExtensionInfos_);
-    AddModuleFormInfo(profile.formInfos_);
-    AddModuleShortcutInfo(profile.shortcutInfos_);
-    AddModuleCommonEvent(profile.commonEvents_);
-    for (const auto &[package, modules] : profile.innerSharedModuleInfos_) {
-        for (const auto &module : modules) {
-            InsertInnerSharedModuleInfo(package, module);
-        }
-    }
-    // Removing a stale entry module clears these fields. Set them from the scanned profile last.
-    baseBundleInfo_->mainEntry = profile.baseBundleInfo_->mainEntry;
-    baseBundleInfo_->entryModuleName = profile.baseBundleInfo_->entryModuleName;
-}
-
 void InnerBundleInfo::UpdatePartialInnerBundleInfo(const InnerBundleInfo &info)
 {
     // update ApplicationInfo
