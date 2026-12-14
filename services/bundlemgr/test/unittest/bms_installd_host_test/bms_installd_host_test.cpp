@@ -232,6 +232,90 @@ HWTEST_F(BmsInstalldHostTest, HandleRenameModuleDir_0100, Function | SmallTest |
 }
 
 /**
+ * @tc.number: HandleRenameModuleInstallDir_0100
+ * @tc.name: test HandleRenameModuleInstallDir
+ * @tc.desc: 1.HandleRenameModuleInstallDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameModuleInstallDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameModuleInstallDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleRenameLibsInstallDir_0100
+ * @tc.name: test HandleRenameLibsInstallDir
+ * @tc.desc: 1.HandleRenameLibsInstallDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameLibsInstallDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameLibsInstallDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleRenameSoInstallDir_0100
+ * @tc.name: test HandleRenameSoInstallDir
+ * @tc.desc: 1.HandleRenameSoInstallDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameSoInstallDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameSoInstallDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleRenameBundleCodeDir_0100
+ * @tc.name: test HandleRenameBundleCodeDir
+ * @tc.desc: 1.HandleRenameBundleCodeDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameBundleCodeDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameBundleCodeDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleRenameSkillModuleInstallDir_0100
+ * @tc.name: test HandleRenameSkillModuleInstallDir
+ * @tc.desc: 1.HandleRenameSkillModuleInstallDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameSkillModuleInstallDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameSkillModuleInstallDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleRenameSkillModuleTempDir_0100
+ * @tc.name: test HandleRenameSkillModuleTempDir
+ * @tc.desc: 1.HandleRenameSkillModuleTempDir test
+ */
+HWTEST_F(BmsInstalldHostTest, HandleRenameSkillModuleTempDir_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleRenameSkillModuleTempDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
  * @tc.number: HandleCreateBundleDataDir_0100
  * @tc.name: test HandleCreateBundleDataDir
  * @tc.desc: 1.HandleCreateBundleDataDir test

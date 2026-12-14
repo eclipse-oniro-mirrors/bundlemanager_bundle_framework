@@ -111,6 +111,47 @@ public:
     virtual ErrCode RenameModuleDir(const std::string &oldPath, const std::string &newPath,
         const std::string &bundleName, BundleDirScene scene) override;
     /**
+     * @brief Rename a module install directory from the temporary path to the real path through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @param moduleName Indicates the module name whose temp directory is renamed.
+     * @return Returns ERR_OK if the module directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName) override;
+    /**
+     * @brief Rename the libs install directory from the temporary path to the real path through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @return Returns ERR_OK if the libs directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameLibsInstallDir(const std::string &bundleName) override;
+    /**
+     * @brief Rename the so directory from the temporary path to the real path through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @param relativeSoPath Indicates the so directory path relative to the bundle code directory.
+     * @return Returns ERR_OK if the so directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath) override;
+    /**
+     * @brief Rename the bundle code directory between install states through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @param op Indicates the rename operation between install states.
+     * @return Returns ERR_OK if the bundle code directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op) override;
+    /**
+     * @brief Rename a skill module install directory from the temporary path to the real path through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @param moduleName Indicates the module name whose temp directory is renamed.
+     * @return Returns ERR_OK if the skill module directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName) override;
+    /**
+     * @brief Rename a skill module temp directory ({module}+temp) to the real path through a proxy object.
+     * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
+     * @param moduleName Indicates the module name whose temp directory is renamed.
+     * @return Returns ERR_OK if the skill module directory renamed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName) override;
+    /**
      * @brief Create a bundle data directory through a proxy object.
      * @param createDirParam Indicates param to be set to the directory.
      * @return Returns ERR_OK if the bundle data directory created successfully; returns error code otherwise.

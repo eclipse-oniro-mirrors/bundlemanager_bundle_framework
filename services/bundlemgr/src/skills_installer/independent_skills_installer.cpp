@@ -838,8 +838,7 @@ ErrCode IndependentSkillsInstaller::ExtractModule(
     std::string realModuleDir = bundleDir + ServiceConstants::PATH_SEPARATOR + moduleName;
     // rename +temp
     if (isModuleExist) {
-        result = InstalldClient::GetInstance()->RenameModuleDir(moduleDir, realModuleDir,
-            bundleName_, BundleDirScene::BASE_SKILL_DIR);
+        result = InstalldClient::GetInstance()->RenameSkillModuleTempDir(bundleName_, moduleName);
         CHECK_SKILLS_RESULT(result, "rename +temp path failed %{public}d");
     }
     // save killName and description

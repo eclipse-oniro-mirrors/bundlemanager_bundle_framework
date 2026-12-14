@@ -258,6 +258,66 @@ ErrCode InstalldClient::RenameModuleDir(
     return CallService(&IInstalld::RenameModuleDir, oldPath, newPath, bundleName, scene);
 }
 
+ErrCode InstalldClient::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("bundleName or moduleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameModuleInstallDir, bundleName, moduleName);
+}
+
+ErrCode InstalldClient::RenameLibsInstallDir(const std::string &bundleName)
+{
+    if (bundleName.empty()) {
+        APP_LOGE("bundleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameLibsInstallDir, bundleName);
+}
+
+ErrCode InstalldClient::RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath)
+{
+    if (bundleName.empty() || relativeSoPath.empty()) {
+        APP_LOGE("bundleName or relativeSoPath is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameSoInstallDir, bundleName, relativeSoPath);
+}
+
+ErrCode InstalldClient::RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op)
+{
+    if (bundleName.empty()) {
+        APP_LOGE("bundleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameBundleCodeDir, bundleName, op);
+}
+
+ErrCode InstalldClient::RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("bundleName or moduleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameSkillModuleInstallDir, bundleName, moduleName);
+}
+
+ErrCode InstalldClient::RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("bundleName or moduleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameSkillModuleTempDir, bundleName, moduleName);
+}
+
 ErrCode InstalldClient::CreateBundleDataDir(const CreateDirParam &createDirParam)
 {
     if (createDirParam.bundleName.empty() || createDirParam.userId < 0

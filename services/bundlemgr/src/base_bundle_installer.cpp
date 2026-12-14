@@ -325,7 +325,6 @@ constexpr const char* TYPE_PRIVATE = "private";
 constexpr const char* USER_DATA_DIR = "/data";
 constexpr double MIN_FREE_INODE_PERCENT = 0.005; // 0.5%
 constexpr const char* MODULE_NAME_IS_LIBS = "libs";
-constexpr const char* MODULE_DIR_IS_LIBS = "/libs";
 
 std::string GetHapPath(const InnerBundleInfo &info, const std::string &moduleName)
 {
@@ -5880,7 +5879,7 @@ ErrCode BaseBundleInstaller::FinalizeAppSkills(const InnerBundleInfo &info)
         return ERR_OK;
     }
     // dual-mode: skills dir uses the effective (prefixed) name for removal, temp->real rename, and the
-    // RenameModuleDir identifier (must match the path segment for installd path validation).
+    // rename identifier passed to installd (installd constructs the paths from these parameters).
     std::string effectiveBundleName = GetEffectiveBundleName(info);
 
     auto skillInfoIter = moduleSkillInfoMap_.find(info.GetCurrentModulePackage());
@@ -5891,12 +5890,7 @@ ErrCode BaseBundleInstaller::FinalizeAppSkills(const InnerBundleInfo &info)
         return ERR_OK;
     }
 
-    std::string tempModuleDir = std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR +
-        effectiveBundleName + ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::TMP_SUFFIX;
-    std::string realModuleDir = std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR +
-        effectiveBundleName + ServiceConstants::PATH_SEPARATOR + moduleName;
-    return InstalldClient::GetInstance()->RenameModuleDir(
-        tempModuleDir, realModuleDir, effectiveBundleName, BundleDirScene::BASE_SKILL_DIR);
+    return InstalldClient::GetInstance()->RenameSkillModuleInstallDir(effectiveBundleName, moduleName);
 }
 
 ErrCode BaseBundleInstaller::CommitAppSkills(const InnerBundleInfo &info)
@@ -6869,8 +6863,8 @@ ErrCode BaseBundleInstaller::RenameModuleDir(const InnerBundleInfo &info) const
 {
     auto moduleDir = info.GetAppCodePath() + ServiceConstants::PATH_SEPARATOR + info.GetCurrentModulePackage();
     LOG_D(BMS_TAG_INSTALLER, "rename module to %{public}s", moduleDir.c_str());
-    auto result = InstalldClient::GetInstance()->RenameModuleDir(
-        moduleDir + ServiceConstants::TMP_SUFFIX, moduleDir, info.GetBundleName(), BundleDirScene::BUNDLE_CODE_DIR);
+    auto result = InstalldClient::GetInstance()->RenameModuleInstallDir(
+        GetEffectiveBundleName(info), info.GetCurrentModulePackage());
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "rename module dir failed, error is %{public}d", result);
         return result;
@@ -10345,11 +10339,7 @@ ErrCode BaseBundleInstaller::FinalProcessHapAndSoForBundleUpdate(
         DeleteOldNativeLibraryPath();
         // if has libs modulename, must rename module dir before rename so dir
         if (hasModuleNameIsLibs) {
-            std::string libsModuleDir = std::string(Constants::BUNDLE_CODE_DIR) +
-                ServiceConstants::PATH_SEPARATOR + bundleName + MODULE_DIR_IS_LIBS;
-            std::string renameDir = libsModuleDir + ServiceConstants::TMP_SUFFIX;
-            result = InstalldClient::GetInstance()->RenameModuleDir(renameDir, libsModuleDir,
-                bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+            result = InstalldClient::GetInstance()->RenameLibsInstallDir(bundleName);
             if (result != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "rename libs module dir failed, error is %{public}d", result);
                 return result;
@@ -10358,9 +10348,7 @@ ErrCode BaseBundleInstaller::FinalProcessHapAndSoForBundleUpdate(
         if (!nativeLibraryPath.empty()) {
             std::string realSoDir = GetRealSoPath(bundleName, nativeLibraryPath, false);
             InstalldClient::GetInstance()->CreateBundleDir(bundleName, BundleDirScene::SO_DIR, realSoDir);
-            std::string tempSoDir = GetRealSoPath(bundleName, nativeLibraryPath, true);
-            result = InstalldClient::GetInstance()->RenameModuleDir(tempSoDir, realSoDir,
-                bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+            result = InstalldClient::GetInstance()->RenameSoInstallDir(bundleName, nativeLibraryPath);
             if (result != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "-n %{public}s rename module dir failed, error is %{public}d",
                     bundleName.c_str(), result);
@@ -12323,10 +12311,7 @@ ErrCode BaseBundleInstaller::InnerProcessCodePathRealToOld(
     // 2. rename real to +old-
     std::string realAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
         bundleName;
-    std::string oldAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
-    result = InstalldClient::GetInstance()->RenameModuleDir(realAppCodePath, oldAppCodePath,
-        bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+    result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::REAL_TO_OLD);
     if (result != ERR_OK) {
         if (!BundleUtil::IsExistDir(realAppCodePath) && errno == ENOENT) {
             LOG_NOFUNC_W(BMS_TAG_INSTALLER, "realAppCodePath(%{public}s) is not exist", realAppCodePath.c_str());
@@ -12349,12 +12334,7 @@ ErrCode BaseBundleInstaller::InnerProcessCodePathNewToReal(
         exceptionInfo);
     CHECK_RESULT(result, "save +new to real exception failed, error is %{public}d");
     // 2. rename +new to real
-    std::string newAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName;
-    std::string realAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        bundleName;
-    result = InstalldClient::GetInstance()->RenameModuleDir(newAppCodePath, realAppCodePath,
-        bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+    result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::NEW_TO_REAL);
     CHECK_RESULT(result, "rename +new to real path failed, error is %{public}d");
     return ERR_OK;
 }
@@ -12379,8 +12359,7 @@ void BaseBundleInstaller::ProcessOldCodePath(
         std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
     std::string tempPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
         std::string(ServiceConstants::BUNDLE_TEMP_CODE_DIR) + bundleName;
-    result = InstalldClient::GetInstance()->RenameModuleDir(oldAppCodePath, tempPath,
-        bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+    result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::OLD_TO_TEMP);
     if (result == ERR_OK) {
         // delete +temp- code path
         result = InstalldClient::GetInstance()->RemoveDir(tempPath, BundleDirScene::REMOVE_BUNDLE_CODE_DIR, bundleName);

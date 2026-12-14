@@ -37,6 +37,13 @@ enum class HapExtractMode : int32_t {
     BUNDLE_UPDATE = 2,
 };
 
+enum class CodeDirRenameOp : int32_t {
+    REAL_TO_OLD = 1,
+    OLD_TO_REAL = 2,
+    NEW_TO_REAL = 3,
+    OLD_TO_TEMP = 4,
+};
+
 enum class BundleDirScene : int32_t {
     SET_DIR_APL = 0,
     EXTRACT_HNP_FILES = 1,

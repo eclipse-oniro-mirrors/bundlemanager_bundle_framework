@@ -113,6 +113,48 @@ private:
      */
     bool HandleRenameModuleDir(MessageParcel &data, MessageParcel &reply);
     /**
+     * @brief Handles the RenameModuleInstallDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameModuleInstallDir(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the RenameLibsInstallDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameLibsInstallDir(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the RenameSoInstallDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameSoInstallDir(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the RenameBundleCodeDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameBundleCodeDir(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the RenameSkillModuleInstallDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameSkillModuleInstallDir(MessageParcel &data, MessageParcel &reply);
+    /**
+     * @brief Handles the RenameSkillModuleTempDir function called from a IInstalld proxy object.
+     * @param data Indicates the data to be read.
+     * @param reply Indicates the reply to be sent;
+     * @return Returns true if called successfully; returns false otherwise.
+     */
+    bool HandleRenameSkillModuleTempDir(MessageParcel &data, MessageParcel &reply);
+    /**
      * @brief Handles the CreateBundleDataDir function called from a IInstalld proxy object.
      * @param data Indicates the data to be read.
      * @param reply Indicates the reply to be sent;

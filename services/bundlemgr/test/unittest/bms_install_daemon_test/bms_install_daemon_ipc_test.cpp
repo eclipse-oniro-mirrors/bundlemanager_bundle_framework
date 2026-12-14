@@ -202,6 +202,97 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_0300, Function | SmallTest |
 }
 
 /**
+ * @tc.number: InstalldProxyTest_RenameModuleInstallDir_0100
+ * @tc.name: test RenameModuleInstallDir of proxy
+ * @tc.desc: 1. calling RenameModuleInstallDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameModuleInstallDir_0100, Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameModuleInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_RenameLibsInstallDir_0100
+ * @tc.name: test RenameLibsInstallDir of proxy
+ * @tc.desc: 1. calling RenameLibsInstallDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameLibsInstallDir_0100, Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameLibsInstallDir(TEST_BUNDLE_NAME);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_RenameSoInstallDir_0100
+ * @tc.name: test RenameSoInstallDir of proxy
+ * @tc.desc: 1. calling RenameSoInstallDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameSoInstallDir_0100, Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameSoInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_RenameBundleCodeDir_0100
+ * @tc.name: test RenameBundleCodeDir of proxy
+ * @tc.desc: 1. calling RenameBundleCodeDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameBundleCodeDir_0100, Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameBundleCodeDir(TEST_BUNDLE_NAME, CodeDirRenameOp::REAL_TO_OLD);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_RenameSkillModuleInstallDir_0100
+ * @tc.name: test RenameSkillModuleInstallDir of proxy
+ * @tc.desc: 1. calling RenameSkillModuleInstallDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameSkillModuleInstallDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameSkillModuleInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_RenameSkillModuleTempDir_0100
+ * @tc.name: test RenameSkillModuleTempDir of proxy
+ * @tc.desc: 1. calling RenameSkillModuleTempDir of proxy
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_RenameSkillModuleTempDir_0100, Function | SmallTest | Level0)
+{
+    auto proxy = GetInstallProxy();
+    EXPECT_NE(proxy, nullptr);
+
+    auto ret = proxy->RenameSkillModuleTempDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
  * @tc.number: InstalldProxyTest_0400
  * @tc.name: test Marshalling function of FileStat
  * @tc.desc: 1. calling CreateBundleDataDir of proxy

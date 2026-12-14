@@ -139,12 +139,7 @@ ErrCode InstallExceptionMgr::InnerProcessRealToOldPath(const std::string &bundle
      *  +old exist, real not exist
      *  +old not exist, real exist
      */
-    std::string oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
-    std::string realPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        bundleName;
-    ErrCode result = InstalldClient::GetInstance()->RenameModuleDir(oldPath, realPath,
-        bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+    ErrCode result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::OLD_TO_REAL);
     if (result == ERR_OK) {
         (void)DeleteBundleExceptionInfo(bundleName);
     } else {
@@ -188,12 +183,7 @@ ErrCode InstallExceptionMgr::InnerProcessNewToRealPath(const std::string &bundle
      */
     ErrCode result = ERR_OK;
     if (bundleInfo.GetVersionCode() == oldVersionCode) {
-        std::string realPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-            bundleName;
-        std::string oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
-        result = InstalldClient::GetInstance()->RenameModuleDir(oldPath, realPath,
-            bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+        result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::OLD_TO_REAL);
         if (result == ERR_OK) {
             (void)DeleteBundleExceptionInfo(bundleName);
         } else {
@@ -214,13 +204,10 @@ ErrCode InstallExceptionMgr::InnerProcessNewToRealPath(const std::string &bundle
 
 ErrCode InstallExceptionMgr::InnerProcessDeleteOldPath(const std::string &bundleName)
 {
-    std::string oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
     std::string tempPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
         std::string(ServiceConstants::BUNDLE_TEMP_CODE_DIR) + bundleName;
     // rename first
-    ErrCode result = InstalldClient::GetInstance()->RenameModuleDir(oldPath, tempPath,
-        bundleName, BundleDirScene::BUNDLE_CODE_DIR);
+    ErrCode result = InstalldClient::GetInstance()->RenameBundleCodeDir(bundleName, CodeDirRenameOp::OLD_TO_TEMP);
     if (result == ERR_OK) {
         result = InstalldClient::GetInstance()->RemoveDir(tempPath, BundleDirScene::REMOVE_BUNDLE_CODE_DIR, bundleName);
     } else {
