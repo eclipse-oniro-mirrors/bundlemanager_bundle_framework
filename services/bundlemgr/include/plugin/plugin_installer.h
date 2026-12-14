@@ -72,6 +72,7 @@ public:
 private:
     bool isPluginExist_ = false;
     bool isLocalPluginInstall_ = false;
+    bool isLargeInstall_ = false;
     bool isDeveloperDistribution_ = false;
     bool isSoFakeDecompression_ = false;
     bool isEnterpriseBundle_ = false;

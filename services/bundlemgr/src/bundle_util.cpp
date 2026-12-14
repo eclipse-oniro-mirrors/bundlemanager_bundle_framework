@@ -282,6 +282,38 @@ static bool ExtractFileFromZip(const unzFile &zipFile, const std::string &outFil
     filePaths.emplace_back(fullPath);
     return true;
 }
+
+static ErrCode CheckAppPackageSizeBeforeExtract(unzFile zipFile, uint64_t entryCount,
+    const std::string &zipFilePath, const std::string &outFilePath, PackageCheckMode mode)
+{
+    const uint64_t packageLimit = static_cast<uint64_t>(GetPackageSizeLimit(mode));
+    uint64_t packageSize = 0;
+    if (entryCount > 0 && unzGoToFirstFile(zipFile) != UNZ_OK) {
+        return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
+    }
+    for (uint64_t i = 0; i < entryCount; ++i) {
+        char filename[ZIP_MAX_PATH] = {};
+        unz_file_info64 fileInfo = {};
+        if (unzGetCurrentFileInfo64(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
+            UNZ_OK) {
+            return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
+        }
+        const bool isPackage = BundleUtil::CheckFileType(filename, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            BundleUtil::CheckFileType(filename, ServiceConstants::HSP_FILE_SUFFIX);
+        if (isPackage) {
+            if (fileInfo.uncompressed_size > packageLimit - std::min(packageSize, packageLimit)) {
+                return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+            }
+            packageSize += fileInfo.uncompressed_size;
+        }
+        if ((i + 1) < entryCount && unzGoToNextFile(zipFile) != UNZ_OK) {
+            return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
+        }
+    }
+    const int64_t requiredSize = static_cast<int64_t>(packageSize) + HALF_GB;
+    return BundleUtil::CheckSystemFreeSize(outFilePath, requiredSize) ? ERR_OK :
+        ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+}
 }
 
 std::mutex BundleUtil::g_mutex;
@@ -524,7 +556,6 @@ ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> 
 
 ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
 {
-    int64_t totalSize = 0;
     for (const auto &path : bundlePaths) {
         if (path.empty()) {
             continue;
@@ -534,11 +565,10 @@ ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &
         if (result != ERR_OK) {
             return result;
         }
-        if (packageSize < 0 || packageSize > MAX_HAP_SIZE - totalSize) {
-            APP_LOGE("App instance package total exceeds 4 GiB");
+        if (packageSize < 0 || packageSize > MAX_HAP_SIZE) {
+            APP_LOGE("App instance package exceeds 4 GiB");
             return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
         }
-        totalSize += packageSize;
     }
     return ERR_OK;
 }
@@ -1874,6 +1904,24 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
     unz_global_info64 globalInfo = {};
     if (unzGetGlobalInfo64(zipFile, &globalInfo) != UNZ_OK) {
         APP_LOGE("Failed to get global info from zip file: %{public}s", zipFilePath.c_str());
+        return false;
+    }
+
+    int64_t appSize = 0;
+    const bool isLargeApp = BundleUtil::GetInstallPackageSize(zipFilePath, appSize) == ERR_OK &&
+        BundleUtil::IsLargeInstallPackage(appSize);
+    if (mode == PackageCheckMode::INSTALL && isLargeApp) {
+        ErrCode result = CheckAppPackageSizeBeforeExtract(zipFile, globalInfo.number_entry, zipFilePath, outFilePath,
+            mode);
+        if (result != ERR_OK) {
+            if (sizeError != nullptr) {
+                *sizeError = result;
+            }
+            return false;
+        }
+    }
+    if (globalInfo.number_entry > 0 && unzGoToFirstFile(zipFile) != UNZ_OK) {
+        APP_LOGE("Failed to reset zip entry position");
         return false;
     }
 

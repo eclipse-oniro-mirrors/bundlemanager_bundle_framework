@@ -895,7 +895,13 @@ HWTEST_F(BundleUtilTest, InstallPackageTotalSize_001, TestSize.Level2)
     EXPECT_FALSE(BundleUtil::IsLargeInstallPackage(totalSize));
     EXPECT_TRUE(BundleUtil::IsLargeInstallPackage(totalSize + 1));
     EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}), ERR_OK);
+    // The app instance limit applies to each package, not to the combined size.
+    constexpr int64_t legacyLimit = 4 * gib;
     ASSERT_EQ(ftruncate(hspFd, gib + 1), 0);
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}), ERR_OK);
+    ASSERT_EQ(ftruncate(hspFd, legacyLimit), 0);
+    EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}), ERR_OK);
+    ASSERT_EQ(ftruncate(hspFd, legacyLimit + 1), 0);
     EXPECT_EQ(BundleUtil::CheckAppInstancePackageSize({hapPath, hspPath}),
         ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
     ASSERT_EQ(ftruncate(hspFd, gib), 0);

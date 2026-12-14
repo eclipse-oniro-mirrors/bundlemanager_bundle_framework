@@ -279,11 +279,15 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
     }
 
     ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult == ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED) {
+        APP_LOGE("clone package stat failed %{public}d", sizeResult);
+        return ERR_APPEXECFWK_CLONE_INSTALL_INTERNAL_ERROR;
+    }
     if (sizeResult == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE) {
+        APP_LOGE("clone package size check failed %{public}d", sizeResult);
         return ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE;
     }
     CHECK_RESULT(sizeResult, "clone package size check failed %{public}d");
-
     ErrCode ackRes = info.VerifyAndAckCloneAppIndex(userId, appIndex);
     if (ackRes != ERR_OK) {
         APP_LOGE("installCloneApp fail for verifyAndAck res %{public}d", ackRes);
