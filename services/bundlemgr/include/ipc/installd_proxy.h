@@ -307,8 +307,27 @@ public:
         const int32_t userId, const int32_t timeout,
         int64_t &cacheSize, int64_t &filesSize, int64_t &databaseSize) override;
 
-    virtual ErrCode MoveFile(const std::string &oldPath, const std::string &newPath, BundleDirScene scene,
-        const std::string &bundleName) override;
+    virtual ErrCode MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam) override;
+
+    virtual ErrCode MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+        int32_t hapIndex) override;
+
+    virtual ErrCode RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName) override;
+
+    virtual ErrCode RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName, const std::string &driverDir) override;
+
+    virtual ErrCode MoveExtendResourceFileToTempDir(const std::string &bundleName,
+        const std::string &srcFilePath) override;
+
+    virtual ErrCode MoveExtendResourceFileToInstallDir(const std::string &bundleName, const std::string &moduleName,
+        const std::string &tempFileName) override;
+
+    virtual ErrCode MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+        uint32_t versionCode, bool isEscape) override;
+
+    virtual ErrCode MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath) override;
 
     virtual ErrCode BackupSandboxDir(int32_t userId, const std::string &sandboxDir) override;
 

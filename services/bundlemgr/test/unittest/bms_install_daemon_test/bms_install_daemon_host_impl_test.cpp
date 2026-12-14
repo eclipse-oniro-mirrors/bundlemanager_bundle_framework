@@ -366,8 +366,8 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_1200, Function | Sma
 
 /**
  * @tc.number: InstalldHostImplTest_1300
- * @tc.name: test function of InstallHostImpl
- * @tc.desc: 1. calling MoveFile of hostImpl
+ * @tc.name: test the scene specific move interfaces of InstallHostImpl with permission denied
+ * @tc.desc: 1. calling the scene specific move interfaces of hostImpl
  * @tc.require: issueI5T6P3
 */
 HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_1300, Function | SmallTest | Level0)
@@ -375,7 +375,25 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_1300, Function | Sma
     auto hostImpl = GetInstalldHostImpl();
     ASSERT_NE(hostImpl, nullptr);
 
-    auto ret = hostImpl->MoveFile(TEST_STRING, TEST_STRING, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, TEST_BUNDLE_NAME);
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.bundleName = TEST_BUNDLE_NAME;
+    moveHapToInstallDirParam.modulePackage = TEST_STRING;
+    moveHapToInstallDirParam.hapFileName = TEST_STRING;
+    auto ret = hostImpl->MoveHapToInstallDir(moveHapToInstallDirParam);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->MoveHapToTempDir(TEST_BUNDLE_NAME, TEST_STRING, 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->RenameDriverKoFile(TEST_BUNDLE_NAME, TEST_STRING, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->RenameDriverSoFile(TEST_BUNDLE_NAME, TEST_STRING, TEST_STRING, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->MoveExtendResourceFileToTempDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->MoveExtendResourceFileToInstallDir(TEST_BUNDLE_NAME, TEST_STRING, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->MoveHspToInstallDir(TEST_BUNDLE_NAME, TEST_STRING, 1, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+    ret = hostImpl->MoveAbcFileToRealDir(TEST_BUNDLE_NAME, TEST_STRING);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
 }
 
@@ -734,7 +752,7 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_3800, Function | Sma
 /**
  * @tc.number: InstalldHostImplTest_3900
  * @tc.name: test function of InstallHostImpl
- * @tc.desc: 1. calling MoveFile of hostImpl
+ * @tc.desc: 1. calling MoveHapToInstallDir of hostImpl with invalid params
  * @tc.require: issueI5T6P3
 */
 HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_3900, Function | SmallTest | Level0)
@@ -742,7 +760,10 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_3900, Function | Sma
     auto hostImpl = GetInstalldHostImpl();
     ASSERT_NE(hostImpl, nullptr);
 
-    auto ret = hostImpl->MoveFile("", "", BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, TEST_BUNDLE_NAME);
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.modulePackage = TEST_STRING;
+    moveHapToInstallDirParam.hapFileName = TEST_STRING;
+    auto ret = hostImpl->MoveHapToInstallDir(moveHapToInstallDirParam);
     EXPECT_NE(ret, ERR_OK);
 }
 

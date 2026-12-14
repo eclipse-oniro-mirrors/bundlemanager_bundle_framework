@@ -37,6 +37,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include "ipc/hap_module_extract_param.h"
+#include "ipc/move_hap_to_install_dir_param.h"
 
 using namespace testing::ext;
 using namespace OHOS;
@@ -499,15 +500,53 @@ HWTEST_F(BmsInstalldHostTest, HandleScanDir_0100, Function | SmallTest | Level1)
 
 /**
  * @tc.number: HandleMoveFile_0100
- * @tc.name: test HandleMoveFile
- * @tc.desc: 1.HandleMoveFile test
+ * @tc.name: test the scene specific move handlers with empty parcel
+ * @tc.desc: 1.HandleMoveHapToInstallDir with empty parcel should return false
+ *           2.other scene specific move handlers with empty parcel should return true
  */
 HWTEST_F(BmsInstalldHostTest, HandleMoveFile_0100, Function | SmallTest | Level1)
 {
     InstalldHost installdHost;
     MessageParcel data;
     MessageParcel reply;
-    bool res = installdHost.HandleMoveFile(data, reply);
+    // MoveHapToInstallDirParam is a Parcelable, ReadParcelable returns nullptr when the parcel is empty.
+    bool res = installdHost.HandleMoveHapToInstallDir(data, reply);
+    EXPECT_FALSE(res);
+    res = installdHost.HandleMoveHapToTempDir(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleRenameDriverKoFile(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleRenameDriverSoFile(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleMoveExtendResourceFileToTempDir(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleMoveExtendResourceFileToInstallDir(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleMoveHspToInstallDir(data, reply);
+    EXPECT_TRUE(res);
+    res = installdHost.HandleMoveAbcFileToRealDir(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandleMoveFile_0200
+ * @tc.name: test HandleMoveHapToInstallDir with valid MoveHapToInstallDirParam
+ * @tc.desc: 1.write valid MoveHapToInstallDirParam to parcel
+ *           2.HandleMoveHapToInstallDir should return true (may fail due to permission)
+ */
+HWTEST_F(BmsInstalldHostTest, HandleMoveFile_0200, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    MoveHapToInstallDirParam param;
+    param.bundleName = "com.example.test";
+    param.modulePackage = "entry";
+    param.hapFileName = "entry.hap";
+    // Must use WriteParcelable so ReadParcelable can see the object flag before Unmarshalling.
+    ASSERT_TRUE(data.WriteParcelable(&param));
+    bool res = installdHost.HandleMoveHapToInstallDir(data, reply);
+    // Will return true if handled (even if permission denied)
     EXPECT_TRUE(res);
 }
 

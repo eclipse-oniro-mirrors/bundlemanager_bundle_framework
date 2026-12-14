@@ -120,7 +120,6 @@ constexpr const char* PREFIX_LIBS_PATH = "/libs/";
 constexpr const char* PREFIX_TARGET_PATH = "/print_service/";
 constexpr const char* HQF_DIR_PREFIX = "patch_";
 constexpr const char* HQF_PATCH_PATH = "/patch";
-constexpr const char* VERIFY_FILE_PATH = "/abcs/";
 constexpr const char* VERIFY_FILE_SUFFIX = ".abc";
 constexpr const char* DATA_STORAGE_BUNDLE = "/data/storage/el1/bundle/";
 constexpr const char* DATA_STORAGE_EL1_BASE = "/data/storage/el1/base/";
@@ -5891,7 +5890,7 @@ bool InstalldOperator::IsValidPathByCreateBundleDirScene(
                     IsContainsPathPart(path, HQF_PATCH_PATH));
         case BundleDirScene::VERIFY_DIR:
             return StartsWith(path, Constants::BUNDLE_CODE_DIR) && IsContainsBundleName(path, bundleName) &&
-                   IsContainsPathPart(path, VERIFY_FILE_PATH);
+                   IsContainsPathPart(path, ServiceConstants::ABCS_DIR_PATH);
         case BundleDirScene::BASE_SKILL_DIR:
             return StartsWith(path, BASE_SKILL_DIR_PREFIX) && IsContainsBundleName(path, bundleName);
         default:
@@ -6074,7 +6073,7 @@ bool InstalldOperator::IsValidSourcePathByMoveFileScene(
                    EndsWith(sourcePath, ServiceConstants::HSP_FILE_SUFFIX);
         case BundleDirScene::MOVE_ABC_FILE:
             return StartsWith(sourcePath, Constants::BUNDLE_CODE_DIR) && IsContainsBundleName(sourcePath, bundleName) &&
-                   IsContainsPathPart(sourcePath, VERIFY_FILE_PATH);
+                   IsContainsPathPart(sourcePath, ServiceConstants::ABCS_DIR_PATH);
         default:
             return false;
     }
@@ -6105,7 +6104,7 @@ bool InstalldOperator::IsValidTargetPathByMoveFileScene(
                    EndsWith(targetPath, ServiceConstants::HSP_FILE_SUFFIX);
         case BundleDirScene::MOVE_ABC_FILE:
             return StartsWith(targetPath, Constants::BUNDLE_CODE_DIR) && IsContainsBundleName(targetPath, bundleName) &&
-                   IsContainsPathPart(targetPath, VERIFY_FILE_PATH);
+                   IsContainsPathPart(targetPath, ServiceConstants::ABCS_DIR_PATH);
         default:
             return false;
     }
@@ -6239,7 +6238,8 @@ bool InstalldOperator::IsValidTargetPathByCopyFileScene(const std::string &targe
                    EndsWith(targetPath, ServiceConstants::HSP_FILE_SUFFIX);
         case BundleDirScene::COPY_ABC_FILE:
             return StartsWith(targetPath, Constants::BUNDLE_CODE_DIR) &&
-                   IsContainsPathPart(targetPath, VERIFY_FILE_PATH) && EndsWith(targetPath, VERIFY_FILE_SUFFIX);
+                   IsContainsPathPart(targetPath, ServiceConstants::ABCS_DIR_PATH) &&
+                   EndsWith(targetPath, VERIFY_FILE_SUFFIX);
         default:
             return false;
     }
@@ -6333,7 +6333,8 @@ bool InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
         case BundleDirScene::REMOVE_SKILL_BUNDLE_DIR:
             return StartsWith(dir, BASE_SKILL_DIR_PREFIX);
         case BundleDirScene::REMOVE_VERIFY_FILE:
-            return StartsWith(dir, Constants::BUNDLE_CODE_DIR) && IsContainsPathPart(dir, VERIFY_FILE_PATH);
+            return StartsWith(dir, Constants::BUNDLE_CODE_DIR) &&
+                IsContainsPathPart(dir, ServiceConstants::ABCS_DIR_PATH);
         case BundleDirScene::REMOVE_NPAPI_PLUGIN_DIR:
             return StartsWith(dir, ServiceConstants::NPAPI_PLUGIN_TARGET_BASE_PATH) &&
                    IsContainsPathPart(dir, ServiceConstants::NPAPI_PLUGIN_TARGET_DIR);

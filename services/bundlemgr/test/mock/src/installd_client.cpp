@@ -270,6 +270,104 @@ void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode)
     g_linkDedupedSoResultCode = resultCode;
 }
 
+// RenameDriverSoFile knobs: call count plus the captured params, so the driver install tests can assert
+// whether the rename is requested without a real installd service. Internal linkage for the same reason as
+// the LinkDedupedSo knobs above; tests arm them via the *ForTest accessors below, never extern.
+static int32_t g_renameDriverSoFileCallCount = 0;
+static std::string g_lastRenameDriverSoFileModuleName;
+static std::string g_lastRenameDriverSoFileName;
+static std::string g_lastRenameDriverSoFileDriverDir;
+
+void ResetRenameDriverSoFileStateForTest()
+{
+    g_renameDriverSoFileCallCount = 0;
+    g_lastRenameDriverSoFileModuleName.clear();
+    g_lastRenameDriverSoFileName.clear();
+    g_lastRenameDriverSoFileDriverDir.clear();
+}
+
+int32_t GetRenameDriverSoFileCallCountForTest()
+{
+    return g_renameDriverSoFileCallCount;
+}
+
+bool GetLastRenameDriverSoFileParamForTest(std::string &moduleName, std::string &fileName, std::string &driverDir)
+{
+    if (g_renameDriverSoFileCallCount == 0) {
+        return false;
+    }
+    moduleName = g_lastRenameDriverSoFileModuleName;
+    fileName = g_lastRenameDriverSoFileName;
+    driverDir = g_lastRenameDriverSoFileDriverDir;
+    return true;
+}
+
+// Scene specific move knobs (MoveHapToInstallDir / MoveHspToInstallDir): the params of the last call plus a
+// return value stub, so the foundation side tests can assert the fragments it assembles for installd without a
+// real installd service. The params are captured before validation, so a test also sees an invalid fragment.
+// Internal linkage for the same reason as the LinkDedupedSo knobs above; tests arm them via the *ForTest
+// accessors below, never extern.
+static bool g_moveHapToInstallDirCalled = false;
+static MoveHapToInstallDirParam g_lastMoveHapToInstallDirParam;
+static bool g_moveHapToInstallDirStubEnabled = false;
+static int32_t g_moveHapToInstallDirStubRet = ERR_OK;
+static bool g_moveHspToInstallDirCalled = false;
+static std::string g_lastMoveHspToInstallDirBundleName;
+static std::string g_lastMoveHspToInstallDirModuleName;
+static uint32_t g_lastMoveHspToInstallDirVersionCode = 0;
+static bool g_lastMoveHspToInstallDirIsEscape = false;
+static bool g_moveHspToInstallDirStubEnabled = false;
+static int32_t g_moveHspToInstallDirStubRet = ERR_OK;
+
+void ResetSceneMoveStateForTest()
+{
+    g_moveHapToInstallDirCalled = false;
+    g_lastMoveHapToInstallDirParam = MoveHapToInstallDirParam();
+    g_moveHapToInstallDirStubEnabled = false;
+    g_moveHapToInstallDirStubRet = ERR_OK;
+    g_moveHspToInstallDirCalled = false;
+    g_lastMoveHspToInstallDirBundleName.clear();
+    g_lastMoveHspToInstallDirModuleName.clear();
+    g_lastMoveHspToInstallDirVersionCode = 0;
+    g_lastMoveHspToInstallDirIsEscape = false;
+    g_moveHspToInstallDirStubEnabled = false;
+    g_moveHspToInstallDirStubRet = ERR_OK;
+}
+
+bool GetLastMoveHapToInstallDirParamForTest(MoveHapToInstallDirParam &param)
+{
+    if (!g_moveHapToInstallDirCalled) {
+        return false;
+    }
+    param = g_lastMoveHapToInstallDirParam;
+    return true;
+}
+
+void SetMoveHapToInstallDirStubRetForTest(int32_t stubRet)
+{
+    g_moveHapToInstallDirStubEnabled = true;
+    g_moveHapToInstallDirStubRet = stubRet;
+}
+
+bool GetLastMoveHspToInstallDirParamForTest(std::string &bundleName, std::string &moduleName,
+    uint32_t &versionCode, bool &isEscape)
+{
+    if (!g_moveHspToInstallDirCalled) {
+        return false;
+    }
+    bundleName = g_lastMoveHspToInstallDirBundleName;
+    moduleName = g_lastMoveHspToInstallDirModuleName;
+    versionCode = g_lastMoveHspToInstallDirVersionCode;
+    isEscape = g_lastMoveHspToInstallDirIsEscape;
+    return true;
+}
+
+void SetMoveHspToInstallDirStubRetForTest(int32_t stubRet)
+{
+    g_moveHspToInstallDirStubEnabled = true;
+    g_moveHspToInstallDirStubRet = stubRet;
+}
+
 void SetSharedHspSaveStubRetForTest(int32_t stubRet)
 {
     g_sharedHspSaveStubRet = stubRet;
@@ -831,15 +929,109 @@ ErrCode InstalldClient::ScanDir(
     return CallService(&IInstalld::ScanDir, dir, scanMode, resultMode, paths);
 }
 
-ErrCode InstalldClient::MoveFile(
-    const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
+ErrCode InstalldClient::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
 {
-    if (oldPath.empty() || newPath.empty() || bundleName.empty()) {
+    // capture knob: see the scene specific move knobs above
+    g_moveHapToInstallDirCalled = true;
+    g_lastMoveHapToInstallDirParam = moveHapToInstallDirParam;
+    if (g_moveHapToInstallDirStubEnabled) {
+        return g_moveHapToInstallDirStubRet;
+    }
+    if (moveHapToInstallDirParam.bundleName.empty() || moveHapToInstallDirParam.modulePackage.empty() ||
+        moveHapToInstallDirParam.hapFileName.empty()) {
         APP_LOGE("params are invalid");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
-    return CallService(&IInstalld::MoveFile, oldPath, newPath, scene, bundleName);
+    return CallService(&IInstalld::MoveHapToInstallDir, moveHapToInstallDirParam);
+}
+
+ErrCode InstalldClient::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+    int32_t hapIndex)
+{
+    if (bundleName.empty() || hapFileName.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveHapToTempDir, bundleName, hapFileName, hapIndex);
+}
+
+ErrCode InstalldClient::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    if (bundleName.empty() || moduleName.empty() || fileName.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameDriverKoFile, bundleName, moduleName, fileName);
+}
+
+ErrCode InstalldClient::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    if (bundleName.empty() || moduleName.empty() || fileName.empty() || driverDir.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    g_renameDriverSoFileCallCount++;
+    g_lastRenameDriverSoFileModuleName = moduleName;
+    g_lastRenameDriverSoFileName = fileName;
+    g_lastRenameDriverSoFileDriverDir = driverDir;
+    return CallService(&IInstalld::RenameDriverSoFile, bundleName, moduleName, fileName, driverDir);
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToTempDir(const std::string &bundleName, const std::string &srcFilePath)
+{
+    if (bundleName.empty() || srcFilePath.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveExtendResourceFileToTempDir, bundleName, srcFilePath);
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+    const std::string &moduleName, const std::string &tempFileName)
+{
+    if (bundleName.empty() || moduleName.empty() || tempFileName.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveExtendResourceFileToInstallDir, bundleName, moduleName, tempFileName);
+}
+
+ErrCode InstalldClient::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    // capture knob: see the scene specific move knobs above
+    g_moveHspToInstallDirCalled = true;
+    g_lastMoveHspToInstallDirBundleName = bundleName;
+    g_lastMoveHspToInstallDirModuleName = moduleName;
+    g_lastMoveHspToInstallDirVersionCode = versionCode;
+    g_lastMoveHspToInstallDirIsEscape = isEscape;
+    if (g_moveHspToInstallDirStubEnabled) {
+        return g_moveHspToInstallDirStubRet;
+    }
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveHspToInstallDir, bundleName, moduleName, versionCode, isEscape);
+}
+
+ErrCode InstalldClient::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
+{
+    if (bundleName.empty() || abcRelativePath.empty()) {
+        APP_LOGE("params are invalid");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveAbcFileToRealDir, bundleName, abcRelativePath);
 }
 
 ErrCode InstalldClient::BackupSandboxDir(int32_t userId, const std::string &sandboxDir)

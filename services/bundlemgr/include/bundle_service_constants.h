@@ -182,6 +182,17 @@ constexpr const char* SYSTEM_LIB64 = "/system/lib64";
 constexpr const char* PATCH_PATH = "patch_";
 constexpr const char* HOT_RELOAD_PATH = "hotreload_";
 constexpr const char* ABCS_TEMP_DIR_PATH = "abcs/temp/";
+// The constants below (path fragments, the driver file name separator and the max length of the driver file path)
+// are used by both the foundation process and the installd process to build the same paths across the ipc
+// boundary of the scene specific move interfaces, so they are defined only here.
+constexpr const char* ABCS_DIR_PATH = "/abcs/";
+constexpr const char* HSP_ESCAPE_SUFFIX = "_escape";
+constexpr const char* TEMP_FILE_PREFIX = "temp_";
+constexpr const char* TEMP_MODULE_FILE_PREFIX = "module_";
+// The driver ko dest dir is relative to the system service dir.
+constexpr const char* DRIVER_KO_DEST_DIR = "/pcie_driver/";
+constexpr const char* DRIVER_FILE_NAME_SEPARATOR = "+";
+constexpr size_t MAX_DRIVER_FILE_NAME_LENGTH = 256;
 // uid and gid
 constexpr int16_t MODE_BASE = 07777;
 constexpr int32_t BMS_UID = 1000;

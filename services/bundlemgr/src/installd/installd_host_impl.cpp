@@ -66,6 +66,7 @@
 #include "installd/installd_permission_mgr.h"
 #include "interfaces/hap_verify.h"
 #include "ipc/copy_hap_to_install_path_param.h"
+#include "ipc/move_hap_to_install_dir_param.h"
 #include "ipc/verify_bin_param.h"
 #include "accesstoken_kit.h"
 #ifdef SECURITY_PRIVACY_SERVER_ENABLE
@@ -3250,6 +3251,9 @@ ErrCode InstalldHostImpl::ScanDir(
     return ERR_OK;
 }
 
+// MoveFile is not an ipc interface any more. The scene specific move interfaces only concatenate the paths from
+// the params passed by the foundation process and call it, they do not check the params themselves. It does the
+// permission check and validates the concatenated paths by scene.
 ErrCode InstalldHostImpl::MoveFile(
     const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
 {
@@ -3273,6 +3277,143 @@ ErrCode InstalldHostImpl::MoveFile(
         return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;
     }
     return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
+{
+    const std::string &bundleName = moveHapToInstallDirParam.bundleName;
+    const std::string &hapFileName = moveHapToInstallDirParam.hapFileName;
+    const std::string bundleRoot = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + bundleName + ServiceConstants::PATH_SEPARATOR;
+    std::string srcPath;
+    // temp install path, keep consistent with the target path of BuildHapToInstallPath
+    if (moveHapToInstallDirParam.isFeatureNeedUninstall) {
+        srcPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+            ServiceConstants::BUNDLE_NEW_CODE_DIR + bundleName + ServiceConstants::PATH_SEPARATOR + hapFileName;
+    } else {
+        srcPath = bundleRoot + moveHapToInstallDirParam.modulePackage +
+            (moveHapToInstallDirParam.isUpdate ? ServiceConstants::TMP_SUFFIX : "") +
+            ServiceConstants::PATH_SEPARATOR + hapFileName;
+    }
+    // the hap/hsp file of an installed module is placed directly under the bundle code dir,
+    // keep consistent with the real installation path in foundation (GetHapPath)
+    return MoveFile(srcPath, bundleRoot + hapFileName, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, bundleName);
+}
+
+ErrCode InstalldHostImpl::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+    int32_t hapIndex)
+{
+    // the source hap is the file with the same name directly under the bundle code dir
+    std::string srcPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR + hapFileName;
+    std::string dstPath = std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::TEMP_FILE_PREFIX + bundleName + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::TEMP_MODULE_FILE_PREFIX + std::to_string(hapIndex) +
+        ServiceConstants::INSTALL_FILE_SUFFIX;
+    return MoveFile(srcPath, dstPath, BundleDirScene::MOVE_HAP_TO_TEMP_DIR, bundleName);
+}
+
+ErrCode InstalldHostImpl::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    const std::string destDir = std::string(ServiceConstants::SYSTEM_SERVICE_DIR) +
+        ServiceConstants::DRIVER_KO_DEST_DIR;
+    const std::string realFileName = bundleName + ServiceConstants::DRIVER_FILE_NAME_SEPARATOR + moduleName +
+        ServiceConstants::DRIVER_FILE_NAME_SEPARATOR + fileName;
+    // keep consistent with the target path of ExtractDriverKoFiles.
+    // The checks were done by DriverInstaller::CreateDriverKoDestinedDir in the foundation process before the
+    // refactoring, keep them so that the invalid param still fails with ERR_APPEXECFWK_INSTALLD_PARAM_ERROR.
+    if (moduleName.empty() || fileName.empty()) {
+        LOG_E(BMS_TAG_INSTALLD,
+            "RenameDriverKoFile params are invalid, moduleName is empty:%{public}d, fileName is empty:%{public}d",
+            moduleName.empty(), fileName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const size_t fileNameLength = strlen(ServiceConstants::TEMP_FILE_PREFIX) + realFileName.size();
+    if (destDir.size() + fileNameLength > ServiceConstants::MAX_DRIVER_FILE_NAME_LENGTH) {
+        LOG_E(BMS_TAG_INSTALLD,
+            "RenameDriverKoFile file name is too long, length:%{public}zu, max length:%{public}zu",
+            fileNameLength, ServiceConstants::MAX_DRIVER_FILE_NAME_LENGTH);
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return MoveFile(destDir + ServiceConstants::TEMP_FILE_PREFIX + realFileName, destDir + realFileName,
+        BundleDirScene::MOVE_DRIVER_FILE, bundleName);
+}
+
+ErrCode InstalldHostImpl::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    // Build the paths as DriverInstaller::CreateDriverSoDestinedDir did in the foundation process before the
+    // refactoring: the system service dir followed by driverDir, and the path separator is appended only when
+    // the last char is not the separator. keep consistent with the target path of ExtractDriverSoFiles.
+    std::string destDir = std::string(ServiceConstants::SYSTEM_SERVICE_DIR) + driverDir;
+    if (destDir.back() != ServiceConstants::PATH_SEPARATOR[0]) {
+        destDir += ServiceConstants::PATH_SEPARATOR;
+    }
+    const std::string realFileName = bundleName + Constants::FILE_UNDERLINE + moduleName +
+        Constants::FILE_UNDERLINE + fileName;
+    // The checks of the module name and the file name were done by DriverInstaller::CreateDriverSoDestinedDir in
+    // the foundation process before the refactoring, keep them so that the invalid param still fails with
+    // ERR_APPEXECFWK_INSTALLD_PARAM_ERROR. The metadata value is checked by the foundation process before it is
+    // redirected, and the redirected path is only validated by MoveFile, the same as before the refactoring.
+    if (moduleName.empty() || fileName.empty()) {
+        LOG_E(BMS_TAG_INSTALLD,
+            "RenameDriverSoFile params are invalid, moduleName is empty:%{public}d, fileName is empty:%{public}d",
+            moduleName.empty(), fileName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return MoveFile(destDir + ServiceConstants::TEMP_FILE_PREFIX + realFileName, destDir + realFileName,
+        BundleDirScene::MOVE_DRIVER_FILE, bundleName);
+}
+
+ErrCode InstalldHostImpl::MoveExtendResourceFileToTempDir(const std::string &bundleName,
+    const std::string &srcFilePath)
+{
+    // the temp file keeps the file name of the source file
+    std::string dstPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR + ServiceConstants::EXT_RESOURCE_FILE_PATH +
+        ServiceConstants::PATH_SEPARATOR +
+        srcFilePath.substr(srcFilePath.rfind(ServiceConstants::PATH_SEPARATOR) + 1);
+    return MoveFile(srcFilePath, dstPath, BundleDirScene::MOVE_EXTEND_RESOURCE_FILE_TO_TEMP_DIR, bundleName);
+}
+
+ErrCode InstalldHostImpl::MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+    const std::string &moduleName, const std::string &tempFileName)
+{
+    const std::string extendResourceRoot = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + bundleName + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::EXT_RESOURCE_FILE_PATH + ServiceConstants::PATH_SEPARATOR;
+    // the temp extend resource file is renamed to <moduleName>.hsp
+    const std::string srcPath = extendResourceRoot + tempFileName;
+    const std::string dstPath = extendResourceRoot + moduleName + ServiceConstants::HSP_FILE_SUFFIX;
+    return MoveFile(srcPath, dstPath, BundleDirScene::MOVE_EXTEND_RESOURCE_FILE, bundleName);
+}
+
+ErrCode InstalldHostImpl::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    // temp hsp path, keep consistent with the target path of MoveSharedHspToCodeDir
+    const std::string moduleDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR + HSP_VERSION_PREFIX + std::to_string(versionCode) +
+        ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::PATH_SEPARATOR;
+    // the hsp is moved from <moduleName>/<moduleName>.hsp to <moduleName>.hsp under the module dir,
+    // the escape one is suffixed with the escape suffix
+    const std::string srcPath = moduleDir + moduleName + ServiceConstants::PATH_SEPARATOR + moduleName +
+        ServiceConstants::HSP_FILE_SUFFIX;
+    const std::string dstPath = moduleDir + moduleName +
+        (isEscape ? ServiceConstants::HSP_ESCAPE_SUFFIX : "") + ServiceConstants::HSP_FILE_SUFFIX;
+    return MoveFile(srcPath, dstPath, BundleDirScene::MOVE_HSP_TO_INSTALL_DIR, bundleName);
+}
+
+ErrCode InstalldHostImpl::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
+{
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + bundleName;
+    // the abc file is moved from abcs/temp/<abcRelativePath> to abcs/<abcRelativePath>
+    const std::string srcPath = codeRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::ABCS_TEMP_DIR_PATH + abcRelativePath;
+    const std::string dstPath = codeRoot + ServiceConstants::ABCS_DIR_PATH + abcRelativePath;
+    return MoveFile(srcPath, dstPath, BundleDirScene::MOVE_ABC_FILE, bundleName);
 }
 
 ErrCode InstalldHostImpl::BackupSandboxDir(int32_t userId, const std::string &sandboxDir)

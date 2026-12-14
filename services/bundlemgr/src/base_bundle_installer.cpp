@@ -69,6 +69,7 @@
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
 #include "ipc/install_hnp_param.h"
+#include "ipc/move_hap_to_install_dir_param.h"
 #include "ipc/verify_bin_param.h"
 #include "new_bundle_data_dir_mgr.h"
 #include "on_demand_install_data_mgr.h"
@@ -10263,9 +10264,17 @@ ErrCode BaseBundleInstaller::MoveFileToRealInstallationDir(
         std::string realInstallationPath = GetHapPath(info.second);
         LOG_D(BMS_TAG_INSTALLER, "move hsp or hsp file from path %{public}s to path %{public}s",
             hapPathRecords_.at(info.first).c_str(), realInstallationPath.c_str());
-        // 1. move hap or hsp to real installation dir
-        auto result = InstalldClient::GetInstance()->MoveFile(hapPathRecords_.at(info.first), realInstallationPath,
-            BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, info.second.GetBundleName());
+        // 1. move hap or hsp to real installation dir, the paths are built in installd
+        const std::string &modulePackage = info.second.GetCurrentModulePackage();
+        std::string hapFileName = realInstallationPath.substr(
+            realInstallationPath.rfind(ServiceConstants::PATH_SEPARATOR) + 1);
+        MoveHapToInstallDirParam moveHapToInstallDirParam;
+        moveHapToInstallDirParam.bundleName = GetEffectiveBundleName(info.second);
+        moveHapToInstallDirParam.modulePackage = modulePackage;
+        moveHapToInstallDirParam.hapFileName = hapFileName;
+        moveHapToInstallDirParam.isUpdate = installedModules_[modulePackage];
+        moveHapToInstallDirParam.isFeatureNeedUninstall = isFeatureNeedUninstall_;
+        auto result = InstalldClient::GetInstance()->MoveHapToInstallDir(moveHapToInstallDirParam);
         if (result != ERR_OK) {
             LOG_E(BMS_TAG_INSTALLER, "move file to real path failed %{public}d", result);
             return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;

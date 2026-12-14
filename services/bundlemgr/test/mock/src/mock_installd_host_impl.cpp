@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "app_log_wrapper.h"
+#include "mock_installd_move_args.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -27,6 +28,7 @@ bool g_processBinFilesCalled = false;
 VerifyBinParam g_lastVerifyBinParam;
 bool g_migrateBundleDirsOwnerCalled = false;
 CreateDirParam g_lastMigrateBundleDirsOwnerParam;
+MockInstalldMoveArgs g_lastMoveArgs;
 
 // Reconcile cache hook observability: the full call history is recorded (not
 // only the last call) so multi-call assertions — e.g. the OTA rebuild walking
@@ -160,6 +162,20 @@ bool GetMockInstalldMigrateBundleDirsOwnerParam(CreateDirParam &createDirParam)
     }
     createDirParam = g_lastMigrateBundleDirsOwnerParam;
     return true;
+}
+
+void ResetMockInstalldMoveArgs()
+{
+    g_lastMoveArgs = MockInstalldMoveArgs();
+}
+
+bool GetMockInstalldMoveArgs(MockInstalldMoveArgs &args)
+{
+    args = g_lastMoveArgs;
+    return args.moveHapToInstallDirCalled || args.moveHapToTempDirCalled || args.renameDriverKoFileCalled ||
+           args.renameDriverSoFileCalled || args.moveExtendResourceFileToTempDirCalled ||
+           args.moveExtendResourceFileToInstallDirCalled || args.moveHspToInstallDirCalled ||
+           args.moveAbcFileToRealDirCalled;
 }
 
 void ResetMockInstalldProcessBinFilesParam()
@@ -424,9 +440,79 @@ ErrCode InstalldHostImpl::ScanDir(
     return ERR_OK;
 }
 
-ErrCode InstalldHostImpl::MoveFile(
-    const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
+ErrCode InstalldHostImpl::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
 {
+    g_lastMoveArgs.moveHapToInstallDirCalled = true;
+    g_lastMoveArgs.moveHapToInstallDirParam = moveHapToInstallDirParam;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+    int32_t hapIndex)
+{
+    g_lastMoveArgs.moveHapToTempDirCalled = true;
+    g_lastMoveArgs.tempDirBundleName = bundleName;
+    g_lastMoveArgs.tempDirHapFileName = hapFileName;
+    g_lastMoveArgs.tempDirHapIndex = hapIndex;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    g_lastMoveArgs.renameDriverKoFileCalled = true;
+    g_lastMoveArgs.koBundleName = bundleName;
+    g_lastMoveArgs.koModuleName = moduleName;
+    g_lastMoveArgs.koFileName = fileName;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    g_lastMoveArgs.renameDriverSoFileCalled = true;
+    g_lastMoveArgs.soBundleName = bundleName;
+    g_lastMoveArgs.soModuleName = moduleName;
+    g_lastMoveArgs.soFileName = fileName;
+    g_lastMoveArgs.soDriverDir = driverDir;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveExtendResourceFileToTempDir(const std::string &bundleName,
+    const std::string &srcFilePath)
+{
+    g_lastMoveArgs.moveExtendResourceFileToTempDirCalled = true;
+    g_lastMoveArgs.toTempDirBundleName = bundleName;
+    g_lastMoveArgs.toTempDirSrcFilePath = srcFilePath;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+    const std::string &moduleName, const std::string &tempFileName)
+{
+    g_lastMoveArgs.moveExtendResourceFileToInstallDirCalled = true;
+    g_lastMoveArgs.toInstallDirBundleName = bundleName;
+    g_lastMoveArgs.toInstallDirModuleName = moduleName;
+    g_lastMoveArgs.toInstallDirTempFileName = tempFileName;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    g_lastMoveArgs.moveHspToInstallDirCalled = true;
+    g_lastMoveArgs.hspBundleName = bundleName;
+    g_lastMoveArgs.hspModuleName = moduleName;
+    g_lastMoveArgs.hspVersionCode = versionCode;
+    g_lastMoveArgs.hspIsEscape = isEscape;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
+{
+    g_lastMoveArgs.moveAbcFileToRealDirCalled = true;
+    g_lastMoveArgs.abcBundleName = bundleName;
+    g_lastMoveArgs.abcRelativePath = abcRelativePath;
     return ERR_OK;
 }
 

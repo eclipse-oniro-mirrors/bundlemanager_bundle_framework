@@ -470,8 +470,7 @@ bool VerifyManagerHostImpl::MoveAbc(
             return false;
         }
 
-        result = InstalldClient::GetInstance()->MoveFile(
-            tempPath, targetPath, BundleDirScene::MOVE_ABC_FILE, bundleName);
+        result = InstalldClient::GetInstance()->MoveAbcFileToRealDir(bundleName, abcPaths[i]);
         if (result != ERR_OK) {
             APP_LOGE("move file to real path failed %{public}d", result);
             Rollback(hasMovePaths);

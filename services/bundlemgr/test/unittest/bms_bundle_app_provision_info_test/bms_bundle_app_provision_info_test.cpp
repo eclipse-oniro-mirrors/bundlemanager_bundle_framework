@@ -31,6 +31,7 @@
 #include "bundle_mgr_service.h"
 #include "bundle_mgr_service_event_handler.h"
 #include "bundle_permission_mgr.h"
+#include "bundle_service_constants.h"
 #include "bundle_verify_mgr.h"
 #include "directory_ex.h"
 #include "file_ex.h"
@@ -97,7 +98,35 @@ void SetUpSpmTrustedSignInfoForTest()
     Security::AccessToken::SetSpmCheckHapSignInfoSessionIdForTest(TEST_SPM_SESSION_ID);
     Security::AccessToken::SetSpmPrepareIdentityForTest(TEST_SPM_TOKEN_ID, TEST_SPM_UID);
 }
+
+// Creates the temp hsp of a module at the place SaveHspToRealInstallationDir reads it after step 2, and
+// outputs the module dir to remove afterwards. The module dir has to be under the bundle code dir because
+// installd checks the path by scene.
+bool PrepareTempHspForTest(const std::string &bundleName, const std::string &moduleName, std::string &moduleDir)
+{
+    moduleDir = std::string(Constants::BUNDLE_CODE_DIR) + PATH_SEPARATOR + bundleName + PATH_SEPARATOR +
+        "bms_test_save_hsp";
+    const std::string moduleTempDir = moduleDir + PATH_SEPARATOR + moduleName;
+    OHOS::ForceRemoveDirectory(moduleDir);
+    if (!OHOS::ForceCreateDirectory(moduleTempDir)) {
+        return false;
+    }
+    return SaveStringToFile(moduleTempDir + PATH_SEPARATOR + moduleName + ServiceConstants::HSP_FILE_SUFFIX,
+        moduleName);
+}
 }  // namespace
+
+namespace AppExecFwk {
+// Stub knobs of the installd client mock (test/mock/src/installd_client.cpp). The shared HSP save chain stub
+// short-circuits MoveSharedHspToCodeDir and VerifyCodeSignatureForHap; the scene move knobs give the params of
+// the last MoveHspToInstallDir call and a return value stub that bypasses the installd chain.
+void SetSharedHspSaveStubRetForTest(int32_t stubRet);
+void ResetSharedHspSaveStubForTest();
+void ResetSceneMoveStateForTest();
+bool GetLastMoveHspToInstallDirParamForTest(std::string &bundleName, std::string &moduleName,
+    uint32_t &versionCode, bool &isEscape);
+void SetMoveHspToInstallDirStubRetForTest(int32_t stubRet);
+}  // namespace AppExecFwk
 
 class BmsBundleAppProvisionInfoTest : public testing::Test {
 public:
@@ -1755,19 +1784,100 @@ HWTEST_F(BmsBundleAppProvisionInfoTest, SaveHspToRealInstallationDir_0001, Funct
     std::string bundlePath;
     std::string moduleDir;
     std::string moduleName;
-    std::string realHspPath;
+    bool isEscape = false;
     std::string signatureFileDir_;
     uint32_t versionCode = 1;
 
     signatureFileDir_ = "test_signature_file_dir";
-    ErrCode ret = installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, realHspPath, versionCode);
+    ErrCode ret = installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, isEscape, versionCode);
 
     signatureFileDir_ = " ";
-    installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, realHspPath, versionCode);
+    installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, isEscape, versionCode);
 
-    ErrCode result = ERR_DEAD_OBJECT;
-    installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, realHspPath, versionCode);
+    isEscape = true;
+    ErrCode result = installer.SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, isEscape, versionCode);
     ASSERT_NE(ret, ERR_OK);
+    ASSERT_NE(result, ERR_OK);
+}
+
+/**
+ * @tc.number: SaveHspToRealInstallationDir_0002
+ * @tc.name: test the start function of SaveHspToRealInstallationDir
+ * @tc.desc: 1.Test SaveHspToRealInstallationDir when the hsp is saved to the real installation dir
+ *           2.check the fragments passed to installd and the return value
+ */
+HWTEST_F(BmsBundleAppProvisionInfoTest, SaveHspToRealInstallationDir_0002, Function | MediumTest | Level1)
+{
+    const std::string moduleName = "libA";
+    std::string moduleDir;
+    ASSERT_TRUE(PrepareTempHspForTest(HSP_BUNDLE_NAME, moduleName, moduleDir));
+
+    InnerSharedBundleInstaller installer(HSP_FILE_PATH1);
+    installer.bundleName_ = HSP_BUNDLE_NAME;
+    const uint32_t versionCode = 10000;
+    bool isEscape = true;
+    // an unsigned fixture cannot pass the signature step, so the save chain before the move is stubbed
+    SetSharedHspSaveStubRetForTest(ERR_OK);
+    ResetSceneMoveStateForTest();
+    SetMoveHspToInstallDirStubRetForTest(ERR_OK);
+    ErrCode ret = installer.SaveHspToRealInstallationDir(HSP_FILE_PATH1, moduleDir, moduleName, isEscape,
+        versionCode);
+    std::string paramBundleName;
+    std::string paramModuleName;
+    uint32_t paramVersionCode = 0;
+    bool paramIsEscape = false;
+    // read the captured params before the knobs are reset
+    bool captured = GetLastMoveHspToInstallDirParamForTest(paramBundleName, paramModuleName, paramVersionCode,
+        paramIsEscape);
+    ResetSharedHspSaveStubForTest();
+    ResetSceneMoveStateForTest();
+    OHOS::ForceRemoveDirectory(moduleDir);
+
+    ASSERT_TRUE(captured);
+    EXPECT_EQ(paramBundleName, HSP_BUNDLE_NAME);
+    EXPECT_EQ(paramModuleName, moduleName);
+    EXPECT_EQ(paramVersionCode, versionCode);
+    EXPECT_TRUE(paramIsEscape);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: SaveHspToRealInstallationDir_0003
+ * @tc.name: test the start function of SaveHspToRealInstallationDir
+ * @tc.desc: 1.Test SaveHspToRealInstallationDir when installd fails to move the hsp
+ *           2.check the fragments passed to installd and the return value
+ */
+HWTEST_F(BmsBundleAppProvisionInfoTest, SaveHspToRealInstallationDir_0003, Function | MediumTest | Level1)
+{
+    const std::string moduleName = "libB";
+    std::string moduleDir;
+    ASSERT_TRUE(PrepareTempHspForTest(HSP_BUNDLE_NAME, moduleName, moduleDir));
+
+    InnerSharedBundleInstaller installer(HSP_FILE_PATH1);
+    installer.bundleName_ = HSP_BUNDLE_NAME;
+    const uint32_t versionCode = 20000;
+    bool isEscape = false;
+    SetSharedHspSaveStubRetForTest(ERR_OK);
+    ResetSceneMoveStateForTest();
+    SetMoveHspToInstallDirStubRetForTest(ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ErrCode ret = installer.SaveHspToRealInstallationDir(HSP_FILE_PATH1, moduleDir, moduleName, isEscape,
+        versionCode);
+    std::string paramBundleName;
+    std::string paramModuleName;
+    uint32_t paramVersionCode = 0;
+    bool paramIsEscape = true;
+    bool captured = GetLastMoveHspToInstallDirParamForTest(paramBundleName, paramModuleName, paramVersionCode,
+        paramIsEscape);
+    ResetSharedHspSaveStubForTest();
+    ResetSceneMoveStateForTest();
+    OHOS::ForceRemoveDirectory(moduleDir);
+
+    ASSERT_TRUE(captured);
+    EXPECT_EQ(paramBundleName, HSP_BUNDLE_NAME);
+    EXPECT_EQ(paramModuleName, moduleName);
+    EXPECT_EQ(paramVersionCode, versionCode);
+    EXPECT_FALSE(paramIsEscape);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
 }
 
 /**

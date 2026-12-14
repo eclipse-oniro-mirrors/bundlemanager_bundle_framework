@@ -38,7 +38,7 @@ enum class InstalldInterfaceCode : uint32_t {
     SET_DIR_APL = 10,
     GET_BUNDLE_CACHE_PATH = 11,
     SCAN_DIR = 12,
-    MOVE_FILE = 13,
+    // MOVE_FILE = 13,    // deprecated: split into scene specific interfaces, paths are built in installd
     // COPY_FILE = 14,    // deprecated: removed as unused
     MKDIR = 15,
     GET_FILE_STAT = 16,
@@ -161,6 +161,14 @@ enum class InstalldInterfaceCode : uint32_t {
     RENAME_BUNDLE_CODE_DIR = 155,
     RENAME_SKILL_MODULE_INSTALL_DIR = 156,
     RENAME_SKILL_MODULE_TEMP_DIR = 157,
+    MOVE_HAP_TO_INSTALL_DIR = 158,
+    MOVE_HAP_TO_TEMP_DIR = 159,
+    RENAME_DRIVER_KO_FILE = 160,
+    RENAME_DRIVER_SO_FILE = 161,
+    MOVE_EXTEND_RESOURCE_FILE_TO_TEMP_DIR = 162,
+    MOVE_EXTEND_RESOURCE_FILE_TO_INSTALL_DIR = 163,
+    MOVE_HSP_TO_INSTALL_DIR = 164,
+    MOVE_ABC_FILE_TO_REAL_DIR = 165,
 };
 
 } // namespace AppExecFwk

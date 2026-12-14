@@ -459,8 +459,47 @@ ErrCode InstalldClient::ScanDir(
     return 0;
 }
 
-ErrCode InstalldClient::MoveFile(
-    const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
+ErrCode InstalldClient::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+    int32_t hapIndex)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToTempDir(const std::string &bundleName, const std::string &srcFilePath)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+    const std::string &moduleName, const std::string &tempFileName)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
 {
     return 0;
 }

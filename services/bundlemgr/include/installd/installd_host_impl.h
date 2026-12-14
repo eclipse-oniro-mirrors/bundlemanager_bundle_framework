@@ -379,8 +379,28 @@ public:
     virtual ErrCode ScanDir(
         const std::string &dir, ScanMode scanMode, ResultMode resultMode, std::vector<std::string> &paths) override;
 
-    virtual ErrCode MoveFile(const std::string &oldPath, const std::string &newPath, BundleDirScene scene,
-        const std::string &bundleName) override;
+    virtual ErrCode MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam) override;
+
+    virtual ErrCode MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+        int32_t hapIndex) override;
+
+    virtual ErrCode RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName) override;
+
+    virtual ErrCode RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName, const std::string &driverDir) override;
+
+    virtual ErrCode MoveExtendResourceFileToTempDir(const std::string &bundleName,
+        const std::string &srcFilePath) override;
+
+    virtual ErrCode MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+        const std::string &moduleName, const std::string &tempFileName) override;
+
+    virtual ErrCode MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+        uint32_t versionCode, bool isEscape) override;
+
+    virtual ErrCode MoveAbcFileToRealDir(const std::string &bundleName,
+        const std::string &abcRelativePath) override;
 
     virtual ErrCode BackupSandboxDir(int32_t userId, const std::string &sandboxDir) override;
 
@@ -678,6 +698,11 @@ private:
     void InnerCleanBundleDataDirByName(std::string &suffixName, const int userid, const int appIndex = 0);
     ErrCode ResetBmsDBSecurityByPath(const std::string &parentPath, const std::string &fileFlag);
     ErrCode ResetSecurityByPath(const FileStat &fileStat, const std::string &targetPath);
+
+    // Not an ipc interface. It is called by the scene specific move interfaces with the paths concatenated
+    // inside the installd process, and does the permission check and the path validation by scene.
+    ErrCode MoveFile(const std::string &oldPath, const std::string &newPath, BundleDirScene scene,
+        const std::string &bundleName);
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS

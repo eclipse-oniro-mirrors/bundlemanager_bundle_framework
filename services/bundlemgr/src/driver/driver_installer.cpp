@@ -21,6 +21,7 @@
 
 #include "base_bundle_installer.h"
 #include "bundle_install_checker.h"
+#include "bundle_service_constants.h"
 #include "installd_client.h"
 #include "ipc/extract_param.h"
 #include "parameters.h"
@@ -40,17 +41,13 @@ typedef struct PrintDriverInfo {
 namespace OHOS {
 namespace AppExecFwk {
 namespace {
-constexpr const char* EXTERNAL_DRIVER_DEST_DIR = "/data/service/el1/public/pcie_driver/";
 constexpr const char* PREFIX_RESOURCE_RAWFILE_PATH = "/resources/rawfile/";
 constexpr const char* EXTERNAL_DRIVER_SOURCE = "externalDriverSource";
-constexpr const char* FILE_NAME_SEPARATOR = "+";
 const std::vector<std::string> DRIVER_PROPERTIES {
     "cupsFilter", "cupsBackend", "cupsPpd", "saneConfig", "saneBackend", EXTERNAL_DRIVER_SOURCE
 };
-constexpr const char* TEMP_PREFIX = "temp_";
 constexpr const char* PARAM_EXTERNAL_DRIVER_INSTALL_ENABLE =
     "const.enterprise.external_device.post_install.driver.enable";
-constexpr const size_t MAX_FILE_NAME_LENGTH = 256;
 constexpr const char* PRINT_DRIVER_CHECK_SO_PATH = "/system/lib64/platformsdk/libprint_driver_install_check.z.so";
 constexpr const char* SYMBOL_PRINT_DRIVER_CHECK = "IsInstallAllowedByPrint";
 
@@ -239,7 +236,8 @@ ErrCode DriverInstaller::FilterDriverKoFile(const InnerBundleInfo &info, const M
     APP_LOGD("begin");
     // check dir and obtain name of the file which needs to be copied
     std::string originalDir = meta.resource;
-    std::string destinedDir = EXTERNAL_DRIVER_DEST_DIR;
+    std::string destinedDir =
+        std::string(ServiceConstants::SYSTEM_SERVICE_DIR) + ServiceConstants::DRIVER_KO_DEST_DIR;
     if (originalDir.find(ServiceConstants::RELATIVE_PATH) != std::string::npos) {
         APP_LOGW("metadata resource %{public}s cannot support path", originalDir.c_str());
         return ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
@@ -344,7 +342,8 @@ bool DriverInstaller::RemoveDriverFile(const InnerBundleInfo &info, const std::s
     const Metadata &meta, bool isModuleExisted) const
 {
     if (meta.name == EXTERNAL_DRIVER_SOURCE) {
-        std::string metaDestDir = EXTERNAL_DRIVER_DEST_DIR;
+        std::string metaDestDir =
+            std::string(ServiceConstants::SYSTEM_SERVICE_DIR) + ServiceConstants::DRIVER_KO_DEST_DIR;
         std::string destinedDir = CreateDriverKoDestinedDir(info.GetBundleName(), moduleName, meta.resource,
             metaDestDir, isModuleExisted);
         APP_LOGD("Remove driver so file path is %{public}s", destinedDir.c_str());
@@ -391,16 +390,16 @@ std::string DriverInstaller::CreateDriverKoDestinedDir(const std::string &bundle
         resStr += ServiceConstants::PATH_SEPARATOR;
     }
     if (isModuleExisted) {
-        resStr.append(TEMP_PREFIX);
+        resStr.append(ServiceConstants::TEMP_FILE_PREFIX);
     }
     std::string fileName = ConvertResfilePath(originalDir);
     if (fileName.empty()) {
         APP_LOGW("originalDir %{public}s invalid", originalDir.c_str());
         return "";
     }
-    resStr.append(bundleName).append(FILE_NAME_SEPARATOR).append(moduleName)
-        .append(FILE_NAME_SEPARATOR).append(fileName);
-    if (resStr.size() > MAX_FILE_NAME_LENGTH) {
+    resStr.append(bundleName).append(ServiceConstants::DRIVER_FILE_NAME_SEPARATOR).append(moduleName)
+        .append(ServiceConstants::DRIVER_FILE_NAME_SEPARATOR).append(fileName);
+    if (resStr.size() > ServiceConstants::MAX_DRIVER_FILE_NAME_LENGTH) {
         APP_LOGE("file name %{public}s length invalid", resStr.c_str());
         return "";
     }
@@ -428,11 +427,18 @@ std::string DriverInstaller::CreateDriverSoDestinedDir(const std::string &bundle
         resStr += ServiceConstants::PATH_SEPARATOR;
     }
     if (isModuleExisted) {
-        resStr.append(TEMP_PREFIX);
+        resStr.append(ServiceConstants::TEMP_FILE_PREFIX);
     }
     resStr.append(bundleName).append(Constants::FILE_UNDERLINE).append(moduleName)
         .append(Constants::FILE_UNDERLINE).append(fileName);
     return resStr;
+}
+
+bool DriverInstaller::IsValidDriverDestinedDir(const std::string &destinedDir) const
+{
+    // the checks of destinedDir in CreateDriverSoDestinedDir. They are done on the metadata value before the
+    // driver install ext handler redirects it.
+    return !destinedDir.empty() && destinedDir.find("..") == std::string::npos;
 }
 
 std::string DriverInstaller::ConvertResfilePath(const std::string &originalDir) const
@@ -452,21 +458,14 @@ std::string DriverInstaller::ConvertResfilePath(const std::string &originalDir) 
 void DriverInstaller::RenameDriverKoFile(const InnerBundleInfo &info, const std::string &moduleName,
     const Metadata &meta) const
 {
-    auto fileName = meta.resource;
+    auto fileName = ConvertResfilePath(meta.resource);
     APP_LOGD("fileName is %{public}s", fileName.c_str());
-    std::string metaDestDir = EXTERNAL_DRIVER_DEST_DIR;
-    std::string tempDestinedDir =
-        CreateDriverKoDestinedDir(info.GetBundleName(), moduleName, fileName, metaDestDir, true);
-    APP_LOGD("driver so file temp path is %{public}s", tempDestinedDir.c_str());
-
-    std::string realDestinedDir =
-        CreateDriverKoDestinedDir(info.GetBundleName(), moduleName, fileName, metaDestDir, false);
-    APP_LOGD("driver so file real path is %{public}s", realDestinedDir.c_str());
-
-    InstalldClient::GetInstance()->MoveFile(tempDestinedDir,
-                                            realDestinedDir,
-                                            BundleDirScene::MOVE_DRIVER_FILE,
-                                            info.GetBundleName());
+    if (fileName.empty()) {
+        APP_LOGW("invalid metadata resource %{public}s", meta.resource.c_str());
+        return;
+    }
+    // the temp path and the real path are built in installd
+    InstalldClient::GetInstance()->RenameDriverKoFile(info.GetBundleName(), moduleName, fileName);
 }
 
 void DriverInstaller::RenameDriverFile(const InnerBundleInfo &info) const
@@ -497,17 +496,21 @@ void DriverInstaller::RenameDriverFile(const InnerBundleInfo &info) const
                 }
                 auto fileName = originalDirVec.back();
                 APP_LOGD("fileName is %{public}s", fileName.c_str());
-                std::string tempDestinedDir = CreateDriverSoDestinedDir(info.GetBundleName(), extModuleName, fileName,
-                    meta.value, true);
-                APP_LOGD("driver so file temp path is %{public}s", tempDestinedDir.c_str());
-
-                std::string realDestinedDir = CreateDriverSoDestinedDir(info.GetBundleName(), extModuleName, fileName,
-                    meta.value, false);
-                APP_LOGD("driver so file real path is %{public}s", realDestinedDir.c_str());
-
-                std::string systemServiceDir = ServiceConstants::SYSTEM_SERVICE_DIR;
-                InstalldClient::GetInstance()->MoveFile(systemServiceDir + tempDestinedDir,
-                    systemServiceDir + realDestinedDir, BundleDirScene::MOVE_DRIVER_FILE, info.GetBundleName());
+                std::string driverDir = meta.value;
+                // The metadata value is checked before it is redirected, as CreateDriverSoDestinedDir did before
+                // the refactoring. The invalid one made MoveFile return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR and
+                // the file was not renamed.
+                if (!IsValidDriverDestinedDir(driverDir)) {
+                    APP_LOGW("invalid metadata value %{public}s", driverDir.c_str());
+                    continue;
+                }
+                // the dest dir may be redirected by the driver install ext handler
+                if (driverInstallExtHandler_ != nullptr) {
+                    driverInstallExtHandler_->RedirectDriverInstallExtPath(driverDir);
+                }
+                // the temp path and the real path are built in installd
+                InstalldClient::GetInstance()->RenameDriverSoFile(info.GetBundleName(), extModuleName, fileName,
+                    driverDir);
             }
         }
     }

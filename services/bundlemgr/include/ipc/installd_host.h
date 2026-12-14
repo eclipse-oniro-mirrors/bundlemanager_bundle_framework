@@ -288,7 +288,21 @@ private:
      */
     bool HandleGetAppDataDirCategorySizes(MessageParcel &data, MessageParcel &reply);
 
-    bool HandleMoveFile(MessageParcel &data, MessageParcel &reply);
+    bool HandleMoveHapToInstallDir(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleMoveHapToTempDir(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleRenameDriverKoFile(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleRenameDriverSoFile(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleMoveExtendResourceFileToTempDir(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleMoveExtendResourceFileToInstallDir(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleMoveHspToInstallDir(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleMoveAbcFileToRealDir(MessageParcel &data, MessageParcel &reply);
 
     bool HandleBackupSandboxDir(MessageParcel &data, MessageParcel &reply);
 
