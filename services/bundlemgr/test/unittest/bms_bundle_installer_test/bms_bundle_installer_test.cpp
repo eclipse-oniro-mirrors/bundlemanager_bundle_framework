@@ -5462,6 +5462,23 @@ HWTEST_F(BmsBundleInstallerTest, RecoverPreInstallAppControl_0001, Function | Sm
         DeleteAppInstallControlRule(AppControlConstants::EDM_CALLING,
         AppControlConstants::APP_DISALLOWED_INSTALL, appIds, USERID);
     EXPECT_EQ(resultDeleteAppInstallAppControlDisallow, OHOS::ERR_OK);
+
+    // Remove the USERID + 1 user this case brought in: the recover flow above
+    // may have persisted the seeded record (with the USERID + 1 user info)
+    // into the bmsdb.db shared by all BMS unittest binaries, and
+    // BmsBundleManagerTest's LoadDataFromPersistentStorage/RestoreUidAndGid
+    // would register USERID + 1 from such a leftover row, breaking the common
+    // user count asserted by BundleMgrHostImpl_0600 (GetExistsCommonUserIs).
+    // The full INSTALL_START -> UNINSTALL_START -> UNINSTALL_SUCCESS chain
+    // wipes BOTH the in-memory info and the persisted RDB row, so the user
+    // id never leaks into later runs or other test binaries.
+    dataMgr->RemoveUserId(USERID + 1);
+    InnerBundleInfo installedBundleInfo;
+    if (dataMgr->FetchInnerBundleInfo(bundleName, installedBundleInfo)) {
+        dataMgr->UpdateBundleInstallState(bundleName, InstallState::INSTALL_START);
+        dataMgr->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_START);
+        dataMgr->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_SUCCESS);
+    }
     dataMgr->bundleInfos_.erase(bundleName);
 }
 
