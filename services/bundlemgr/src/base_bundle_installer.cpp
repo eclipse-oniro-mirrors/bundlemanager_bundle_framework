@@ -12224,10 +12224,6 @@ ErrCode BaseBundleInstaller::ProcessBundleCodePath(
         RemoveTempPathOnlyUsedForSo(item.second, true);
     }
     // process files in +new-
-    std::string realAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        bundleName;
-    std::string newAppCodePath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName;
     // process dynamic icon file
     result = ProcessDynamicIconFileWhenUpdate(oldInfo, bundleName);
     if (result != ERR_OK) {
@@ -12235,7 +12231,7 @@ ErrCode BaseBundleInstaller::ProcessBundleCodePath(
             oldInfo.GetBundleName().c_str(), result);
     }
     // process plugin dir
-    result = ProcessPluginFilesWhenUpdate(oldInfo, realAppCodePath, newAppCodePath);
+    result = ProcessPluginFilesWhenUpdate(oldInfo);
     CHECK_RESULT(result, "copy plugin file to install path failed %{public}d");
     // rename real code path to +old code path
     result = InnerProcessCodePathRealToOld(bundleName, oldInfo.GetVersionCode());
@@ -12267,28 +12263,20 @@ ErrCode BaseBundleInstaller::ProcessDynamicIconFileWhenUpdate(
     return ERR_OK;
 }
 
-ErrCode BaseBundleInstaller::ProcessPluginFilesWhenUpdate(
-    const InnerBundleInfo &oldInfo,
-    const std::string &oldPath,
-    const std::string &newPath)
+ErrCode BaseBundleInstaller::ProcessPluginFilesWhenUpdate(const InnerBundleInfo &oldInfo)
 {
     auto pluginInfos = oldInfo.GetAllPluginBundleInfo();
     if (pluginInfos.empty()) {
         return ERR_OK;
     }
     APP_LOGI("-n %{public}s has plugin", oldInfo.GetBundleName().c_str());
-    std::string oldPluginPath = oldPath + ServiceConstants::PATH_SEPARATOR +
-        ServiceConstants::PLUGIN_FILE_PATH;
-    bool isPluginDir = false;
-    InstalldClient::GetInstance()->IsExistDir(oldPluginPath, isPluginDir);
-    if (!isPluginDir) {
-        APP_LOGW("-n %{public}s old plugin path not exist", oldInfo.GetBundleName().c_str());
-        return ERR_OK;
-    }
-    std::string newPluginPath = newPath + ServiceConstants::PATH_SEPARATOR +
-        ServiceConstants::PLUGIN_FILE_PATH;
-    auto result = InstalldClient::GetInstance()->CopyDir(
-        oldPluginPath, newPluginPath, oldInfo.GetBundleName(), BundleDirScene::COPY_PLUGIN_DIR);
+    // The plugin source/destination paths are constructed inside installd from
+    // the bundle name; foundation never concatenates or sends them over IPC.
+    // Must be the effective name (dual-mode clone prefixed): the record keeps
+    // the original name, while the +old-/+new- code path rotation in the same
+    // update flow uses the effective one. Resolve from oldInfo so that a fresh
+    // installer instance (dualModeBundleName_ unset) still resolves correctly.
+    auto result = InstalldClient::GetInstance()->CopyPluginDirWhenUpdate(GetEffectiveBundleName(oldInfo));
     if (result != ERR_OK) {
         APP_LOGE("-n %{public}s copy plugin file failed", oldInfo.GetBundleName().c_str());
         return result;

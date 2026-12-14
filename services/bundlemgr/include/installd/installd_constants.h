@@ -148,8 +148,6 @@ enum class BundleDirScene : int32_t {
     CHANGE_BMS_FILE_STAT = 601,
     // MoveHapToCodeDir scenes
     MOVE_HAP_TO_CODE_DIR = 701,
-    // CopyDir scenes
-    COPY_PLUGIN_DIR = 801,
     // GetDiskUsageFromPath scenes
     GET_BUNDLE_CACHE_DISK_USAGE = 901,
     // GetBundleCachePath scenes

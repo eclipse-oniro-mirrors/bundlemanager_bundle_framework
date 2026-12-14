@@ -59,6 +59,7 @@
 #include "common_event_data.h"
 #include "common_event_subscriber.h"
 #include "directory_ex.h"
+#include "dual_mode_helper.h"
 #include "file_ex.h"
 #include "hmp_bundle_installer.h"
 #include "install_param.h"
@@ -410,8 +411,10 @@ const std::string MODULE_NAME_EXT = "moduleName";
 const std::string BUNDLE_NAME_FOR_TEST = "com.example.example_test";
 const std::string BUNDLE_NAME_FOR_TEST_U1ENABLE = "com.example.u1Enable_test";
 const std::string BUNDLE_NAME_FOR_TEST_EXTENSION_DIR = "com.example.extension";
-const std::string PLUGIN_CODE_PATH_DIR_NEW = "/data/test/plugin_new";
-const std::string PLUGIN_CODE_PATH_DIR_OLD = "/data/test/plugin_old";
+// Dedicated bundle name for the plugin-dir copy tests: never installed by any
+// other fixture, so the installd-constructed dirs under BUNDLE_CODE_DIR are
+// fully owned by these cases.
+const std::string PLUGIN_UT_BUNDLE_NAME = "com.example.plugincopyut";
 const int32_t TEST_U100 = 100;
 const int32_t TEST_U1 = 1;
 const int32_t MAX_WAITING_TIME = 600;
@@ -15663,33 +15666,107 @@ HWTEST_F(BmsBundleInstallerTest, CheckInstallDowngradeParam_0100, Function | Sma
 /**
 * @tc.number: ProcessPluginFilesWhenUpdate_0010
 * @tc.name: test ProcessPluginFilesWhenUpdate
-* @tc.desc: 1.Test ProcessPluginFilesWhenUpdate
+* @tc.desc: 1.no plugin info: nothing to copy
+*           2.plugin info with empty bundleName: client-side guard rejects
+*           3.valid bundleName and source plugin dir missing: installd skips
 */
 HWTEST_F(BmsBundleInstallerTest, ProcessPluginFilesWhenUpdate_0010, Function | MediumTest | Level1)
 {
     InnerBundleInfo oldInfo;
     BaseBundleInstaller installer;
-    ErrCode ret = installer.ProcessPluginFilesWhenUpdate(oldInfo, "", "");
+    ErrCode ret = installer.ProcessPluginFilesWhenUpdate(oldInfo);
     EXPECT_EQ(ret, ERR_OK);
 
     PluginBundleInfo pluginBundleInfo;
     oldInfo.pluginBundleInfos_.insert({"plugin1", pluginBundleInfo});
-    ret = installer.ProcessPluginFilesWhenUpdate(oldInfo, "", "");
-    EXPECT_EQ(ret, ERR_OK);
-
-    OHOS::ForceCreateDirectory(PLUGIN_CODE_PATH_DIR_NEW);
-    OHOS::ForceCreateDirectory(PLUGIN_CODE_PATH_DIR_OLD);
-    ret = installer.ProcessPluginFilesWhenUpdate(oldInfo, PLUGIN_CODE_PATH_DIR_OLD, PLUGIN_CODE_PATH_DIR_NEW);
-    EXPECT_EQ(ret, ERR_OK);
-
-    std::string oldPluginPath = PLUGIN_CODE_PATH_DIR_OLD + ServiceConstants::PATH_SEPARATOR +
-        ServiceConstants::PLUGIN_FILE_PATH;
-    OHOS::ForceCreateDirectory(oldPluginPath);
-    ret = installer.ProcessPluginFilesWhenUpdate(oldInfo, PLUGIN_CODE_PATH_DIR_OLD, PLUGIN_CODE_PATH_DIR_NEW);
+    ret = installer.ProcessPluginFilesWhenUpdate(oldInfo);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 
-    OHOS::ForceRemoveDirectory(PLUGIN_CODE_PATH_DIR_NEW);
-    OHOS::ForceRemoveDirectory(PLUGIN_CODE_PATH_DIR_OLD);
+    oldInfo.baseApplicationInfo_->bundleName = PLUGIN_UT_BUNDLE_NAME;
+    ret = installer.ProcessPluginFilesWhenUpdate(oldInfo);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+* @tc.number: ProcessPluginFilesWhenUpdate_0020
+* @tc.name: test ProcessPluginFilesWhenUpdate with existing plugin dir
+* @tc.desc: Path equivalence: installd must build the same plugin paths the
+*           BMS side used to concatenate: <BUNDLE_CODE_DIR>/<bundleName>/+plugins
+*           -> <BUNDLE_CODE_DIR>/+new-<bundleName>/+plugins.
+*/
+HWTEST_F(BmsBundleInstallerTest, ProcessPluginFilesWhenUpdate_0020, Function | MediumTest | Level1)
+{
+    InnerBundleInfo oldInfo;
+    oldInfo.baseApplicationInfo_->bundleName = PLUGIN_UT_BUNDLE_NAME;
+    PluginBundleInfo pluginBundleInfo;
+    oldInfo.pluginBundleInfos_.insert({"plugin1", pluginBundleInfo});
+    BaseBundleInstaller installer;
+
+    std::string bundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        PLUGIN_UT_BUNDLE_NAME;
+    std::string oldPluginPath = bundleRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::PLUGIN_FILE_PATH;
+    std::string newBundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + PLUGIN_UT_BUNDLE_NAME;
+    std::string newPluginPath = newBundleRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::PLUGIN_FILE_PATH;
+
+    // source plugin dir exists: installd constructs both paths from the bundle
+    // name and copies the directory
+    OHOS::ForceCreateDirectory(oldPluginPath);
+    ErrCode ret = installer.ProcessPluginFilesWhenUpdate(oldInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistDir(newPluginPath));
+
+    OHOS::ForceRemoveDirectory(newPluginPath);
+    OHOS::ForceRemoveDirectory(newBundleRoot);
+    OHOS::ForceRemoveDirectory(oldPluginPath);
+    OHOS::ForceRemoveDirectory(bundleRoot);
+}
+
+/**
+* @tc.number: ProcessPluginFilesWhenUpdate_0030
+* @tc.name: test ProcessPluginFilesWhenUpdate with dual-mode clone effective name
+* @tc.desc: Dual-mode clone update: plugin dirs must be resolved from the
+*           effective (prefixed) bundle name — the same basis as the +old-/+new-
+*           rotation — not the original name kept in the clone record.
+*/
+HWTEST_F(BmsBundleInstallerTest, ProcessPluginFilesWhenUpdate_0030, Function | MediumTest | Level1)
+{
+    InnerBundleInfo oldInfo;
+    oldInfo.baseApplicationInfo_->bundleName = PLUGIN_UT_BUNDLE_NAME;
+    PluginBundleInfo pluginBundleInfo;
+    oldInfo.pluginBundleInfos_.insert({"plugin1", pluginBundleInfo});
+    BaseBundleInstaller installer;
+    // Dual-mode secondary clone install: the record keeps the original name,
+    // but code-path operations must use the prefixed effective name.
+    std::string effectiveName = DualModeHelper::GetDualModeBundleName(PLUGIN_UT_BUNDLE_NAME);
+    installer.dualModeBundleName_ = effectiveName;
+
+    std::string bundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        effectiveName;
+    std::string oldPluginPath = bundleRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::PLUGIN_FILE_PATH;
+    std::string newBundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + effectiveName;
+    std::string newPluginPath = newBundleRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::PLUGIN_FILE_PATH;
+    std::string originalNewBundleRoot = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) +
+        PLUGIN_UT_BUNDLE_NAME;
+
+    // the clone's plugin dir is copied into the clone's own +new- staging root
+    OHOS::ForceCreateDirectory(oldPluginPath);
+    ErrCode ret = installer.ProcessPluginFilesWhenUpdate(oldInfo);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistDir(newPluginPath));
+    // no orphan +new- staging root may be created under the original name
+    EXPECT_FALSE(InstalldOperator::IsExistDir(originalNewBundleRoot));
+
+    OHOS::ForceRemoveDirectory(newPluginPath);
+    OHOS::ForceRemoveDirectory(newBundleRoot);
+    OHOS::ForceRemoveDirectory(oldPluginPath);
+    OHOS::ForceRemoveDirectory(bundleRoot);
 }
 
 /**
@@ -17104,26 +17181,51 @@ HWTEST_F(BmsBundleInstallerTest, CleanBundleDirs_0100, Function | SmallTest | Le
 }
 
 /**
- * @tc.number: CopyDir_0100
- * @tc.name: test CopyDir
- * @tc.desc: test CopyDir of InstalldHostImpl
+ * @tc.number: CopyPluginDirWhenUpdate_0100
+ * @tc.name: test CopyPluginDirWhenUpdate
+ * @tc.desc: test CopyPluginDirWhenUpdate of InstalldHostImpl with invalid bundle
+ *           names and with a missing source plugin dir
  */
-HWTEST_F(BmsBundleInstallerTest, CopyDir_0100, Function | SmallTest | Level0)
+HWTEST_F(BmsBundleInstallerTest, CopyPluginDirWhenUpdate_0100, Function | SmallTest | Level0)
 {
     InstalldHostImpl impl;
-    std::string sourceDir = TEST_EMPTY_STRING;
-    std::string destinationDir = TEST_EMPTY_STRING;
-    ErrCode ret = impl.CopyDir(sourceDir, destinationDir, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
+    // empty bundleName is rejected by the installd-side guard
+    ErrCode ret = impl.CopyPluginDirWhenUpdate(TEST_EMPTY_STRING);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    sourceDir = TEST_ERROR_STRING;
-    ret = impl.CopyDir(sourceDir, destinationDir, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
+    // path traversal inside bundleName is rejected; no path is ever copied
+    ret = impl.CopyPluginDirWhenUpdate("../plugin");
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    sourceDir = BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR +
-                ServiceConstants::PLUGIN_FILE_PATH;
-    destinationDir = BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + ServiceConstants::BUNDLE_NEW_CODE_DIR +
-                     BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR + ServiceConstants::PLUGIN_FILE_PATH;
-    ret = impl.CopyDir(sourceDir, destinationDir, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
+    // valid bundleName and source plugin dir does not exist: skip with ERR_OK
+    ret = impl.CopyPluginDirWhenUpdate(PLUGIN_UT_BUNDLE_NAME);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CopyPluginDirWhenUpdate_0200
+ * @tc.name: test CopyPluginDirWhenUpdate copy failure
+ * @tc.desc: source plugin dir exists but the installd-constructed destination
+ *           cannot be created, so the copy fails
+ */
+HWTEST_F(BmsBundleInstallerTest, CopyPluginDirWhenUpdate_0200, Function | MediumTest | Level1)
+{
+    InstalldHostImpl impl;
+    std::string bundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        PLUGIN_UT_BUNDLE_NAME;
+    std::string oldPluginPath = bundleRoot + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::PLUGIN_FILE_PATH;
+    std::string newBundleRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + PLUGIN_UT_BUNDLE_NAME;
+
+    // a regular file at the destination bundle root makes the installd-side
+    // destination plugin dir creation fail
+    OHOS::ForceCreateDirectory(oldPluginPath);
+    SaveStringToFile(newBundleRoot, newBundleRoot);
+    ErrCode ret = impl.CopyPluginDirWhenUpdate(PLUGIN_UT_BUNDLE_NAME);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_COPY_DIR_FAILED);
+
+    (void)std::remove(newBundleRoot.c_str());
+    OHOS::ForceRemoveDirectory(oldPluginPath);
+    OHOS::ForceRemoveDirectory(bundleRoot);
 }
 
 /**
@@ -20213,20 +20315,6 @@ HWTEST_F(BmsBundleInstallerTest, RestoreconPath_0200, Function | SmallTest | Lev
     path = std::string(BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + ServiceConstants::LIBS;
     ret = impl.RestoreconPath(path, BUNDLE_NAME, BundleDirScene::RESTORECON_ARK_WEB_LIB_PATH);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RESTORECON_PATH_FAILED);
-}
-
-/**
- * @tc.number: CopyDir_0200
- * @tc.name: test CopyDir
- * @tc.desc: test CopyDir of InstalldHostImpl
- */
-HWTEST_F(BmsBundleInstallerTest, CopyDir_0200, Function | SmallTest | Level0)
-{
-    InstalldHostImpl impl;
-    auto ret = impl.CopyDir(TEST_STRING, TEST_STRING, TEST_EMPTY_STRING, BundleDirScene::COPY_PLUGIN_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    ret = impl.CopyDir(TEST_STRING, TEST_STRING, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
 /**

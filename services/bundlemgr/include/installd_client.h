@@ -446,8 +446,7 @@ public:
     ErrCode CleanBundleDirs(const std::vector<std::string> &dirs, bool keepParent,
         const std::string &bundleName, BundleDirScene scene);
 
-    ErrCode CopyDir(const std::string &sourceDir, const std::string &destinationDir, const std::string &bundleName,
-        BundleDirScene scene);
+    ErrCode CopyPluginDirWhenUpdate(const std::string &bundleName);
 
     ErrCode DeleteCertAndRemoveKey(const std::vector<std::string> &certPaths);
 

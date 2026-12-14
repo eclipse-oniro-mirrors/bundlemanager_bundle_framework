@@ -364,18 +364,19 @@ void FuzzClearDir(InstalldHost& host, FuzzedDataProvider& fdp)
     host.HandleClearDir(data, reply);
 }
 
-// CopyDir: ReadString(srcDir), ReadString(destDir), ReadString16(bundleName), ReadInt32(scene)
-void FuzzCopyDir(InstalldHost& host, FuzzedDataProvider& fdp)
+// CopyPluginDirWhenUpdate: ReadString16(bundleName)
+void FuzzCopyPluginDirWhenUpdate(InstalldHost& host, FuzzedDataProvider& fdp)
 {
     MessageParcel data;
     PrepareParcel<InstalldHost>(data);
     MessageParcel reply;
-    WriteStringField(data, fdp);          // srcDir
-    WriteStringField(data, fdp);          // destDir
     WriteString16Field(data, fdp); // bundleName
-    WriteInt32Field(data, fdp);                             // scene
     FinishParcel(data);
-    host.HandleCopyDir(data, reply);
+    // Consume the pre-written interface token the same way OnRemoteRequest
+    // does before dispatching, so the fuzzed bundleName aligns with the
+    // handler's first ReadString16 instead of being dead input.
+    (void)data.ReadInterfaceToken();
+    host.HandleCopyPluginDirWhenUpdate(data, reply);
 }
 
 // BackupSandboxDir: ReadInt32(userId), ReadString16(sandboxDir)
@@ -1237,7 +1238,7 @@ enum InstalldMethod {
     FUZZCLEANBUNDLEDATADIR,
     FUZZCLEANBUNDLEDIRS,
     FUZZCLEARDIR,
-    FUZZCOPYDIR,
+    FUZZCOPYPLUGINDIRWHENUPDATE,
     FUZZBACKUPSANDBOXDIR,
     FUZZRECOVERSANDBOXDIR,
     FUZZDELETESANDBOXDIR,
@@ -1338,7 +1339,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         case FUZZCLEANBUNDLEDATADIR: FuzzCleanBundleDataDir(installdHost, fdp);    break;
         case FUZZCLEANBUNDLEDIRS: FuzzCleanBundleDirs(installdHost, fdp);       break;
         case FUZZCLEARDIR: FuzzClearDir(installdHost, fdp);              break;
-        case FUZZCOPYDIR: FuzzCopyDir(installdHost, fdp);              break;
+        case FUZZCOPYPLUGINDIRWHENUPDATE: FuzzCopyPluginDirWhenUpdate(installdHost, fdp); break;
         case FUZZBACKUPSANDBOXDIR: FuzzBackupSandboxDir(installdHost, fdp); break;
         case FUZZRECOVERSANDBOXDIR: FuzzRecoverSandboxDir(installdHost, fdp); break;
         case FUZZDELETESANDBOXDIR: FuzzDeleteSandboxDir(installdHost, fdp); break;

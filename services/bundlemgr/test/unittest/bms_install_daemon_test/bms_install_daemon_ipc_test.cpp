@@ -1448,15 +1448,15 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_7300, Function | SmallTest |
 
 /**
  * @tc.number: InstalldProxyTest_7400
- * @tc.name: test Marshalling function of CopyDir
- * @tc.desc: 1. calling CopyDir of proxy
+ * @tc.name: test Marshalling function of CopyPluginDirWhenUpdate
+ * @tc.desc: 1. calling CopyPluginDirWhenUpdate of proxy
 */
 HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_7400, Function | SmallTest | Level0)
 {
     auto proxy = GetInstallProxy();
     EXPECT_NE(proxy, nullptr);
 
-    auto ret = proxy->CopyDir("", "", "", BundleDirScene::COPY_PLUGIN_DIR);
+    auto ret = proxy->CopyPluginDirWhenUpdate(TEST_BUNDLE_NAME);
     EXPECT_EQ(ret, ERR_OK);
 }
 

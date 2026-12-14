@@ -2259,16 +2259,25 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ResetBmsDBSecurity_0100, T
 }
 
 /**
- * @tc.number: BmsInstalldClientTest_CopyDir_0100
- * @tc.name: CopyDir
- * @tc.desc: Test whether CopyDir is called normally.
+ * @tc.number: BmsInstalldClientTest_CopyPluginDirWhenUpdate_0100
+ * @tc.name: CopyPluginDirWhenUpdate
+ * @tc.desc: Test whether CopyPluginDirWhenUpdate is called normally.
  */
-HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_CopyDir_0100, TestSize.Level1)
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_CopyPluginDirWhenUpdate_0100, TestSize.Level1)
 {
-    std::string srcDir = "/data/app/el1/bundle/public/com.example.source/";
-    std::string destDir = "/data/app/el1/bundle/public/com.example.destination/";
-    ErrCode result = installClient_->CopyDir(srcDir, destDir, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
+    ErrCode result = installClient_->CopyPluginDirWhenUpdate(BUNDLE_NAME);
     EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_GET_PROXY_ERROR);
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_CopyPluginDirWhenUpdate_0200
+ * @tc.name: CopyPluginDirWhenUpdate
+ * @tc.desc: Test client-side validation for empty bundleName.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_CopyPluginDirWhenUpdate_0200, TestSize.Level1)
+{
+    ErrCode result = installClient_->CopyPluginDirWhenUpdate("");
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
 /**

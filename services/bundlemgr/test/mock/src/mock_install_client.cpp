@@ -761,8 +761,7 @@ ErrCode InstalldClient::ResetBmsDBSecurity()
     return ERR_OK;
 }
 
-ErrCode InstalldClient::CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldClient::CopyPluginDirWhenUpdate(const std::string &bundleName)
 {
     return ERR_OK;
 }

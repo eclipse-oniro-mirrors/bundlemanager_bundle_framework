@@ -6527,25 +6527,6 @@ bool InstalldOperator::IsValidCertPath(const std::string& certPath)
         EndsWith(realPath, ServiceConstants::CER_SUFFIX);
 }
 
-bool InstalldOperator::IsValidPathByCopyDirScene(const std::string &sourceDir, const std::string &destinationDir,
-    const std::string &bundleName, const BundleDirScene &scene)
-{
-    if (!IsFileNameValid(sourceDir) || !IsFileNameValid(destinationDir)) {
-        LOG_E(BMS_TAG_INSTALLD, "invalid path exist ../ or \\..");
-        return false;
-    }
-    if (scene == BundleDirScene::COPY_PLUGIN_DIR) {
-        bool isValidSourceDir = StartsWith(sourceDir, Constants::BUNDLE_CODE_DIR) &&
-                                IsContainsBundleName(sourceDir, bundleName) &&
-                                IsContainsPathPart(sourceDir, ServiceConstants::PLUGIN_FILE_PATH);
-        bool isValidDestinationDir = StartsWith(destinationDir, Constants::BUNDLE_CODE_DIR) &&
-                                     IsContainsBundleName(destinationDir, bundleName) &&
-                                     IsContainsPathPart(destinationDir, ServiceConstants::PLUGIN_FILE_PATH);
-        return isValidSourceDir && isValidDestinationDir;
-    }
-    return false;
-}
-
 bool InstalldOperator::IsValidPathByClearDirScene(const std::string &dir, const BundleDirScene &scene)
 {
     if (!IsFileNameValid(dir)) {

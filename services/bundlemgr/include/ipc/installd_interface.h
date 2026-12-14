@@ -874,8 +874,15 @@ public:
         return ERR_OK;
     }
 
-    virtual ErrCode CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-        const std::string &bundleName, BundleDirScene scene)
+    /**
+     * @brief Copy the plugin directory of the specified bundle from its real code
+     *        path to the +new- staging code path when updating the bundle.
+     * @param bundleName Indicates the bundle name. The source and destination
+     *        paths are constructed inside installd, never sent over IPC.
+     * @return Returns ERR_OK if the plugin directory is copied successfully or
+     *         the source plugin directory does not exist; returns error code otherwise.
+     */
+    virtual ErrCode CopyPluginDirWhenUpdate(const std::string &bundleName)
     {
         return ERR_OK;
     }

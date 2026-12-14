@@ -1028,17 +1028,51 @@ HWTEST_F(BmsInstalldHostTest, HandleResetBmsDBSecurity_0100, Function | SmallTes
 }
 
 /**
- * @tc.number: HandleCopyDir_0100
- * @tc.name: test HandleCopyDir_0100
- * @tc.desc: 1.HandleCopyDir_0100 test
+ * @tc.number: InstalldHost_HandleCopyPluginDirWhenUpdate_0100
+ * @tc.name: test HandleCopyPluginDirWhenUpdate with valid parcel
+ * @tc.desc: 1.write bundleName into parcel
+ *           2.mock permission auto-passes, valid bundleName, source plugin dir
+ *             does not exist -> skip copy, reply ERR_OK
  */
-HWTEST_F(BmsInstalldHostTest, HandleCopyDir_0100, Function | SmallTest | Level1)
+HWTEST_F(BmsInstalldHostTest, InstalldHost_HandleCopyPluginDirWhenUpdate_0100, Function | SmallTest | Level1)
 {
-    InstalldHost installdHost;
+    InstalldHostImpl installdHost;
     MessageParcel data;
     MessageParcel reply;
-    bool res = installdHost.HandleCopyDir(data, reply);
+    std::string bundleName = "com.test.valid";
+
+    // The handler is invoked directly, so no interface token is written here:
+    // the first String16 it reads is the bundleName.
+    data.WriteString16(Str8ToStr16(bundleName));
+
+    bool res = installdHost.HandleCopyPluginDirWhenUpdate(data, reply);
     EXPECT_TRUE(res);
+    EXPECT_EQ(reply.ReadInt32(), static_cast<int32_t>(ERR_OK));
+}
+
+/**
+ * @tc.number: InstalldHost_HandleCopyPluginDirWhenUpdate_0200
+ * @tc.name: test HandleCopyPluginDirWhenUpdate with empty parcel
+ * @tc.desc: 1.empty parcel (no fields) -> reads defaults (bundleName="")
+ *           2.invalid bundleName -> reply code falls into the
+ *             ERR_APPEXECFWK_INSTALLD_PARAM_ERROR code range
+ */
+HWTEST_F(BmsInstalldHostTest, InstalldHost_HandleCopyPluginDirWhenUpdate_0200, Function | SmallTest | Level1)
+{
+    InstalldHostImpl installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandleCopyPluginDirWhenUpdate(data, reply);
+    EXPECT_TRUE(res);
+    // The reply code is packed by WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL:
+    // every installd error code reserves ERRNO_MAX_SIZE space for a residual thread
+    // errno (e.g. ENOENT left by the preceding test's stat()), so the written value
+    // may be ERR_APPEXECFWK_INSTALLD_PARAM_ERROR + errno. Match the code range
+    // instead of the bare value.
+    int32_t replyCode = reply.ReadInt32();
+    EXPECT_GE(replyCode, static_cast<int32_t>(ERR_APPEXECFWK_INSTALLD_PARAM_ERROR));
+    EXPECT_LT(replyCode,
+        static_cast<int32_t>(ERR_APPEXECFWK_INSTALLD_PARAM_ERROR + ERRNO_MAX_SIZE));
 }
 
 /**

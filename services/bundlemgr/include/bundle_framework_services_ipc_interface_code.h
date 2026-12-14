@@ -92,7 +92,7 @@ enum class InstalldInterfaceCode : uint32_t {
     //RENAME_FILE = 64,
     RESTORE_CON_BMSDB = 65,
     CLEAN_BUNDLE_DIRS = 66,
-    COPY_DIR = 67,
+    // COPY_DIR = 67,
     GET_SO_HASH = 68,
     GET_FILES_HASH = 69,
     ADD_CERT_AND_ENABLE_KEY = 70,
@@ -154,6 +154,7 @@ enum class InstalldInterfaceCode : uint32_t {
     PARSE_RECONCILE_CACHE = 148,
     QUERY_ALL_RECONCILE_CACHE = 149,
     BATCH_CREATE_RECONCILE_CACHE = 150,
+    COPY_PLUGIN_DIR_WHEN_UPDATE = 151,
 };
 
 } // namespace AppExecFwk
