@@ -65,6 +65,9 @@ const std::string EMPTY_STRING = "";
 const std::string TEST_STRING = "test.string";
 const std::string TEST_CPU_ABI = "arm64";
 constexpr uint32_t INSTALLS_UID = 3060;
+// The load callback always targets the singleton, so the instance under test never receives the
+// proxy; wait the minimum instead of the production timeout in proxy-unavailable cases.
+constexpr int32_t LOAD_SA_TIMEOUT_MS_FOR_TEST = 1;
 }  // namespace
 
 class BmsInstalldClientTest : public testing::Test {
@@ -93,6 +96,7 @@ void BmsInstalldClientTest::TearDownTestCase()
 void BmsInstalldClientTest::SetUp()
 {
     installClient_ = std::make_shared<InstalldClient>();
+    installClient_->loadSaTimeoutMs_ = LOAD_SA_TIMEOUT_MS_FOR_TEST;
 }
 
 void BmsInstalldClientTest::TearDown()
@@ -655,6 +659,19 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ResetInstalldProxy_0100, T
     installClient_->ResetInstalldProxy();
     EXPECT_EQ(installClient_->installdProxy_, nullptr);
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResetInstalldProxy_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_LoadSaTimeoutDefault_0100
+ * @tc.name: LoadSaTimeoutDefault
+ * @tc.desc: Test that the load sa timeout keeps the production default when not overridden.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_LoadSaTimeoutDefault_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_LoadSaTimeoutDefault_0100 start";
+    std::shared_ptr<InstalldClient> installdClient = std::make_shared<InstalldClient>();
+    EXPECT_EQ(installdClient->loadSaTimeoutMs_, 0);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_LoadSaTimeoutDefault_0100 end";
 }
 
 /**

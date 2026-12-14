@@ -22,6 +22,7 @@
 namespace OHOS {
 namespace AppExecFwk {
 static constexpr int32_t WAIT_TIME = 5;
+static constexpr int32_t MS_PER_MINUTE = 60 * 1000;
 using namespace OHOS::UserIam::UserAuth;
 MigrateDataUserAuthCallback::MigrateDataUserAuthCallback()
     : result_(ERR_BUNDLE_MANAGER_MIGRATE_DATA_USER_AUTHENTICATION_TIME_OUT)
@@ -46,8 +47,10 @@ int32_t MigrateDataUserAuthCallback::GetUserAuthResult()
     if (isComplete_.load()) {
         return result_.load();
     }
-    // timeout waiting for five minutes
-    if (future_.wait_for(std::chrono::minutes(WAIT_TIME)) == std::future_status::ready) {
+    // timeout waiting for WAIT_TIME minutes, unless overridden by waitTimeoutMs_
+    int32_t configuredTimeoutMs = waitTimeoutMs_.load();
+    int32_t waitTimeoutMs = configuredTimeoutMs > 0 ? configuredTimeoutMs : WAIT_TIME * MS_PER_MINUTE;
+    if (future_.wait_for(std::chrono::milliseconds(waitTimeoutMs)) == std::future_status::ready) {
         return future_.get();
     }
     return result_.load();
