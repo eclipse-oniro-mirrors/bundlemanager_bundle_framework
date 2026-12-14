@@ -477,8 +477,8 @@ HWTEST_F(BmsBundlePermissionFalseTest, BmsBundlePermissionFalseTest_2600, Functi
     AbilityInfo abilityInfo;
     abilityInfo.bundleName = ABILITY_NAME;
     HapModuleInfo hapModuleInfo;
-    bool ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    ErrCode ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
 }
 
 /**

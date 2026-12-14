@@ -1948,63 +1948,65 @@ ErrCode BundleMgrProxy::CheckBundleExistByDeveloperIdAndAssetGroup(
     return ret;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     APP_LOGD("begin to GetHapModuleInfo of %{public}s", abilityInfo.package.c_str());
     if (abilityInfo.bundleName.empty() || abilityInfo.package.empty()) {
         APP_LOGE("fail to GetHapModuleInfo due to params empty");
-        return false;
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
     }
 
     MessageParcel data;
     if (!data.WriteInterfaceToken(GetDescriptor())) {
         APP_LOGE("fail to GetHapModuleInfo due to write InterfaceToken fail");
-        return false;
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     if (!data.WriteParcelable(&abilityInfo)) {
         APP_LOGE("fail to GetHapModuleInfo due to write abilityInfo fail");
-        return false;
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
 
     MessageOption option(MessageOption::TF_SYNC | MessageOption::TF_IMAGE);
-    if (GetParcelInfoIntelligent<HapModuleInfo>(
-        BundleMgrInterfaceCode::GET_HAP_MODULE_INFO, data, hapModuleInfo, option)!= ERR_OK) {
+    ErrCode ret = GetParcelInfoIntelligent<HapModuleInfo>(
+        BundleMgrInterfaceCode::GET_HAP_MODULE_INFO, data, hapModuleInfo, option);
+    if (ret != ERR_OK) {
         APP_LOGE("fail to GetHapModuleInfo from server");
-        return false;
+        return ret;
     }
-    return true;
+    return ERR_OK;
 }
 
-bool BundleMgrProxy::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
+ErrCode BundleMgrProxy::GetHapModuleInfo(const AbilityInfo &abilityInfo, int32_t userId, HapModuleInfo &hapModuleInfo)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     APP_LOGD("begin to GetHapModuleInfo of %{public}s", abilityInfo.package.c_str());
     if (abilityInfo.bundleName.empty() || abilityInfo.package.empty()) {
         APP_LOGE("fail to GetHapModuleInfo due to params empty");
-        return false;
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
     }
 
     MessageParcel data;
     if (!data.WriteInterfaceToken(GetDescriptor())) {
         APP_LOGE("fail to GetHapModuleInfo due to write InterfaceToken fail");
-        return false;
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     if (!data.WriteParcelable(&abilityInfo)) {
         APP_LOGE("fail to GetHapModuleInfo due to write abilityInfo fail");
-        return false;
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     if (!data.WriteInt32(userId)) {
         APP_LOGE("fail to QueryAbilityInfo due to write want fail");
-        return false;
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
 
-    if (GetParcelInfoIntelligent<HapModuleInfo>(
-        BundleMgrInterfaceCode::GET_HAP_MODULE_INFO_WITH_USERID, data, hapModuleInfo)!= ERR_OK) {
+    ErrCode ret = GetParcelInfoIntelligent<HapModuleInfo>(
+        BundleMgrInterfaceCode::GET_HAP_MODULE_INFO_WITH_USERID, data, hapModuleInfo);
+    if (ret != ERR_OK) {
         APP_LOGE("fail to GetHapModuleInfo from server");
-        return false;
+        return ret;
     }
-    return true;
+    return ERR_OK;
 }
 
 ErrCode BundleMgrProxy::GetLaunchWantForBundle(const std::string &bundleName, Want &want, int32_t userId,

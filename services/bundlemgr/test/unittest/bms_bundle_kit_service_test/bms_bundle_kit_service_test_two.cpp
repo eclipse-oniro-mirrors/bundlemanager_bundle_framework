@@ -9784,7 +9784,7 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfoImpl_0100, Function | SmallTes
     HapModuleInfo hapModuleInfo;
     hapModuleInfo.package = MODULE_NAME_TEST;
     auto ret = hostImpl->GetHapModuleInfo(abilityInfo, DEFAULT_USERID, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**

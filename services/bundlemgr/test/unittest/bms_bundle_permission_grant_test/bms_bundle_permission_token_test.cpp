@@ -37,6 +37,10 @@ using namespace OHOS;
 using namespace OHOS::AppExecFwk;
 using namespace OHOS::Security;
 
+void SetVerifyCallingPermissionForTest(bool value);
+void SetIsBundleSelfCallingForTest(bool value);
+void ResetTestValues();
+
 namespace OHOS {
 namespace {
 const std::string BUNDLE_NAME = "bundlName";
@@ -183,11 +187,14 @@ HWTEST_F(BmsBundlePermissionTokenTest, BmsBundlePermissionTokenTest_0400, Functi
  */
 HWTEST_F(BmsBundlePermissionTokenTest, BmsBundlePermissionTokenTest_0500, Function | SmallTest | Level0)
 {
+    SetVerifyCallingPermissionForTest(false);
+    SetIsBundleSelfCallingForTest(false);
     AbilityInfo abilityInfo;
     abilityInfo.bundleName = ABILITY_NAME;
     HapModuleInfo hapModuleInfo;
-    bool ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    ErrCode ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    ResetTestValues();
 }
 
 /**

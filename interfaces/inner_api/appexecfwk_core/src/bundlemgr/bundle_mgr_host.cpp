@@ -2058,13 +2058,13 @@ ErrCode BundleMgrHost::HandleGetHapModuleInfo(MessageParcel &data, MessageParcel
     }
 
     HapModuleInfo info;
-    bool ret = GetHapModuleInfo(*abilityInfo, info);
-    if (ret) {
-        WRITE_PARCEL(reply.WriteInt32(ERR_OK));
-        return WriteParcelInfoIntelligent<HapModuleInfo>(info, reply);
+    ErrCode ret = GetHapModuleInfo(*abilityInfo, info);
+    WRITE_PARCEL(reply.WriteInt32(ret));
+    if (ret != ERR_OK) {
+        APP_LOGE("HandleGetHapModuleInfo failed due to %{public}d", ret);
+        return ERR_OK;
     }
-    WRITE_PARCEL(reply.WriteInt32(ERR_APPEXECFWK_PARCEL_ERROR));
-    return ERR_OK;
+    return WriteParcelInfoIntelligent<HapModuleInfo>(info, reply);
 }
 
 ErrCode BundleMgrHost::HandleGetHapModuleInfoWithUserId(MessageParcel &data, MessageParcel &reply)
@@ -2078,13 +2078,13 @@ ErrCode BundleMgrHost::HandleGetHapModuleInfoWithUserId(MessageParcel &data, Mes
 
     int32_t userId = data.ReadInt32();
     HapModuleInfo info;
-    bool ret = GetHapModuleInfo(*abilityInfo, userId, info);
-    if (ret) {
-        WRITE_PARCEL(reply.WriteInt32(ERR_OK));
-        return WriteParcelInfoIntelligent<HapModuleInfo>(info, reply);
+    ErrCode ret = GetHapModuleInfo(*abilityInfo, userId, info);
+    WRITE_PARCEL(reply.WriteInt32(ret));
+    if (ret != ERR_OK) {
+        APP_LOGE("HandleGetHapModuleInfoWithUserId failed due to %{public}d", ret);
+        return ERR_OK;
     }
-    WRITE_PARCEL(reply.WriteInt32(ERR_APPEXECFWK_PARCEL_ERROR));
-    return ERR_OK;
+    return WriteParcelInfoIntelligent<HapModuleInfo>(info, reply);
 }
 
 ErrCode BundleMgrHost::HandleGetLaunchWantForBundle(MessageParcel &data, MessageParcel &reply)

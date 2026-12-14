@@ -354,8 +354,8 @@ HWTEST_F(BmsBundleOtaUpdateTest, SUB_BMS_OTA_0002, Function | SmallTest | Level3
     abilityInfo.bundleName = bundleName;
     abilityInfo.package = MODULE_NAME1;
     HapModuleInfo hapModuleInfo;
-    ret = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_TRUE(ret);
+    ErrCode retHap = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_EQ(retHap, ERR_OK);
     EXPECT_EQ(hapModuleInfo.name, MODULE_NAME1);
     EXPECT_EQ(hapModuleInfo.process, PROCESS_BASIS);
 
@@ -365,8 +365,8 @@ HWTEST_F(BmsBundleOtaUpdateTest, SUB_BMS_OTA_0002, Function | SmallTest | Level3
 
     abilityInfo.bundleName = bundleName;
     abilityInfo.package = MODULE_NAME2;
-    ret = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_TRUE(ret);
+    retHap = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_EQ(retHap, ERR_OK);
     EXPECT_EQ(hapModuleInfo.name, MODULE_NAME2);
     EXPECT_EQ(hapModuleInfo.process, PROCESS_MODULEFIELD);
 

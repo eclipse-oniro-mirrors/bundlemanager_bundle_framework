@@ -153,13 +153,13 @@ ErrCode BundleMgrClientImpl::CreateBundleDataDirWithEl(int32_t userId, DataDirEl
     return bundleMgr_->CreateBundleDataDirWithEl(userId, dirEl);
 }
 
-bool BundleMgrClientImpl::GetHapModuleInfo(const std::string &bundleName, const std::string &hapName,
+ErrCode BundleMgrClientImpl::GetHapModuleInfo(const std::string &bundleName, const std::string &hapName,
     HapModuleInfo &hapModuleInfo)
 {
     ErrCode result = Connect();
     if (result != ERR_OK) {
         APP_LOGE("connect fail");
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
     AbilityInfo info;
@@ -168,7 +168,7 @@ bool BundleMgrClientImpl::GetHapModuleInfo(const std::string &bundleName, const 
     std::shared_lock<std::shared_mutex> lock(mutex_);
     if (bundleMgr_ == nullptr) {
         APP_LOGE("bundleMgr_ nullptr");
-        return false;
+        return ERR_APPEXECFWK_NULL_PTR;
     }
     return bundleMgr_->GetHapModuleInfo(info, hapModuleInfo);
 }

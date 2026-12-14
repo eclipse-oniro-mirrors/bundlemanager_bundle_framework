@@ -659,8 +659,8 @@ HWTEST_F(BmsBundleManagerTest2, BundleMgrHostImpl_1300, Function | MediumTest | 
     ErrCode retCode = hostImpl->GetAbilityLabel("", "", "", label);
     EXPECT_EQ(retCode, ERR_APPEXECFWK_SERVICE_NOT_READY);
 
-    retBool = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(retBool, false);
+    ErrCode retCodeHapModule = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_NE(retCodeHapModule, ERR_OK);
 
     retCode = hostImpl->GetLaunchWantForBundle("", want, USERID);
     EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
@@ -964,17 +964,17 @@ HWTEST_F(BmsBundleManagerTest2, BundleMgrHostImpl_2200, Function | MediumTest | 
     HapModuleInfo hapModuleInfo;
     abilityInfo.bundleName = "";
     abilityInfo.package = "";
-    bool ret = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    ErrCode ret = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_NE(ret, ERR_OK);
 
     abilityInfo.bundleName = TEST_BUNDLE_NAME;
     ret = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    EXPECT_NE(ret, ERR_OK);
 
     abilityInfo.bundleName = "";
     abilityInfo.package = "package";
     ret = hostImpl->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**
@@ -1675,9 +1675,9 @@ HWTEST_F(BmsBundleManagerTest2, GetMgrFalseByNoBundle_0002, Function | SmallTest
 {
     AbilityInfo abilityInfo;
     HapModuleInfo hapModuleInfo;
-    bool testRet = GetBundleDataMgr()->GetHapModuleInfo(
+    ErrCode testRet = GetBundleDataMgr()->GetHapModuleInfo(
         abilityInfo, hapModuleInfo, USERID);
-    EXPECT_EQ(testRet, false);
+    EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
 }
 
 /**

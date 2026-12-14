@@ -1865,9 +1865,9 @@ HWTEST_F(BmsBundleManagerTest, bundleInfosFalse_0016, Function | SmallTest | Lev
     AbilityInfo abilityInfo;
     HapModuleInfo hapModuleInfo;
     GetBundleDataMgr()->bundleInfos_.clear();
-    bool testRet = GetBundleDataMgr()->GetHapModuleInfo(
+    ErrCode testRet = GetBundleDataMgr()->GetHapModuleInfo(
         abilityInfo, hapModuleInfo, USERID);
-    EXPECT_EQ(testRet, false);
+    EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
     EXPECT_EQ(GetBundleDataMgr()->bundleInfos_.empty(), true);
 }
 

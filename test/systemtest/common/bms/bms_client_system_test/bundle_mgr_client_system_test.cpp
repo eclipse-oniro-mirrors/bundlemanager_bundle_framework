@@ -1950,7 +1950,7 @@ HWTEST_F(BundleMgrClientSystemTest, GetHapModuleInfo001, TestSize.Level1)
     HapModuleInfo info;
     std::string hapName = "sandboxTest";
     auto ret = bundleMgrClient.GetHapModuleInfo(BUNDLE_NAME, hapName, info);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 
     std::string uninstallMsg;
     UninstallBundle(BUNDLE_NAME, uninstallMsg);
@@ -2376,8 +2376,8 @@ HWTEST_F(BundleMgrClientSystemTest, BundleMgrClientImplIsNull_0400, Function | M
     EXPECT_NE(res1, ERR_OK);
 
     HapModuleInfo hapModuleInfo;
-    res = client.GetHapModuleInfo(BUNDLE_NAME, "", hapModuleInfo);
-    EXPECT_FALSE(res);
+    ErrCode resHap = client.GetHapModuleInfo(BUNDLE_NAME, "", hapModuleInfo);
+    EXPECT_NE(resHap, ERR_OK);
 
     std::string metadataName = BUNDLE_NAME;
     std::vector<std::string> profileInfos;

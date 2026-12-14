@@ -7543,30 +7543,30 @@ ErrCode BundleDataMgr::GetAbilityLabel(const std::string &bundleName, const std:
 #endif
 }
 
-bool BundleDataMgr::GetHapModuleInfo(
+ErrCode BundleDataMgr::GetHapModuleInfo(
     const AbilityInfo &abilityInfo, HapModuleInfo &hapModuleInfo, int32_t userId) const
 {
     std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
     int32_t requestUserId = GetUserId(userId);
     if (requestUserId == Constants::INVALID_USERID) {
-        return false;
+        return ERR_BUNDLE_MANAGER_INVALID_USER_ID;
     }
 
     if (bundleInfos_.empty()) {
         APP_LOGW("bundleInfos_ data is empty");
-        return false;
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
 
     APP_LOGD("GetHapModuleInfo bundleName: %{public}s", abilityInfo.bundleName.c_str());
     auto infoItem = bundleInfos_.find(abilityInfo.bundleName);
     if (infoItem == bundleInfos_.end()) {
-        return false;
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
 
     const InnerBundleInfo &innerBundleInfo = infoItem->second;
     if (innerBundleInfo.IsDisabled()) {
         APP_LOGW("app %{public}s is disabled", innerBundleInfo.GetBundleName().c_str());
-        return false;
+        return ERR_BUNDLE_MANAGER_BUNDLE_DISABLED;
     }
 
     int32_t responseUserId = innerBundleInfo.GetResponseUserId(requestUserId);
@@ -7576,7 +7576,7 @@ bool BundleDataMgr::GetHapModuleInfo(
     if (enableAppIndex == Constants::ALL_CLONE_APP_INDEX) {
         LOG_NOFUNC_W(BMS_TAG_QUERY, "car mode: maybe all apps are disabled, bundleName:%{public}s",
             abilityInfo.bundleName.c_str());
-        return false;
+        return ERR_BUNDLE_MANAGER_BUNDLE_DISABLED;
     }
     queryAppIndex = enableAppIndex;
     LOG_NOFUNC_D(BMS_TAG_QUERY, "car mode: use appIndex:%{public}d, bundleName:%{public}s",
@@ -7588,10 +7588,10 @@ bool BundleDataMgr::GetHapModuleInfo(
     if (!module) {
         APP_LOGW("can not find module %{public}s, bundleName:%{public}s", abilityInfo.package.c_str(),
             abilityInfo.bundleName.c_str());
-        return false;
+        return ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST;
     }
     hapModuleInfo = std::move(*module);
-    return true;
+    return ERR_OK;
 }
 
 ErrCode BundleDataMgr::GetLaunchWantForBundle(

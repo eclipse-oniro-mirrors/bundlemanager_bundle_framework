@@ -1618,8 +1618,8 @@ HWTEST_F(BmsBundleInstallerTest, ParseModuleJson_0100, Function | SmallTest | Le
         abilityInfo.bundleName = SYSTEMFIEID_NAME;
         abilityInfo.package = "module01";
         HapModuleInfo hapModuleInfo;
-        bool ret = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-        EXPECT_TRUE(ret);
+        ErrCode ret = dataMgr->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        EXPECT_EQ(ret, ERR_OK);
         EXPECT_EQ(hapModuleInfo.name, "module01");
         EXPECT_EQ(hapModuleInfo.description, "$string:description_application");
         EXPECT_EQ(hapModuleInfo.mainAbility, "MainAbility");

@@ -1087,10 +1087,10 @@ HWTEST_F(BmsSearchSystemTest, BMS_Search_3000, Function | MediumTest | Level1)
     abilityInfo.package = BASE_BUNDLE_NAME + ".h1";
     HapModuleInfo hapModuleInfo;
 
-    bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
     EXPECT_EQ(hapModuleInfo.name, "com.third.hiworld.example.h1");
     EXPECT_EQ(hapModuleInfo.moduleName, "com.third.hiworld.example.h1");
-    EXPECT_TRUE(queryResult);
+    EXPECT_EQ(queryResult, ERR_OK);
     TearDownTestCase();
     std::cout << "END BMS_Search_3000" << std::endl;
 }

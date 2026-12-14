@@ -4678,8 +4678,8 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfo_0100, Function | SmallTest | 
     abilityInfo.package = PACKAGE_NAME;
 
     HapModuleInfo hapModuleInfo;
-    bool ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_EQ(true, ret);
+    ErrCode ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_EQ(ERR_OK, ret);
     CheckModuleInfo(hapModuleInfo);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);
@@ -4700,8 +4700,8 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfo_0200, Function | SmallTest | 
     abilityInfo.package = PACKAGE_NAME;
 
     HapModuleInfo hapModuleInfo;
-    bool ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_EQ(false, ret);
+    ErrCode ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST, ret);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);
 }
@@ -4721,8 +4721,8 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfo_0300, Function | SmallTest | 
     abilityInfo.package = BUNDLE_NAME_DEMO;
 
     HapModuleInfo hapModuleInfo;
-    bool ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_EQ(false, ret);
+    ErrCode ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST, ret);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);
 }
@@ -4741,11 +4741,11 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfo_0400, Function | SmallTest | 
     abilityInfo.bundleName = BUNDLE_NAME_TEST;
     abilityInfo.package = PACKAGE_NAME;
     HapModuleInfo hapModuleInfo;
-    bool ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo, DEFAULT_USER_ID_TEST);
-    EXPECT_EQ(true, ret);
+    ErrCode ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo, DEFAULT_USER_ID_TEST);
+    EXPECT_EQ(ERR_OK, ret);
 
     ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo, NEW_USER_ID_TEST);
-    EXPECT_EQ(false, ret);
+    EXPECT_EQ(ERR_BUNDLE_MANAGER_INVALID_USER_ID, ret);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);
 }
@@ -4771,14 +4771,14 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfo_0500, Function | SmallTest | 
     abilityInfo3.package = "";
 
     HapModuleInfo hapModuleInfo;
-    bool ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo1, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    ErrCode ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo1, hapModuleInfo);
+    EXPECT_NE(ret, ERR_OK);
 
     ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo2, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 
     ret = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo3, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**
@@ -10347,7 +10347,7 @@ HWTEST_F(BmsBundleKitServiceTest, GetHapModuleInfoImpl_0100, Function | SmallTes
     auto hostImpl = std::make_unique<BundleMgrHostImpl>();
     ASSERT_NE(hostImpl, nullptr);
     auto ret = hostImpl->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**

@@ -636,9 +636,9 @@ public:
      * @param abilityInfo Indicates the ability.
      * @param userId Indicates the user ID.
      * @param hapModuleInfo Indicates the obtained HapModuleInfo object.
-     * @return Returns true if the HapModuleInfo is successfully obtained; returns false otherwise.
+     * @return Returns ERR_OK if the HapModuleInfo is successfully obtained; returns errCode otherwise.
      */
-    bool GetHapModuleInfo(const AbilityInfo &abilityInfo,
+    ErrCode GetHapModuleInfo(const AbilityInfo &abilityInfo,
         HapModuleInfo &hapModuleInfo, int32_t userId = Constants::UNSPECIFIED_USERID) const;
     /**
      * @brief Check whether the app is system app by it's UID.
