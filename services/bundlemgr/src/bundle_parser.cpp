@@ -40,7 +40,6 @@ constexpr int32_t MAX_RPCID_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 static constexpr const char* ROUTER_MAP = "routerMap";
 static constexpr const char* ROUTER_MAP_DATA = "data";
 static constexpr const char* ROUTER_ITEM_KEY_CUSTOM_DATA = "customData";
-static constexpr const uint16_t DATA_MAX_LENGTH = 4096;
 constexpr const char* NO_DISABLING_CONFIG_KEY = "residentProcessInExtremeMemory";
 constexpr const char* NO_DISABLING_KEY_BUNDLE_NAME = "bundleName";
 constexpr const char* INSTALL_LIST_KEY = "install_list";
@@ -125,6 +124,28 @@ bool IsValidDedupSha256(const std::string &sha256)
         }
     }
     return true;
+}
+
+// Fills routerItem.customData from the object's "customData" field when present and
+// within limits; over-deep or oversized values are dropped and the field stays empty.
+void FillRouterItemCustomData(const nlohmann::json &object, RouterItem &routerItem)
+{
+    if (object.find(ROUTER_ITEM_KEY_CUSTOM_DATA) == object.end()) {
+        return;
+    }
+    const nlohmann::json &customData = object.at(ROUTER_ITEM_KEY_CUSTOM_DATA);
+    // reject over-deep / oversized subtrees before the recursive dump(),
+    // otherwise a hostile profile could overflow the stack or exhaust memory
+    if (!BundleUtil::IsJsonNestedWithinDepth(customData)) {
+        APP_LOGE("customData in routerMap profile is nested deeper than %{public}u",
+            BundleUtil::JSON_MAX_NESTING_DEPTH);
+        return;
+    }
+    if (!BundleUtil::IsJsonDumpWithinLength(customData)) {
+        APP_LOGE("customData in routerMap profile is too long");
+        return;
+    }
+    routerItem.customData = customData.dump();
 }
 } // namespace
 
@@ -631,7 +652,7 @@ ErrCode BundleParser::ParseExtTypeConfig(
     return preBundleProfile.TransformJsonToExtensionTypeList(jsonBuf, extensionTypeList);
 }
 
-bool BundleParser::CheckRouterData(nlohmann::json data) const
+bool BundleParser::CheckRouterData(const nlohmann::json &data) const
 {
     if (data.find(ROUTER_MAP_DATA) == data.end()) {
         APP_LOGW("data is not existed");
@@ -641,7 +662,8 @@ bool BundleParser::CheckRouterData(nlohmann::json data) const
         APP_LOGW("data is not a json object");
         return false;
     }
-    for (nlohmann::json::iterator kt = data.at(ROUTER_MAP_DATA).begin(); kt != data.at(ROUTER_MAP_DATA).end(); ++kt) {
+    for (nlohmann::json::const_iterator kt = data.at(ROUTER_MAP_DATA).begin();
+        kt != data.at(ROUTER_MAP_DATA).end(); ++kt) {
         // check every value is string
         if (!kt.value().is_string()) {
             APP_LOGW("Error: Value in data object for key %{public}s must be a string", kt.key().c_str());
@@ -668,7 +690,9 @@ ErrCode BundleParser::ParseRouterArray(
         APP_LOGE("routerMap no exist");
         return ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
     }
-    nlohmann::json routerJson = jsonBuf.at(ROUTER_MAP);
+    // reference instead of copy: json copy construction recurses per nesting level,
+    // a deep-copy of a hostile routerMap overflows the stack
+    const nlohmann::json &routerJson = jsonBuf.at(ROUTER_MAP);
     if (!routerJson.is_array()) {
         APP_LOGE("json under routerMap is not a json array");
         return ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
@@ -684,13 +708,7 @@ ErrCode BundleParser::ParseRouterArray(
             continue;
         }
         from_json(object, routerItem);
-        if (object.find(ROUTER_ITEM_KEY_CUSTOM_DATA) != object.end()) {
-            if (object[ROUTER_ITEM_KEY_CUSTOM_DATA].dump().size() <= DATA_MAX_LENGTH) {
-                routerItem.customData = object[ROUTER_ITEM_KEY_CUSTOM_DATA].dump();
-            } else {
-                APP_LOGE("customData in routerMap profile is too long");
-            }
-        }
+        FillRouterItemCustomData(object, routerItem);
         routerArray.emplace_back(routerItem);
     }
     return ERR_OK;

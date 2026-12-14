@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_UTIL_H
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_UTIL_H
 
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -301,6 +302,34 @@ public:
     static bool StrToUint32(const std::string &str, uint32_t &value);
     static std::string ExtractStringFromJson(nlohmann::json &jsonObject, const std::string &key);
     static std::unordered_map<std::string, std::string> ParseMapFromJson(const std::string &jsonStr);
+    // json DOM copy/dump/destroy recurse per nesting level, so over-deep json can
+    // overflow the thread stack; these are the default caps for the checks below
+    static constexpr uint32_t JSON_MAX_NESTING_DEPTH = 1000;
+    static constexpr uint64_t JSON_MAX_DUMP_LENGTH = 4096;
+    /**
+     * @brief Check whether the json nesting depth is within maxDepth (root = 1).
+     *        Iterative (one explicit-stack frame per open container): the check
+     *        itself must not add another recursion over hostile input, and the
+     *        stack stays bounded by the nesting depth, not the node count.
+     * @param json Indicates the json value to check.
+     * @param maxDepth Indicates the max nesting depth allowed.
+     * @return Returns true if the nesting depth is within maxDepth; returns false otherwise.
+     */
+    static bool IsJsonNestedWithinDepth(const nlohmann::json &json,
+        uint32_t maxDepth = JSON_MAX_NESTING_DEPTH);
+    /**
+     * @brief Check whether the serialized length of the json is within maxLength.
+     *        dump() recurses per nesting level and re-escapes control characters
+     *        (each inflates to 6 bytes), so an iterative lower-bound pre-check
+     *        with a fixed internal nesting cap rejects oversized or over-deep
+     *        input before dump() runs; the exact length is verified after dump().
+     * @param json Indicates the json value to check.
+     * @param maxLength Indicates the max serialized length allowed.
+     * @return Returns true if the serialized length is within maxLength; returns
+     *         false otherwise.
+     */
+    static bool IsJsonDumpWithinLength(const nlohmann::json &json,
+        uint64_t maxLength = JSON_MAX_DUMP_LENGTH);
     static std::vector<std::string> FileTypeNormalize(const std::string &fileType);
     static std::string Sha256File(const std::string& filePath);
     static ErrCode GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias);

@@ -4947,6 +4947,168 @@ HWTEST_F(BmsBundleParserTest, BundleParser_1600, Function | MediumTest | Level1)
 }
 
 /**
+ * @tc.number: BundleParser_2700
+ * @tc.name: Test ParseRouterArray with valid customData
+ * @tc.desc: customData within depth and size limits must be kept
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_2700, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":{"k":"v"}}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_EQ(routerArray[0].name, "route");
+    EXPECT_EQ(routerArray[0].customData, R"({"k":"v"})");
+}
+
+/**
+ * @tc.number: BundleParser_2800
+ * @tc.name: Test ParseRouterArray with overlong customData
+ * @tc.desc: customData whose serialized size exceeds 4096 must be dropped
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_2800, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":")" +
+        std::string(5000, 'a') + R"("}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_TRUE(routerArray[0].customData.empty());
+}
+
+/**
+ * @tc.number: BundleParser_2900
+ * @tc.name: Test ParseRouterArray with over-deep customData
+ * @tc.desc: customData nested deeper than 1000 must be dropped without stack overflow
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_2900, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    std::string customData;
+    for (int i = 0; i < 1500; ++i) {
+        customData += "[";
+    }
+    customData += "1";
+    for (int i = 0; i < 1500; ++i) {
+        customData += "]";
+    }
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":)" +
+        customData + R"(}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_TRUE(routerArray[0].customData.empty());
+}
+
+/**
+ * @tc.number: BundleParser_3000
+ * @tc.name: Test ParseRouterArray with customData at the depth boundary
+ * @tc.desc: customData nesting up to 1000 levels is still accepted
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_3000, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    // 999 nested arrays put the leaf value at exactly level 1000 (root = level 1)
+    std::string customData;
+    for (int i = 0; i < 999; ++i) {
+        customData += "[";
+    }
+    customData += "1";
+    for (int i = 0; i < 999; ++i) {
+        customData += "]";
+    }
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":)" +
+        customData + R"(}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_EQ(routerArray[0].customData.size(), static_cast<size_t>(2 * 999 + 1));
+}
+
+/**
+ * @tc.number: BundleParser_3100
+ * @tc.name: Test ParseRouterArray with huge flat customData
+ * @tc.desc: a flat but oversized customData must be dropped before dump amplifies memory
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_3100, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    std::string customData = "[";
+    for (int i = 0; i < 4999; ++i) {
+        customData += "1,";
+    }
+    customData += "1]";
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":)" +
+        customData + R"(}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_TRUE(routerArray[0].customData.empty());
+}
+
+/**
+ * @tc.number: BundleParser_3200
+ * @tc.name: Test ParseRouterArray with escape-inflated customData
+ * @tc.desc: customData passing the depth/size pre-check but exceeding the exact
+ *           dump() limit after escape inflation must be dropped by the exact check
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_3200, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    // 700 control chars: 700 bytes in DOM (size pre-check bound 702 passes), but
+    // dump() re-escapes every control char as "\u0001" -> 4202 chars > 4096
+    std::string escaped;
+    for (int i = 0; i < 700; ++i) {
+        escaped += "\\u0001";
+    }
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":")" +
+        escaped + R"("}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_EQ(routerArray[0].name, "route");
+    EXPECT_TRUE(routerArray[0].customData.empty());
+}
+
+/**
+ * @tc.number: BundleParser_3300
+ * @tc.name: Test ParseRouterArray with escape-inflated customData within the limit
+ * @tc.desc: the escape-inflated dump still inside the exact limit must be kept
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_3300, Function | MediumTest | Level1)
+{
+    BundleParser bundleParser;
+
+    // 682 control chars -> dump size = 682 * 6 + 2 = 4094 <= 4096, must be kept
+    std::string escaped;
+    for (int i = 0; i < 682; ++i) {
+        escaped += "\\u0001";
+    }
+    std::string jsonString = R"({"routerMap":[{"name":"route","customData":")" +
+        escaped + R"("}]})";
+    std::vector<RouterItem> routerArray;
+    ErrCode ret = bundleParser.ParseRouterArray(jsonString, routerArray);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(routerArray.size(), static_cast<size_t>(1));
+    EXPECT_EQ(routerArray[0].customData.size(), static_cast<size_t>(4094));
+    EXPECT_FALSE(routerArray[0].customData.empty());
+}
+
+/**
  * @tc.number: BundleParser_1700
  * @tc.name: Test ParseNoDisablingList
  * @tc.desc: test the interface of BundleParser

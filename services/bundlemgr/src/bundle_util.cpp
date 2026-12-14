@@ -23,8 +23,10 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <stack>
 #include <sys/sendfile.h>
 #include <sys/statfs.h>
+#include <utility>
 #include <vector>
 
 #include "app_log_tag_wrapper.h"
@@ -63,6 +65,76 @@ const std::string::size_type EXPECT_SPLIT_SIZE = 2;
 constexpr int64_t HALF_GB = 1024 * 1024 * 512; // 0.5GB
 constexpr int8_t SPACE_NEED_DOUBLE = 2;
 static std::string g_deviceUdid;
+// lower-bound size contribution of each construct in a json dump() output, used
+// by the customData pre-check: brackets, separators, quotes and scalar placeholders
+constexpr uint64_t DUMP_BRACKETS_SIZE = 2;       // '['...']' / '{'...'}'
+constexpr uint64_t DUMP_SEPARATOR_SIZE = 1;      // ',' between elements
+constexpr uint64_t DUMP_QUOTES_SIZE = 2;         // '"'...'"'
+constexpr uint64_t DUMP_KEY_DECORATION_SIZE = 3; // '"' + key + '"' + ':'
+constexpr uint64_t DUMP_MIN_SCALAR_SIZE = 1;     // number/bool/null placeholder
+
+// Pushes every child of a container node onto the pending-nodes stack and adds
+// the container's own lower-bound dump contribution to minDumpSize. Returns
+// false when the lower bound already exceeds maxLength (the exact check would
+// reject as well).
+bool ProcessContainerNode(const nlohmann::json &node, uint32_t depth, uint64_t &minDumpSize,
+    uint64_t maxLength, std::stack<std::pair<const nlohmann::json *, uint32_t>> &nodes)
+{
+    minDumpSize += DUMP_BRACKETS_SIZE; // '['...']' / '{'...'}'
+    bool firstChild = true;
+    for (auto it = node.begin(); it != node.end(); ++it, firstChild = false) {
+        if (!firstChild) {
+            minDumpSize += DUMP_SEPARATOR_SIZE; // ',' between elements
+        }
+        if (node.is_object()) {
+            minDumpSize += it.key().size() + DUMP_KEY_DECORATION_SIZE; // '"' + key + '"' + ':'
+        }
+        nodes.push(std::make_pair(&(*it), depth + 1));
+        if (minDumpSize > maxLength) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Iteratively checks the nesting depth and the lower bound of the serialized
+// size. Must stay non-recursive (explicit stack): json DOM copy/dump/destroy
+// are all recursive, so the check itself may not add another recursion over
+// hostile input. Returns true only when depth is within maxDepth and the
+// serialized form cannot exceed maxLength.
+bool IsJsonWithinDepthAndSizeLimit(const nlohmann::json &json, uint32_t maxDepth, uint64_t maxLength)
+{
+    // node under inspection + its nesting depth (root = 1)
+    std::stack<std::pair<const nlohmann::json *, uint32_t>> nodes;
+    nodes.push(std::make_pair(&json, 1));
+    // lower bound of the dump() output: never larger than the real serialized
+    // size, so exceeding maxLength here proves the exact check would reject too
+    uint64_t minDumpSize = 0;
+    while (!nodes.empty()) {
+        const nlohmann::json *node = nodes.top().first;
+        uint32_t depth = nodes.top().second;
+        nodes.pop();
+        if (depth > maxDepth) {
+            return false;
+        }
+        if (node->is_object() || node->is_array()) {
+            if (!ProcessContainerNode(*node, depth, minDumpSize, maxLength, nodes)) {
+                return false;
+            }
+            continue;
+        }
+        if (node->is_string()) {
+            minDumpSize += node->get_ref<const std::string &>().size() + DUMP_QUOTES_SIZE; // quotes
+        } else {
+            minDumpSize += DUMP_MIN_SCALAR_SIZE; // number/bool/null dump to at least one character
+        }
+        if (minDumpSize > maxLength) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // hmdfs and sharefs config
 constexpr const char* BUNDLE_ID_FILE = "appid";
 // single max hap size
@@ -1595,11 +1667,56 @@ std::unordered_map<std::string, std::string> BundleUtil::ParseMapFromJson(const 
     return result;
 }
 
+bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
+{
+    // the root itself sits at depth 1
+    if (maxDepth == 0) {
+        return false;
+    }
+    if (!json.is_object() && !json.is_array()) {
+        return true;
+    }
+    // one frame per open container (depth + cursor): the explicit stack stays
+    // bounded by the nesting depth instead of the total node count, so
+    // wide-but-flat hostile input cannot grow it unboundedly
+    struct DepthFrame {
+        uint32_t depth;
+        nlohmann::json::const_iterator it;
+        nlohmann::json::const_iterator end;
+    };
+    std::stack<DepthFrame> frames;
+    frames.push({1, json.begin(), json.end()});
+    while (!frames.empty()) {
+        DepthFrame &frame = frames.top();
+        if (frame.it == frame.end) {
+            frames.pop();
+            continue;
+        }
+        const nlohmann::json &child = *frame.it;
+        ++frame.it;
+        // every child sits one level below its parent, even a scalar leaf
+        if (frame.depth + 1 > maxDepth) {
+            return false;
+        }
+        if (child.is_object() || child.is_array()) {
+            frames.push({frame.depth + 1, child.begin(), child.end()});
+        }
+    }
+    return true;
+}
+
+bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
+{
+    if (!IsJsonWithinDepthAndSizeLimit(json, JSON_MAX_NESTING_DEPTH, maxLength)) {
+        return false;
+    }
+    return json.dump().size() <= maxLength;
+}
+
 void BundleUtil::SetBit(const uint8_t pos, uint8_t &num)
 {
     num |= (1U << pos);
 }
-
 void BundleUtil::ResetBit(const uint8_t pos, uint8_t &num)
 {
     num &= ~(1U << pos);
