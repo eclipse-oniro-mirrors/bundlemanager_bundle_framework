@@ -150,7 +150,8 @@ void InstallGrantedBrowser(const std::shared_ptr<BundleDataMgr> &dataMgr, const 
 // return value of the corresponding db method (default true), and an in-memory store keyed by userId
 // backs the Get/Set/Delete info calls so preset slots (EDC -userId / INITIAL_USER_ID -1) can be
 // pre-populated by a test. Toggling a flag to false forces the matching branch in
-// Set/Reset/HandleUninstall to take its failure arm.
+// Set/Reset/HandleUninstall to take its failure arm. Like the real rdb, GetDefaultApplicationInfos
+// reports a user without any record as false; use PutEmptySlot for a record without default apps.
 class FakeDefaultAppDb : public IDefaultAppDb {
 public:
     bool getInfosRet = true;
@@ -159,7 +160,13 @@ public:
     bool setInfoRet = true;
     bool deleteInfosRet = true;
     bool deleteInfoRet = true;
-    int32_t getInfoCallCount = 0;
+
+    struct GetInfoCall {
+        int32_t userId;
+        std::string type;
+        int32_t writesBefore;
+    };
+    std::vector<GetInfoCall> getInfoCalls;
 
     // Pre-populate a slot exactly as a real rdb would store it.
     void Put(int32_t userId, const std::string& type, const Element& element)
@@ -167,6 +174,8 @@ public:
         store_[userId][type] = element;
     }
 
+    // Pre-populate a record that holds no default apps, as the real rdb keeps after its last type
+    // is removed.
     void PutEmptySlot(int32_t userId)
     {
         store_.try_emplace(userId);
@@ -187,7 +196,7 @@ public:
 
     bool GetDefaultApplicationInfo(int32_t userId, const std::string& type, Element& element) override
     {
-        ++getInfoCallCount;
+        getInfoCalls.push_back({ userId, type, setInfosCallCount });
         if (!getInfoRet) {
             return false;
         }
@@ -208,6 +217,7 @@ public:
         if (!setInfosRet) {
             return false;
         }
+        ++setInfosCallCount;
         store_[userId] = infos;
         return true;
     }
@@ -247,7 +257,18 @@ public:
 
 private:
     std::map<int32_t, std::map<std::string, Element>> store_;
+    int32_t setInfosCallCount = 0;
 };
+
+bool QueriedAfterWrite(const FakeDefaultAppDb& fakeDb, int32_t userId, const std::string& type)
+{
+    for (const auto& call : fakeDb.getInfoCalls) {
+        if (call.userId == userId && call.type == type && call.writesBefore > 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 class RaceGateDb : public FakeDefaultAppDb {
 public:
@@ -3148,8 +3169,8 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0120, Func
 /**
  * @tc.number: SetDefaultApplicationRestoreData_0130
  * @tc.name: a valid browser element is written back
- * @tc.desc: the slot is empty before the restore; the element is written back and the restore reads
- *           the current state of the restored type once for the change check.
+ * @tc.desc: the user has no record before the restore; the element is written back, then the
+ *           current state of the restored type is queried for the change check.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0130, Function | SmallTest | Level1)
 {
@@ -3173,7 +3194,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0130, Func
     infos[BROWSER] = element;
     auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
     EXPECT_EQ(ret, ERR_OK);
-    EXPECT_EQ(fakeDb->getInfoCallCount, 1);
+    EXPECT_TRUE(QueriedAfterWrite(*fakeDb, BROWSER_USER_ID, BROWSER));
     Element got;
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
     EXPECT_EQ(got.bundleName, BUNDLE_NAME);
@@ -3335,7 +3356,8 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0170, Func
  * @tc.number: SetDefaultApplicationRestoreData_0180
  * @tc.name: keys that cannot be normalized are skipped
  * @tc.desc: a backup key is untrusted input; a key Normalize rejects, a wildcard mime type and an
- *           oversized key must all be dropped before the element validity check.
+ *           oversized key must all be dropped before the element validity check, so nothing is
+ *           written and the user still has no record afterwards.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0180, Function | SmallTest | Level1)
 {
@@ -3356,8 +3378,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0180, Func
     auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
     EXPECT_EQ(ret, ERR_OK);
     std::map<std::string, Element> allInfos;
-    EXPECT_TRUE(fakeDb->GetDefaultApplicationInfos(BROWSER_USER_ID, allInfos));
-    EXPECT_TRUE(allInfos.empty());
+    EXPECT_FALSE(fakeDb->GetDefaultApplicationInfos(BROWSER_USER_ID, allInfos));
 }
 
 /**
@@ -3400,7 +3421,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0190, Func
  * @tc.number: SetDefaultApplicationRestoreData_0200
  * @tc.name: restoring a value identical to the current one keeps the slot unchanged
  * @tc.desc: the slot already holds the same BROWSER element as the backup; the restore succeeds,
- *           the current state of the restored type is read once for the change check, and the slot
+ *           the current state of the restored type is queried for the change check, and the slot
  *           content stays the same.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0200, Function | SmallTest | Level1)
@@ -3429,7 +3450,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0200, Func
     infos[BROWSER] = current;
     auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
     EXPECT_EQ(ret, ERR_OK);
-    EXPECT_EQ(fakeDb->getInfoCallCount, 1);
+    EXPECT_TRUE(QueriedAfterWrite(*fakeDb, BROWSER_USER_ID, BROWSER));
     std::map<std::string, Element> allInfos;
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfos(BROWSER_USER_ID, allInfos));
     ASSERT_EQ(allInfos.size(), static_cast<size_t>(1));
