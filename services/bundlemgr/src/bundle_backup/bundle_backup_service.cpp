@@ -333,8 +333,6 @@ ErrCode BundleBackupService::RestoreDefaultApps(int32_t activeUserId, const nloh
                 APP_LOGW("skip invalid default app element for type %{public}s", infoItem.key().c_str());
                 continue;
             }
-            // The backup key is the authoritative type.
-            element.type = infoItem.key();
             infos[infoItem.key()] = element;
         }
         ErrCode ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(activeUserId, infos);
