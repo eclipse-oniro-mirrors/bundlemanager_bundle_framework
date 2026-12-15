@@ -71,12 +71,12 @@ std::string UserRecordKeyHelper::MakeUserRecordKey(int32_t userId, const std::st
 {
     // Foolproof: a non-positive userId (Constants::INVALID_USERID and other
     // negatives, plus DEFAULT_USERID(0) - the 0 user is outside the isolate domain
-    // and always keeps the shared layout, FR-24 0-user exemption) or an illegal
+    // and always keeps the shared layout) or an illegal
     // bundleName must never produce a routable key - the empty string marks
     // "cannot build". The read side (IsUserRecordKey/ParseUserRecordKey) stays
     // lenient for "u0+..." shapes so a corrupt/historical row is still classified
     // as a user-record row instead of being misread as a bare shared name; the
-    // loader's containment guard then skips it (two-level posture, design 2.2(2)).
+    // loader's containment guard then skips it (two-level posture).
     if (userId <= 0 || !IsValidBundleNameSegment(bundleName)) {
         return "";
     }

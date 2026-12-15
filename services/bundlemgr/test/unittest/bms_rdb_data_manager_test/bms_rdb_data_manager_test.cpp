@@ -297,8 +297,8 @@ HWTEST_F(BmsRdbDataManagerTest, BundleDataStorageRdb_0300, Function | SmallTest 
 
 /**
  * @tc.number: BundleDataStorageRdb_0400
- * @tc.name: ResetKvStore
- * @tc.desc: 1.ResetKvStore
+ * @tc.name: SaveStorageBundleInfo
+ * @tc.desc: 1.saving a nameless record (empty storage key) is rejected
  * @tc.require: issueI56W8B
  */
 HWTEST_F(BmsRdbDataManagerTest, BundleDataStorageRdb_0400, Function | SmallTest | Level1)
@@ -307,7 +307,7 @@ HWTEST_F(BmsRdbDataManagerTest, BundleDataStorageRdb_0400, Function | SmallTest 
     ASSERT_NE(dataStorage, nullptr);
     InnerBundleInfo innerBundleInfo;
     bool ret = dataStorage->SaveStorageBundleInfo(innerBundleInfo);
-    EXPECT_TRUE(ret);
+    EXPECT_FALSE(ret);
 }
 
 /**
@@ -321,6 +321,11 @@ HWTEST_F(BmsRdbDataManagerTest, SaveStorageBundleInfo_0100, Function | SmallTest
     std::shared_ptr<BundleDataStorageRdb> dataStorage = std::make_shared<BundleDataStorageRdb>();
     ASSERT_NE(dataStorage, nullptr);
     InnerBundleInfo innerBundleInfo;
+    // A valid bundleName is required: the storage rejects records deriving an
+    // empty key, so the valid-path checks below need a name to be meaningful.
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = TEST_BUNDLE_NAME;
+    innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
     bool ret = dataStorage->SaveStorageBundleInfo(innerBundleInfo);
     EXPECT_TRUE(ret);
 
@@ -338,7 +343,7 @@ HWTEST_F(BmsRdbDataManagerTest, SaveStorageBundleInfo_0100, Function | SmallTest
 /**
  * @tc.number: BundleDataStorageRdb_0500
  * @tc.name: DeleteStorageBundleInfo
- * @tc.desc: 1.DeleteStorageBundleInfo
+ * @tc.desc: 1.deleting a nameless record (empty storage key) is rejected
  * @tc.require: issueI56W8B
  */
 HWTEST_F(BmsRdbDataManagerTest, BundleDataStorageRdb_0500, Function | SmallTest | Level1)
@@ -347,7 +352,7 @@ HWTEST_F(BmsRdbDataManagerTest, BundleDataStorageRdb_0500, Function | SmallTest 
     ASSERT_NE(dataStorage, nullptr);
     InnerBundleInfo innerBundleInfo;
     bool ret = dataStorage->DeleteStorageBundleInfo(innerBundleInfo);
-    EXPECT_TRUE(ret);
+    EXPECT_FALSE(ret);
 }
 
 /**

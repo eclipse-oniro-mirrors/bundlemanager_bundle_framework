@@ -1744,6 +1744,13 @@ HWTEST_F(BmsIndependentSkillsInstallerTest, IndependentSkillsInstaller_ProcessIn
     auto installer_ = std::make_shared<IndependentSkillsInstaller>();
     installer_->dataMgr_ = dataMgr_;
     InnerBundleInfo bundleInfo;
+    // The storage layer rejects records deriving an empty key, so the synthetic
+    // info must carry the name it is registered under (map key == info name).
+    // Note: SetBaseApplicationInfo replaces the whole ApplicationInfo (including
+    // bundleType), so the SKILL type must be set after it.
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = "testbundleName";
+    bundleInfo.SetBaseApplicationInfo(applicationInfo);
     bundleInfo.SetApplicationBundleType(BundleType::SKILL);
     installer_->dataMgr_->bundleInfos_["testbundleName"] = bundleInfo;
 

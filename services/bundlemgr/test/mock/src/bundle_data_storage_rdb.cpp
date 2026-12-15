@@ -16,12 +16,29 @@
 #include "bundle_data_storage_rdb.h"
 
 #include "app_log_wrapper.h"
+#include "bundle_constants.h"
 #include "bundle_exception_handler.h"
 #include "bundle_sandbox_app_helper.h"
+#include "user_record_key_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
 static std::map<std::string, InnerBundleInfo> INNER_BUNDLE_INFOS;
+
+namespace {
+// Mirrors the user-record branch of GetStorageKey (bundle_data_storage_rdb.cpp): owner-user
+// records are keyed u<userId>+<name> so same-name records of different owners do not
+// collapse in the in-memory map. The dual-mode branch is deliberately NOT mirrored here:
+// existing dual-mode tests rely on the long-standing plain-bundleName keying of this mock.
+std::string GetMockStorageKey(const InnerBundleInfo &innerBundleInfo)
+{
+    if (innerBundleInfo.GetRecordUserId() != Constants::INVALID_USERID) {
+        return UserRecordKeyHelper::MakeUserRecordKey(
+            innerBundleInfo.GetRecordUserId(), innerBundleInfo.GetBundleName());
+    }
+    return innerBundleInfo.GetBundleName();
+}
+}  // namespace
 
 BundleDataStorageRdb::BundleDataStorageRdb()
 {
@@ -53,19 +70,21 @@ bool BundleDataStorageRdb::ReplaceInstalledIdentity(const std::string &key, cons
 
 bool BundleDataStorageRdb::SaveStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
-    INNER_BUNDLE_INFOS[innerBundleInfo.GetBundleName()] = innerBundleInfo;
+    // Master behavior kept: the mock accepts nameless records (the real storage
+    // rejects the empty key); legacy fixtures rely on the permissive save.
+    INNER_BUNDLE_INFOS[GetMockStorageKey(innerBundleInfo)] = innerBundleInfo;
     return true;
 }
 
 ErrCode BundleDataStorageRdb::SaveStorageBundleInfoWithCode(const InnerBundleInfo &innerBundleInfo)
 {
-    INNER_BUNDLE_INFOS[innerBundleInfo.GetBundleName()] = innerBundleInfo;
+    INNER_BUNDLE_INFOS[GetMockStorageKey(innerBundleInfo)] = innerBundleInfo;
     return ERR_OK;
 }
 
 bool BundleDataStorageRdb::DeleteStorageBundleInfo(const InnerBundleInfo &innerBundleInfo)
 {
-    auto ret = INNER_BUNDLE_INFOS.erase(innerBundleInfo.GetBundleName());
+    auto ret = INNER_BUNDLE_INFOS.erase(GetMockStorageKey(innerBundleInfo));
     if (ret == 0) {
         return false;
     }

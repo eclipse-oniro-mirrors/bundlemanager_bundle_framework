@@ -52,6 +52,7 @@
 #include "bundle_parser.h"
 #include "bundle_permission_mgr.h"
 #include "bundle_status_callback_death_recipient.h"
+#include "user_record_key_helper.h"
 #ifdef BMS_ENABLE_CLONE_FOR_ACCOUNT
 #include "clone/clone_for_account_util.h"
 #endif
@@ -275,21 +276,22 @@ bool BundleDataMgr::LoadDataFromPersistentStorage()
     // Judge whether bundleState json db exists.
     // If it does not exist, create it and return the judgment result.
     bool bundleStateDbExist = bundleStateStorage_->HasBundleUserInfoJsonDb();
-    if (!dataStorage_->LoadAllData(bundleInfos_)) {
+    // === USER_ISOLATE: load into a staging map first so the split below can route
+    // user-record keys into the isolate layer while every other key keeps the
+    // historical shared-layer placement (KEY values are preserved verbatim, keeping
+    // same-name records of different layers/users from collapsing). ===
+    std::map<std::string, InnerBundleInfo> loadedData;
+    if (!dataStorage_->LoadAllData(loadedData)) {
         APP_LOGW("LoadAllData failed");
         return false;
     }
 
-    if (bundleInfos_.empty()) {
+    if (loadedData.empty()) {
         APP_LOGW("persistent data is empty");
         return false;
     }
 
-    for (const auto &item : bundleInfos_) {
-        std::lock_guard<std::mutex> stateLock(stateMutex_);
-        installStates_.emplace(item.first, InstallState::INSTALL_SUCCESS);
-        AddAppHspBundleName(item.second.GetApplicationBundleType(), item.first);
-    }
+    SplitLoadedDataNoLock(loadedData);
 
     // Restore uid and gid before dual mode classification
     RestoreUidAndGid();
@@ -318,6 +320,92 @@ bool BundleDataMgr::LoadDataFromPersistentStorage()
     return true;
 }
 
+void BundleDataMgr::SplitLoadedDataNoLock(std::map<std::string, InnerBundleInfo> &loadedData)
+{
+    for (auto &item : loadedData) {
+        const std::string &key = item.first;
+        // An empty key is not a record identity (the save/delete paths
+        // reject it - only a hand-planted corrupted row can carry it); skip it
+        // like the parse-fail user-record rows, routed into no layer.
+        if (key.empty()) {
+            APP_LOGW("empty storage key skipped on load");
+            continue;
+        }
+        if (!UserRecordKeyHelper::IsUserRecordKey(key)) {
+            // Key-wins mirror (the u-key branch below normalizes the identity to the key's
+            // user): a bare-name row with a residual recordUserId (a state the save
+            // path cannot produce, only a corrupted row can) belongs to the shared
+            // layer, so the in-memory copy is normalized too — without this the
+            // residual identity would re-derive a u<userId>+ storage key at the next
+            // direct save and fork a second row (breaking the device-wide same-name mutex).
+            if (item.second.GetRecordUserId() != Constants::INVALID_USERID) {
+                APP_LOGW("recordUserId %{public}d diverges from its bare-name key, the key wins, "
+                    "key:%{public}s", item.second.GetRecordUserId(), key.c_str());
+                item.second.SetRecordUserId(Constants::INVALID_USERID);
+            }
+            BundleType type = item.second.GetApplicationBundleType();
+            {
+                std::lock_guard<std::mutex> stateLock(stateMutex_);
+                installStates_.emplace(key, InstallState::INSTALL_SUCCESS);
+            }
+            bundleInfos_[key] = std::move(item.second);
+            AddAppHspBundleName(type, key);
+            continue;
+        }
+        // Shape hit but strict-parse failure (e.g. a corrupt u100+x row): defensive
+        // skip — routed into no layer, registered in no install state, never deleted
+        // (the DB row stays for forensics; the storage self-heal is exempted from
+        // user-record keys, so nothing rewrites it either).
+        int32_t keyUserId = Constants::INVALID_USERID;
+        std::string keyBundleName;
+        if (!UserRecordKeyHelper::ParseUserRecordKey(key, keyUserId, keyBundleName)) {
+            APP_LOGW("invalid user-record key skipped on load, key:%{public}s", key.c_str());
+            continue;
+        }
+        // Two-level posture: the shape level
+        // above stays lenient ("u0+..." still parses, fail-safe diagnosis), but the
+        // layer containment level rejects a non-positive owner - the 0 user is
+        // outside the isolate domain, and a contained u0 record would be a
+        // permanent orphan: every identity derivation (install-state key, storage
+        // key, effective name) fails closed on the unbuildable key, so it could
+        // never be uninstalled or deleted, and it would trip the same-name mutex
+        // for every user. Skipped like a parse failure: no layer, no install
+        // state, the DB row stays for forensics.
+        if (keyUserId <= 0) {
+            APP_LOGW("user-record key with non-positive owner skipped on load, key:%{public}s",
+                key.c_str());
+            continue;
+        }
+        // The key is the record identity: a record whose bundleName diverges from
+        // the key's name segment (a state the save path cannot produce, only a
+        // corrupted row can) is skipped like a parse failure — routed into no layer,
+        // registered in no install state, the DB row stays for forensics.
+        if (item.second.GetBundleName() != keyBundleName) {
+            APP_LOGW("bundleName %{public}s diverges from its key name segment, skipped on load,"
+                " key:%{public}s", item.second.GetBundleName().c_str(), key.c_str());
+            continue;
+        }
+        // The key is the record identity; a divergent recordUserId (a state the
+        // save path cannot produce, only a corrupted row can) is normalized to the
+        // key's user so the loaded record never carries a stale owner.
+        if (item.second.GetRecordUserId() != keyUserId) {
+            APP_LOGW("recordUserId %{public}d diverges from its key, the key wins, key:%{public}s",
+                item.second.GetRecordUserId(), key.c_str());
+            item.second.SetRecordUserId(keyUserId);
+        }
+        BundleType type = item.second.GetApplicationBundleType();
+        {
+            std::lock_guard<std::mutex> stateLock(stateMutex_);
+            installStates_.emplace(key, InstallState::INSTALL_SUCCESS);
+        }
+        userBundleInfos_[keyUserId][keyBundleName] = std::move(item.second);
+        // The app-service HSP name set is a bare-bundleName set (its entries are looked
+        // up against bundleInfos_ and erased by bare name on uninstall), so isolate
+        // records contribute the parsed name, never their DB key.
+        AddAppHspBundleName(type, keyBundleName);
+    }
+}
+
 bool BundleDataMgr::IsBopdModeEnabled()
 {
     static const std::unordered_set<std::string> bopdModeSet = {
@@ -334,24 +422,42 @@ bool BundleDataMgr::IsCleanupModeEnabled()
     return cleanMode == "true";
 }
 
+namespace {
+// Forward declaration (the definition sits next to MakeInstallStateKey below):
+// the boot-time state migration is the earliest consumer of the record-identity
+// state key in this translation unit.
+std::string MakeBundleStateKey(const std::string &bundleName, const InnerBundleInfo &info);
+}  // namespace
+
 void BundleDataMgr::CompatibleOldBundleStateInKvDb()
 {
+    // Boot-time KV -> json state migration, both layers (the split load has
+    // already populated userBundleInfos_ at this point). The state row key =
+    // record identity (see MakeBundleStateKey): a shared record migrates under
+    // its bare key exactly as before, a dual-mode clone under its prefixed key,
+    // and an isolated record under its u<userId>+<bundleName> key.
     for (const auto& bundleInfoItem : bundleInfos_) {
         for (auto& innerBundleUserInfoItem : bundleInfoItem.second.GetInnerBundleUserInfos()) {
             auto& bundleUserInfo = innerBundleUserInfoItem.second.bundleUserInfo;
             if (bundleUserInfo.IsInitialState()) {
                 continue;
             }
-            if (DualModeHelper::IsDualModeDevice()) {
-                // dual-mode: clone app's state uses the prefixed key.
-                std::string stateKey = bundleInfoItem.second.IsDualModeCloneApp()
-                    ? DualModeHelper::GetDualModeBundleName(bundleInfoItem.first) : bundleInfoItem.first;
+            // save old bundle state to json db
+            bundleStateStorage_->SaveBundleStateStorage(
+                MakeBundleStateKey(bundleInfoItem.first, bundleInfoItem.second),
+                bundleUserInfo.userId, bundleUserInfo);
+        }
+    }
+    for (const auto& userItem : userBundleInfos_) {
+        for (const auto& bundleInfoItem : userItem.second) {
+            for (auto& innerBundleUserInfoItem : bundleInfoItem.second.GetInnerBundleUserInfos()) {
+                auto& bundleUserInfo = innerBundleUserInfoItem.second.bundleUserInfo;
+                if (bundleUserInfo.IsInitialState()) {
+                    continue;
+                }
                 bundleStateStorage_->SaveBundleStateStorage(
-                    stateKey, bundleUserInfo.userId, bundleUserInfo);
-            } else {
-                // save old bundle state to json db
-                bundleStateStorage_->SaveBundleStateStorage(
-                    bundleInfoItem.first, bundleUserInfo.userId, bundleUserInfo);
+                    MakeBundleStateKey(bundleInfoItem.first, bundleInfoItem.second),
+                    bundleUserInfo.userId, bundleUserInfo);
             }
         }
     }
@@ -367,6 +473,12 @@ void BundleDataMgr::LoadAllBundleStateDataFromJsonDb()
     }
 
     for (const auto& bundleState : bundleStateInfos) {
+        // User-isolate: a u<userId>+<bundleName> row routes back to the
+        // per-user layer record (the split load has already populated
+        // userBundleInfos_). A dirty key is skipped without guessing.
+        if (ApplyUserRecordStateNoLock(bundleState.first, bundleState.second)) {
+            continue;
+        }
         auto infoItem = bundleInfos_.find(bundleState.first);
         if (infoItem == bundleInfos_.end()) {
             APP_LOGW("BundleName(%{public}s) not exist in cache", bundleState.first.c_str());
@@ -397,6 +509,13 @@ void BundleDataMgr::LoadAllBundleStateDataFromJsonDbDualMode()
     }
 
     for (const auto& bundleState : bundleStateInfos) {
+        // User-isolate: a u<userId>+<bundleName> row routes back to the
+        // per-user layer record (same routing as the non-dual-mode reload;
+        // the u prefix and the +clone- prefix are mutually exclusive, and
+        // an isolated record is never a dual-mode clone).
+        if (ApplyUserRecordStateNoLock(bundleState.first, bundleState.second)) {
+            continue;
+        }
         // dual-mode: prefixed keys hold the clone variant's state, route to the clone record only.
         if (DualModeHelper::IsDualModeCloneKey(bundleState.first)) {
             ApplyDualModeCloneBundleState(bundleState.first, bundleState.second);
@@ -459,10 +578,53 @@ void BundleDataMgr::ApplyDualModeCloneBundleState(const std::string &stateKey,
     }
 }
 
+bool BundleDataMgr::ApplyUserRecordStateNoLock(const std::string &stateKey,
+    const std::map<int32_t, BundleUserInfo> &bundleUserStates)
+{
+    if (!UserRecordKeyHelper::IsUserRecordKey(stateKey)) {
+        return false;
+    }
+    std::string recordName;
+    int32_t recordUserId = Constants::INVALID_USERID;
+    if (!UserRecordKeyHelper::ParseUserRecordKey(stateKey, recordUserId, recordName)) {
+        APP_LOGW("dirty user-record state key(%{public}s) skipped", stateKey.c_str());
+        return true;
+    }
+    auto userItem = userBundleInfos_.find(recordUserId);
+    if (userItem == userBundleInfos_.end()) {
+        APP_LOGW("state key(%{public}s) owner %{public}d not exist in cache",
+            stateKey.c_str(), recordUserId);
+        return true;
+    }
+    auto infoItem = userItem->second.find(recordName);
+    if (infoItem == userItem->second.end()) {
+        APP_LOGW("BundleName(%{public}s) not exist in cache", recordName.c_str());
+        return true;
+    }
+    InnerBundleInfo& newInfo = infoItem->second;
+    for (auto& bundleUserState : bundleUserStates) {
+        auto& tempUserInfo = bundleUserState.second;
+        newInfo.SetApplicationEnabled(tempUserInfo.enabled, bundleUserState.second.setEnabledCaller,
+            bundleUserState.first);
+        for (auto& disabledAbility : tempUserInfo.disabledAbilities) {
+            newInfo.SetAbilityEnabled("", disabledAbility, false, bundleUserState.first);
+        }
+    }
+    return true;
+}
+
 void BundleDataMgr::ResetBundleStateData()
 {
     for (auto& bundleInfoItem : bundleInfos_) {
         bundleInfoItem.second.ResetBundleState(Constants::ALL_USERID);
+    }
+    // === USER_ISOLATE: the isolate layer needs the same clean
+    // baseline as the shared layer (per-owner entries exist on any device,
+    // independent of the dual-mode temp layer below).
+    for (auto& userItem : userBundleInfos_) {
+        for (auto& bundleInfoItem : userItem.second) {
+            bundleInfoItem.second.ResetBundleState(Constants::ALL_USERID);
+        }
     }
     if (DualModeHelper::IsDualModeDevice()) {
         // dual-mode: hidden variants need a clean baseline as well.
@@ -752,6 +914,9 @@ bool BundleDataMgr::ClassifyDualModeAppsByPolicyNoLock()
 // switch or reboot).
 void BundleDataMgr::ClassifyDualModeAppsByDeviceModeNoLock(bool isSecondaryMode)
 {
+    // User-isolate: dual-mode classification addresses shared/temp-layer
+    // records only; isolated records are per-owner and never migrate between
+    // mode layers.
     auto shouldBeHidden = [isSecondaryMode](DeviceModeDistributionPolicy policy) {
         if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
             return isSecondaryMode; // main-only hidden in secondary mode
@@ -815,7 +980,7 @@ ErrCode BundleDataMgr::FilterBundleListByDeviceModeDistributionPolicies(
     }
 
     // Resolve the param helper and read the rollback baseline BEFORE taking
-    // bundleInfoMutex_ (codecheck R4 INP-01): the RDB read no longer sits inside the map
+    // bundleInfoMutex_: the RDB read no longer sits inside the map
     // write lock, which is then held only for the migration and the save. Reading here is
     // still race-free — the exclusive switch lock is already held and this key has no other
     // production writer.
@@ -856,14 +1021,14 @@ ErrCode BundleDataMgr::FilterBundleListByDeviceModeDistributionPolicies(
     // entries rotate a second time — the per-call rotation is an involution, so the two
     // calls land back on the pre-switch state (memory and the persisted value stay
     // consistent).
-    // NOTE (codecheck R2 LOG-04): SaveBmsParam below does a synchronous RDB write inside
+    // NOTE: SaveBmsParam below does a synchronous RDB write inside
     // this write lock — worst case (E_SQLITE_BUSY 3x500ms retry + lazy DB open) blocks all
     // shared_lock queries (GetBundleInfo etc.) for up to seconds. Accepted as-is: low-
     // frequency management op, single-lock ordering (no deadlock), and same-lock I/O
     // precedents exist (DefragMemory full map copy; GenerateBundleId file write). Moving
     // the persist out of the lock needs a concurrent-switch TOCTOU design first — deferred.
-    // (The baseline RDB read used to sit inside this lock too; moved above it in codecheck
-    // R4 INP-01 to keep the map lock window to the migration + save only.)
+    // (The baseline RDB read used to sit inside this lock too; moved above it
+    // to keep the map lock window to the migration + save only.)
     FilterBundleListByDeviceModeDistributionPoliciesNoLock(policies);
     if (!bmsPara->SaveBmsParam(
         ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY,
@@ -1117,6 +1282,22 @@ bool BundleDataMgr::UpdateBundleInstallState(const std::string &bundleName,
                 static_cast<int32_t>(previousState->second), static_cast<int32_t>(state));
             if (IsDeleteDataState(state)) {
                 installStates_.erase(item);
+                // The state key follows the record identity: a
+                // user-record key routes to the per-user delete; a
+                // shape-valid but unparseable key (a corrupted row the load
+                // side already skipped) has no layer to delete from, so the
+                // delete is skipped with the state row already erased above.
+                if (UserRecordKeyHelper::IsUserRecordKey(bundleName)) {
+                    int32_t recordUserId = Constants::INVALID_USERID;
+                    std::string userName;
+                    if (UserRecordKeyHelper::ParseUserRecordKey(bundleName, recordUserId, userName)) {
+                        DeleteUserBundleInfo(recordUserId, userName, state, isKeepData);
+                    } else {
+                        APP_LOGW("invalid user-record key skipped on delete, key:%{public}s",
+                            bundleName.c_str());
+                    }
+                    return true;
+                }
                 // bundleInfos_ is keyed by the original name; the caller passes the effective name
                 // (prefixed for clone apps), so strip the prefix before deleting bundle info.
                 std::string originalName = bundleName;
@@ -1135,36 +1316,159 @@ bool BundleDataMgr::UpdateBundleInstallState(const std::string &bundleName,
     return false;
 }
 
+namespace {
+// State-machine KEY: the install state follows the record identity, not the
+// bare bundleName. A user-isolate record registers under its user-record key; a dual-mode
+// clone keeps the prefixed name; everything else uses the bare name. An empty result means
+// the user-record key could not be built (fail-closed): callers treat it as "no such
+// state", which rejects the write.
+std::string MakeInstallStateKey(const std::string &bundleName, bool isDualModeClone, int32_t recordUserId)
+{
+    if (recordUserId != Constants::INVALID_USERID) {
+        return UserRecordKeyHelper::MakeUserRecordKey(recordUserId, bundleName);
+    }
+    return isDualModeClone ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+}
+
+// Bundle-state (bundle_user_info.json) row key = the record identity, mirroring
+// the dual-mode prefixed-key precedent. A user-isolate record with a valid
+// identity derives the u<userId>+<bundleName> key (the boot-time reload routes
+// such a row back to the per-user layer); the shared record keeps the bare key
+// and the dual-mode clone keeps the prefixed key (historical behavior on both).
+// Collapsing the former IsDualModeDevice() branch is behavior-equivalent: a
+// clone record only exists while the device is dual-mode (the mode params are
+// const/read-only), so the prefixed form is derived exactly where the old
+// dual-mode branch did, and every other record keeps the bare key.
+// Note: the enable/ability write points still look the record up in the shared
+// layer only (the write-path layering is pending), so
+// u-form rows currently come from the migration path; the derivation is ready
+// for the layered write path.
+std::string MakeBundleStateKey(const std::string &bundleName, const InnerBundleInfo &info)
+{
+    if (info.GetRecordUserId() != Constants::INVALID_USERID) {
+        return UserRecordKeyHelper::MakeUserRecordKey(info.GetRecordUserId(), bundleName);
+    }
+    // Idempotency guard: GetDualModeBundleName is a pure concat, so a
+    // residue name already carrying the clone prefix (a switched-mode leftover
+    // the save path cannot produce) must pass through unchanged - prefixing it
+    // again would land the bundle-state row under a double-prefixed key the
+    // reload never reads back.
+    if (info.IsDualModeCloneApp() && !DualModeHelper::IsDualModeCloneKey(bundleName)) {
+        return DualModeHelper::GetDualModeBundleName(bundleName);
+    }
+    return bundleName;
+}
+}  // namespace
+
 bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &info, bool checkStatus,
-    bool toTempBundle)
+    bool toTempBundle, int32_t recordUserId)
 {
     APP_LOGD("to save info:%{public}s", info.GetBundleName().c_str());
     if (bundleName.empty()) {
         APP_LOGW("save info fail, empty bundle name");
         return false;
     }
+    // Fail-closed backstop: a dual-mode cross-mode temp target is a
+    // clone-family record and never carries an isolate identity. The install gate
+    // rejects the combination upstream (a cross-mode flow carrying the isolate
+    // marker fails there); a temp add reaching here with a valid recordUserId
+    // means a caller bypassed or violated the disjoint-features rule. Fail
+    // closed instead of guessing the layer: reject means create nothing,
+    // modify nothing. The rule is record-scoped, not device-scoped: ordinary
+    // same-name-same-package apps isolate fine on dual-mode devices.
+    if (toTempBundle && recordUserId != Constants::INVALID_USERID) {
+        APP_LOGE("add bundle rejected, dual-mode temp target never carries a user-isolate "
+            "identity, bundleName:%{public}s recordUserId:%{public}d", bundleName.c_str(), recordUserId);
+        return false;
+    }
+    // The disjoint pair is (dual-mode clone record) x
+    // (user-isolate identity), NOT (dual-mode device) x isolation - a dual-mode
+    // device still isolates ordinary same-name-same-package apps. A record
+    // carrying BOTH the clone flag and a recordUserId is the impossible
+    // combination (the install gate rejects it upstream; reaching here means a
+    // caller bypassed it). Fail closed: create nothing, modify nothing.
+    if (info.IsDualModeCloneApp() && recordUserId != Constants::INVALID_USERID) {
+        APP_LOGE("add bundle rejected, a dual-mode clone record never carries a user-isolate "
+            "identity, bundleName:%{public}s recordUserId:%{public}d", bundleName.c_str(), recordUserId);
+        return false;
+    }
 
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-    // Dual-mode cross-mode install: the other-mode package is stored in tempBundleInfos_ (hidden,
-    // original-name key) instead of bundleInfos_ (which holds the current-mode variant).
+    // Layer dispatch (disjoint-features rule): two orthogonal
+    // parameters, each owning one dimension - toTempBundle picks the temp layer (the
+    // other-mode package is hidden) versus the main maps, recordUserId picks the
+    // per-user layer versus the shared layer. The entry check above guarantees they
+    // never conflict (a temp target never carries an isolate identity), so
+    // recordUserId alone decides the isolated dispatch here.
+    const bool toIsolated = recordUserId != Constants::INVALID_USERID;
     std::map<std::string, InnerBundleInfo> &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
-    auto infoItem = targetMap.find(bundleName);
-    if (infoItem != targetMap.end()) {
-        APP_LOGW("bundleName: %{public}s : bundle info already exist", bundleName.c_str());
-        return false;
+    if (!toIsolated) {
+        auto infoItem = targetMap.find(bundleName);
+        if (infoItem != targetMap.end()) {
+            APP_LOGW("bundleName: %{public}s : bundle info already exist", bundleName.c_str());
+            return false;
+        }
+        // Device-wide same-name mutex: a shared target is refused when any user
+        // already holds an isolated record of the same name. In production the install
+        // gate rejects this earlier; this hook also covers the preinstall path, which
+        // bypasses the gate but always reaches here. Reject means create nothing.
+        if (!toTempBundle) {
+            for (const auto &userItem : userBundleInfos_) {
+                if (userItem.second.find(bundleName) != userItem.second.end()) {
+                    APP_LOGE("add shared bundle rejected, user-isolate record exists, "
+                        "bundleName:%{public}s recordUserId:%{public}d",
+                        bundleName.c_str(), userItem.first);
+                    return false;
+                }
+            }
+        }
+    } else {
+        // User-isolate target: outer find() keeps a rejected install from materializing
+        // an empty per-user entry (reject means create nothing, modify nothing).
+        auto userItem = userBundleInfos_.find(recordUserId);
+        if (userItem != userBundleInfos_.end()
+            && userItem->second.find(bundleName) != userItem->second.end()) {
+            APP_LOGW("bundleName: %{public}s : bundle info already exist", bundleName.c_str());
+            return false;
+        }
+        // Device-wide same-name mutex: refuse when the shared layer already holds
+        // the name.
+        if (bundleInfos_.find(bundleName) != bundleInfos_.end()) {
+            APP_LOGE("add user-isolate bundle rejected, shared record exists, "
+                "bundleName:%{public}s recordUserId:%{public}d", bundleName.c_str(), recordUserId);
+            return false;
+        }
     }
     // ipc groups were prepared on the temp copy without uid; allocate them while still holding the lock
     // so the uid index stays globally unique and the commit below stays atomic.
     AllocateIpcGroupInfos(info);
 
     std::lock_guard<std::mutex> stateLock(stateMutex_);
-    std::string stateKey = info.IsDualModeCloneApp()
-        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    // State-machine KEY = record identity; the dual-mode prefix only applies
+    // to clone apps, never to a user-isolate record (the two features are disjoint).
+    std::string stateKey = MakeInstallStateKey(bundleName, info.IsDualModeCloneApp(),
+        toIsolated ? recordUserId : Constants::INVALID_USERID);
     auto statusItem = installStates_.find(stateKey);
     if (statusItem == installStates_.end()) {
         APP_LOGW("save info fail, bundleName:%{public}s is not installed", stateKey.c_str());
         return false;
     }
+#ifdef BUNDLE_FRAMEWORK_OVERLAY_INSTALLATION
+    // Hoisted above the ODID/first-install and app-detail side
+    // effects so the reject stays "create nothing, modify nothing".
+    // The overlay type/target fields are parsed from the
+    // package before this point and nothing between here and the former
+    // in-branch position rewrites them, so the guard decision is unchanged;
+    // only its position relative to the side effects moved.
+    if (info.GetOverlayType() == OVERLAY_EXTERNAL_BUNDLE
+        && recordUserId != Constants::INVALID_USERID
+        && bundleInfos_.find(info.GetTargetBundleName()) != bundleInfos_.end()) {
+        APP_LOGE("add bundle rejected, isolated overlay carrier cannot target a "
+            "shared bundle, bundleName:%{public}s target:%{public}s recordUserId:%{public}d",
+            bundleName.c_str(), info.GetTargetBundleName().c_str(), recordUserId);
+        return false;
+    }
+#endif
     std::string developerId = info.GetDeveloperId();
     if (!developerId.empty()) {
         // Read lastOdid from FirstInstallBundleInfo using ALL_USERID to make ODID reset count
@@ -1192,6 +1496,9 @@ bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundl
         }
 #ifdef BUNDLE_FRAMEWORK_OVERLAY_INSTALLATION
         if (info.GetOverlayType() == OVERLAY_EXTERNAL_BUNDLE) {
+            // The isolated-carrier -> shared-target
+            // reject lives above the ODID/app-detail side effects;
+            // the wiring below only runs for combinations that passed it.
             InnerBundleInfo newInfo = info;
             std::string targetBundleName = newInfo.GetTargetBundleName();
             auto targetInfoItem = bundleInfos_.find(targetBundleName);
@@ -1199,6 +1506,23 @@ bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundl
                 OverlayDataMgr::GetInstance()->UpdateExternalOverlayInfo(newInfo, info, targetInfoItem->second);
                 // storage target bundle info
                 dataStorage_->SaveStorageBundleInfo(targetInfoItem->second);
+            } else {
+                // User-isolate: the external overlay target may itself be an
+                // isolated record of the installing user (the mutex keeps the same
+                // name out of the shared layer). The storage save is
+                // content-keyed, so it lands under the u<userId>+ key
+                // automatically. A shared carrier (invalid recordUserId)
+                // keeps the historical miss - the shared->isolated-target
+                // combination stays a documented non-enabled boundary.
+                auto userItem = userBundleInfos_.find(recordUserId);
+                if (userItem != userBundleInfos_.end()) {
+                    auto isolatedTarget = userItem->second.find(targetBundleName);
+                    if (isolatedTarget != userItem->second.end()) {
+                        OverlayDataMgr::GetInstance()->UpdateExternalOverlayInfo(
+                            newInfo, info, isolatedTarget->second);
+                        dataStorage_->SaveStorageBundleInfo(isolatedTarget->second);
+                    }
+                }
             }
         }
         if (info.GetOverlayType() == OVERLAY_INTERNAL_BUNDLE) {
@@ -1208,10 +1532,26 @@ bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundl
         }
         if (info.GetOverlayType() == NON_OVERLAY_TYPE) {
             // build overlay connection for external overlay
-            BuildExternalOverlayConnection(info.GetCurrentModulePackage(), info, info.GetUserId());
+            BuildExternalOverlayConnection(info.GetCurrentModulePackage(), info, info.GetUserId(), recordUserId);
         }
 #endif
-        targetMap.emplace(bundleName, info);
+        if (toIsolated) {
+            // Pin the record identity so the storage key is self-describing;
+            // the per-user entry materializes only at this commit point.
+            info.SetRecordUserId(recordUserId);
+            userBundleInfos_[recordUserId].emplace(bundleName, info);
+            // Identity trace for the isolated commit point (record lifecycle start),
+            // mirroring the "del user record" log on the uninstall side.
+            APP_LOGI("add user record, recordUserId:%{public}d bundle name:%{public}s",
+                recordUserId, bundleName.c_str());
+        } else {
+            if (!toTempBundle) {
+                // Shared target: normalize a residual identity (defense in depth; the
+                // gate never produces it, the storage key must stay self-describing).
+                info.SetRecordUserId(Constants::INVALID_USERID);
+            }
+            targetMap.emplace(bundleName, info);
+        }
         AddAppHspBundleName(info.GetApplicationBundleType(), bundleName);
         if (!toTempBundle) {
             // DB-persisted: refresh the reverse-lookup entries of the new
@@ -1225,18 +1565,30 @@ bool BundleDataMgr::AddInnerBundleInfo(const std::string &bundleName, InnerBundl
 }
 
 bool BundleDataMgr::AddNewModuleInfo(
-    const std::string &bundleName, const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo)
+    const std::string &bundleName, const InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo,
+    int32_t recordUserId)
 {
     LOG_I(BMS_TAG_DEFAULT, "addInfo:%{public}s", newInfo.GetCurrentModulePackage().c_str());
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-    auto infoItem = bundleInfos_.find(bundleName);
-    if (infoItem == bundleInfos_.end()) {
+    // Layer dispatch: default keeps the historical shared layer; a valid recordUserId
+    // targets the per-user isolate layer.
+    std::map<std::string, InnerBundleInfo> *targetMapPtr = &bundleInfos_;
+    if (recordUserId != Constants::INVALID_USERID) {
+        auto userItem = userBundleInfos_.find(recordUserId);
+        if (userItem == userBundleInfos_.end()) {
+            APP_LOGW("bundleName: %{public}s : bundle info not exist, recordUserId:%{public}d",
+                bundleName.c_str(), recordUserId);
+            return false;
+        }
+        targetMapPtr = &userItem->second;
+    }
+    auto infoItem = targetMapPtr->find(bundleName);
+    if (infoItem == targetMapPtr->end()) {
         APP_LOGW("bundleName: %{public}s : bundle info not exist", bundleName.c_str());
         return false;
     }
     std::lock_guard<std::mutex> stateLock(stateMutex_);
-    std::string stateKey = oldInfo.IsDualModeCloneApp()
-        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    std::string stateKey = MakeInstallStateKey(bundleName, oldInfo.IsDualModeCloneApp(), recordUserId);
     auto statusItem = installStates_.find(stateKey);
     if (statusItem == installStates_.end()) {
         APP_LOGW("save info fail, app:%{public}s is not updated", bundleName.c_str());
@@ -1244,7 +1596,7 @@ bool BundleDataMgr::AddNewModuleInfo(
     }
     if (statusItem->second == InstallState::UPDATING_SUCCESS) {
         if (AddNewModuleInfo(newInfo, oldInfo)) {
-            bundleInfos_.at(bundleName) = oldInfo;
+            targetMapPtr->at(bundleName) = oldInfo;
             return true;
         }
     }
@@ -1306,18 +1658,30 @@ bool BundleDataMgr::AddNewModuleInfo(const InnerBundleInfo &newInfo, InnerBundle
 }
 
 bool BundleDataMgr::RemoveModuleInfo(
-    const std::string &bundleName, const std::string &modulePackage, InnerBundleInfo &oldInfo, bool needSaveStorage)
+    const std::string &bundleName, const std::string &modulePackage, InnerBundleInfo &oldInfo,
+    bool needSaveStorage, int32_t recordUserId)
 {
     APP_LOGD("remove module info:%{public}s/%{public}s", bundleName.c_str(), modulePackage.c_str());
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-    auto infoItem = bundleInfos_.find(bundleName);
-    if (infoItem == bundleInfos_.end()) {
+    // Layer dispatch: default keeps the historical shared layer; a valid recordUserId
+    // targets the per-user isolate layer.
+    std::map<std::string, InnerBundleInfo> *targetMapPtr = &bundleInfos_;
+    if (recordUserId != Constants::INVALID_USERID) {
+        auto userItem = userBundleInfos_.find(recordUserId);
+        if (userItem == userBundleInfos_.end()) {
+            APP_LOGW("bundleName: %{public}s bundle info not exist, recordUserId:%{public}d",
+                bundleName.c_str(), recordUserId);
+            return false;
+        }
+        targetMapPtr = &userItem->second;
+    }
+    auto infoItem = targetMapPtr->find(bundleName);
+    if (infoItem == targetMapPtr->end()) {
         APP_LOGW("bundleName: %{public}s bundle info not exist", bundleName.c_str());
         return false;
     }
     std::lock_guard<std::mutex> stateLock(stateMutex_);
-    std::string stateKey = oldInfo.IsDualModeCloneApp()
-        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    std::string stateKey = MakeInstallStateKey(bundleName, oldInfo.IsDualModeCloneApp(), recordUserId);
     auto statusItem = installStates_.find(stateKey);
     if (statusItem == installStates_.end()) {
         APP_LOGW("save info fail, app:%{public}s is not updated", bundleName.c_str());
@@ -1358,7 +1722,7 @@ bool BundleDataMgr::RemoveModuleInfo(
         const std::string routerBundleName = oldInfo.IsDualModeCloneApp()
             ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
         DeleteRouterInfo(routerBundleName, modulePackage);
-        bundleInfos_.at(bundleName) = oldInfo;
+        targetMapPtr->at(bundleName) = oldInfo;
         APP_LOGD("update storage success bundle:%{public}s", bundleName.c_str());
     }
     return true;
@@ -1845,18 +2209,30 @@ bool BundleDataMgr::RemoveInnerBundleUserInfo(
 }
 
 bool BundleDataMgr::UpdateInnerBundleInfo(
-    const std::string &bundleName, InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo)
+    const std::string &bundleName, InnerBundleInfo &newInfo, InnerBundleInfo &oldInfo,
+    int32_t recordUserId)
 {
     LOG_I(BMS_TAG_DEFAULT, "updateInfo:%{public}s", bundleName.c_str());
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-    auto infoItem = bundleInfos_.find(bundleName);
-    if (infoItem == bundleInfos_.end()) {
+    // Layer dispatch: default keeps the historical shared layer; a valid recordUserId
+    // targets the per-user isolate layer.
+    std::map<std::string, InnerBundleInfo> *targetMapPtr = &bundleInfos_;
+    if (recordUserId != Constants::INVALID_USERID) {
+        auto userItem = userBundleInfos_.find(recordUserId);
+        if (userItem == userBundleInfos_.end()) {
+            APP_LOGW("bundleName: %{public}s bundle info not exist, recordUserId:%{public}d",
+                bundleName.c_str(), recordUserId);
+            return false;
+        }
+        targetMapPtr = &userItem->second;
+    }
+    auto infoItem = targetMapPtr->find(bundleName);
+    if (infoItem == targetMapPtr->end()) {
         APP_LOGW("bundleName: %{public}s bundle info not exist", bundleName.c_str());
         return false;
     }
     std::lock_guard<std::mutex> stateLock(stateMutex_);
-    std::string stateKey = oldInfo.IsDualModeCloneApp()
-        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
+    std::string stateKey = MakeInstallStateKey(bundleName, oldInfo.IsDualModeCloneApp(), recordUserId);
     auto statusItem = installStates_.find(stateKey);
     if (statusItem == installStates_.end()) {
         APP_LOGW("save info fail, app:%{public}s is not updated", bundleName.c_str());
@@ -1869,7 +2245,7 @@ bool BundleDataMgr::UpdateInnerBundleInfo(
         APP_LOGD("begin to update, bundleName : %{public}s, moduleName : %{public}s",
             oldInfo.GetBundleName().c_str(), newInfo.GetCurrentModulePackage().c_str());
         if (UpdateInnerBundleInfo(newInfo, oldInfo)) {
-            bundleInfos_.at(bundleName) = oldInfo;
+            targetMapPtr->at(bundleName) = oldInfo;
             APP_LOGD("update storage success bundle:%{public}s", oldInfo.GetBundleName().c_str());
             return true;
         }
@@ -6502,6 +6878,60 @@ void BundleDataMgr::GetBundleCacheInfo(
     }
 }
 
+const std::map<std::string, InnerBundleInfo> BundleDataMgr::GetAllInnerBundleInfos() const
+{
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    std::map<std::string, InnerBundleInfo> infos = bundleInfos_;
+    for (const auto &userRecords : userBundleInfos_) {
+        for (const auto &record : userRecords.second) {
+            const std::string recordKey =
+                UserRecordKeyHelper::MakeUserRecordKey(userRecords.first, record.first);
+            if (recordKey.empty()) {
+                // Fail closed, same contract as InsertBundleIdMapEntries: a record
+                // whose key cannot be built (a u0 row - the 0 user is outside the
+                // isolate domain; the loader skips such
+                // rows, so only direct map corruption can plant one here) has no
+                // snapshot identity and must never surface as a bogus ""-keyed
+                // entry (or collapse several such rows into one).
+                continue;
+            }
+            infos[recordKey] = record.second;
+        }
+    }
+    return infos;
+}
+
+const std::map<std::string, InnerBundleInfo> BundleDataMgr::GetAllInnerBundleInfos(
+    int32_t userId) const
+{
+    std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+    std::map<std::string, InnerBundleInfo> infos = bundleInfos_;
+    if (userId <= Constants::DEFAULT_USERID) {
+        return infos;
+    }
+    auto userItem = userBundleInfos_.find(userId);
+    if (userItem == userBundleInfos_.end()) {
+        return infos;
+    }
+    for (const auto &record : userItem->second) {
+        if (record.first.empty()) {
+            // Fail closed, same contract as the full snapshot: a record without
+            // a name has no view identity and must never surface as a bogus
+            // ""-keyed entry.
+            continue;
+        }
+        if (infos.find(record.first) != infos.end()) {
+            // Shared-isolated same-name mutex violation = corrupted state;
+            // fail closed and keep the shared record rather than guessing which
+            // one is real.
+            APP_LOGE("user record %{public}s collides with a shared key", record.first.c_str());
+            continue;
+        }
+        infos[record.first] = record.second;
+    }
+    return infos;
+}
+
 void BundleDataMgr::GetBundleCacheInfos(const int32_t userId, std::vector<std::tuple<std::string,
     std::vector<std::string>, std::vector<int32_t>>> &validBundles, bool isClean) const
 {
@@ -7838,6 +8268,63 @@ void BundleDataMgr::DeleteBundleInfo(const std::string &bundleName, const Instal
         ErrCode deleteDesktopRes = DeleteDesktopShortcutInfo(bundleName);
         EventReport::SendDesktopShortcutEvent(DesktopShortcutOperation::DELETE, Constants::ALL_USERID, bundleName,
             0, Constants::EMPTY_STRING, IPCSkeleton::GetCallingUid(), deleteDesktopRes);
+    }
+}
+
+void BundleDataMgr::DeleteUserBundleInfo(const int32_t recordUserId, const std::string &bundleName,
+    const InstallState state, const bool isKeepData)
+{
+    if (InstallState::INSTALL_FAIL == state) {
+        APP_LOGW("del fail, user record:%{public}s has no installed info", bundleName.c_str());
+        return;
+    }
+    // The 0 user is outside the isolate domain and negatives are invalid;
+    // no layer could ever contain such a record (the load side skips those rows).
+    if (recordUserId <= 0) {
+        APP_LOGW("del user record fail, invalid recordUserId:%{public}d", recordUserId);
+        return;
+    }
+    auto userItem = userBundleInfos_.find(recordUserId);
+    if (userItem == userBundleInfos_.end()) {
+        APP_LOGW("create userItem fail, recordUserId:%{public}d", recordUserId);
+        return;
+    }
+    auto infoItem = userItem->second.find(bundleName);
+    if (infoItem == userItem->second.end()) {
+        APP_LOGW("create infoItem fail, recordUserId:%{public}d bundleName:%{public}s",
+            recordUserId, bundleName.c_str());
+        return;
+    }
+#ifdef BUNDLE_FRAMEWORK_OVERLAY_INSTALLATION
+    // remove external overlay bundle info and connection (layer-scoped)
+    RemoveOverlayInfoAndConnection(infoItem->second, bundleName);
+#endif
+    // Identity trace for the isolated delete (record lifecycle end), mirroring
+    // the "add user record" log on the install side.
+    APP_LOGI("del user record, recordUserId:%{public}d bundle name:%{public}s",
+        recordUserId, bundleName.c_str());
+    const InnerBundleInfo &innerBundleInfo = infoItem->second;
+    if (!isKeepData) {
+        RecycleUidAndGid(innerBundleInfo);
+    }
+    bool ret = dataStorage_->DeleteStorageBundleInfo(innerBundleInfo);
+    if (!ret) {
+        APP_LOGW("delete storage error recordUserId:%{public}d name:%{public}s",
+            recordUserId, bundleName.c_str());
+    }
+    userItem->second.erase(infoItem);
+    if (userItem->second.empty()) {
+        // Never leave a materialized empty per-owner entry behind (the add path
+        // only materializes an entry at its first record).
+        userBundleInfos_.erase(userItem);
+    }
+    // The HSP reverse set is a bare-bundleName set (an isolated record
+    // contributes its bare name on load), so the bare name erases it.
+    // Stats/shortcut/desktop cleanups stay shared-layer scoped for now: their
+    // per-user semantics for isolated records arrive with the install matrix.
+    std::lock_guard<std::mutex> hspLock(hspBundleNameMutex_);
+    if (appServiceHspBundleName_.find(bundleName) != appServiceHspBundleName_.end()) {
+        appServiceHspBundleName_.erase(bundleName);
     }
 }
 
@@ -9263,13 +9750,45 @@ void BundleDataMgr::InsertBundleIdMapEntries(const InnerBundleInfo &info)
     }
     bool isDualMode = info.IsDualModeCloneApp();
     const std::string &bundleName = info.GetBundleName();
+    // Fail closed on a dirty owner (same contract as the snapshot skip in
+    // GetAllInnerBundleInfos and the load-time skip): a recordUserId that is
+    // neither the shared default (INVALID_USERID) nor a positive isolate user
+    // (a directly-planted u0 row - the 0 user is outside the isolate domain
+    // and the loader skips such rows, so only direct map corruption can plant
+    // one) has an unbuildable identity and must never acquire a shared one
+    // here (the uid would resolve to a bare name it does not own). Only the
+    // boot restore degrades such a row to the bare-name registration so the
+    // uid stays queryable.
+    const int32_t recordUserId = info.GetRecordUserId();
+    if (recordUserId != Constants::INVALID_USERID && recordUserId <= 0) {
+        APP_LOGW("skip bundleIdMap refresh, non-positive record owner, "
+            "recordUserId:%{public}d bundleName:%{public}s", recordUserId, bundleName.c_str());
+        return;
+    }
+    // > 0 rather than != INVALID (same stance as RecycleUidAndGid): after the
+    // dirty-owner guard only the shared default and positive isolate users
+    // remain, so > 0 is exactly the isolate domain.
+    const bool isIsolated = recordUserId > 0;
+    std::string userRecordKeyName;
+    if (isIsolated) {
+        userRecordKeyName = UserRecordKeyHelper::MakeUserRecordKey(
+            info.GetRecordUserId(), bundleName);
+        if (userRecordKeyName.empty()) {
+            // Fail closed: an identity whose key cannot be built must never pollute the
+            // reverse lookup (the uid would resolve to a bare name it does not own).
+            APP_LOGW("skip bundleIdMap refresh, user-record key build failed, "
+                "bundleName:%{public}s", bundleName.c_str());
+            return;
+        }
+    }
     for (const auto &userItem : info.GetInnerBundleUserInfos()) {
         const auto &userInfo = userItem.second;
         if (userInfo.uid <= 0) {
             continue;
         }
         std::string keyName = isDualMode
-            ? DualModeHelper::GetDualModeBundleName(userInfo.bundleName) : userInfo.bundleName;
+            ? DualModeHelper::GetDualModeBundleName(userInfo.bundleName)
+            : (isIsolated ? userRecordKeyName : userInfo.bundleName);
         InsertBundleIdMapEntry(userInfo.uid, keyName);
         for (const auto &cloneItem : userInfo.cloneInfos) {
             if (cloneItem.second.uid <= 0) {
@@ -9606,134 +10125,43 @@ void BundleDataMgr::RecycleUidAndGid(const InnerBundleInfo &info)
         return;
     }
 
-    const std::string effectiveBundleName = info.IsDualModeCloneApp()
-        ? DualModeHelper::GetDualModeBundleName(info.GetBundleName())
-        : info.GetBundleName();
+    // The uninstall reservation is keyed by the record identity: a dual-mode clone
+    // reserves under the prefixed name, a user-isolate record under the
+    // user-record key (u<userId>+<bundleName>).
+    std::string reservationKey = info.GetBundleName();
+    if (info.IsDualModeCloneApp()) {
+        reservationKey = DualModeHelper::GetDualModeBundleName(info.GetBundleName());
+    } else if (info.GetRecordUserId() > 0) {
+        // > 0 rather than != INVALID: a dirty recordUserId=0 row (the 0
+        // user is outside the isolate domain) has an unbuildable key; keep the
+        // bare-name reservation key instead of handing an empty key to the lookup.
+        reservationKey = UserRecordKeyHelper::MakeUserRecordKey(info.GetRecordUserId(),
+            info.GetBundleName());
+    }
     UninstallBundleInfo uninstallBundleInfo;
-    if (GetUninstallBundleInfo(effectiveBundleName, uninstallBundleInfo)) {
+    if (GetUninstallBundleInfo(reservationKey, uninstallBundleInfo)) {
         return;
     }
     bundleIdMap_.erase(bundleId);
-    BundleUtil::RemoveFsConfig(effectiveBundleName, ServiceConstants::HMDFS_CONFIG_PATH);
-    BundleUtil::RemoveFsConfig(effectiveBundleName, ServiceConstants::SHAREFS_CONFIG_PATH);
+    // The fs-config paths keep the file-layout name: the dual-mode prefix doubles as
+    // the path segment; a user-isolate record keeps the shared (bare) layout.
+    const std::string fsConfigName = info.IsDualModeCloneApp()
+        ? DualModeHelper::GetDualModeBundleName(info.GetBundleName())
+        : info.GetBundleName();
+    BundleUtil::RemoveFsConfig(fsConfigName, ServiceConstants::HMDFS_CONFIG_PATH);
+    BundleUtil::RemoveFsConfig(fsConfigName, ServiceConstants::SHAREFS_CONFIG_PATH);
 }
 
 bool BundleDataMgr::RestoreUidAndGid()
 {
     for (const auto &info : bundleInfos_) {
-        bool onlyInsertOne = false;
-        for (auto infoItem : info.second.GetInnerBundleUserInfos()) {
-            auto innerBundleUserInfo = infoItem.second;
-            AddUserId(innerBundleUserInfo.bundleUserInfo.userId);
-            // Same guard as the clone loop below: a corrupt main record (uid <= 0,
-            // OTA / corruption leftovers) must not poison the id map or the fs
-            // config. The user id registration above still runs so the user set
-            // stays complete.
-            if (innerBundleUserInfo.uid <= 0) {
-                continue;
-            }
-            // === DUAL_MODE: secondary-mode clone apps must restore bundleIdMap_ and fs config
-            // with the prefixed name, matching what CreateBundleDataDir used at install time.
-            // Otherwise the same bundleId is remapped to the original name after reboot and
-            // diverges from the install-time fs config generated under the prefixed name.
-            std::string restoreName = info.second.IsDualModeCloneApp()
-                ? DualModeHelper::GetDualModeBundleName(innerBundleUserInfo.bundleName)
-                : innerBundleUserInfo.bundleName;
-            if (!onlyInsertOne) {
-                onlyInsertOne = true;
-                int32_t bundleId = innerBundleUserInfo.uid -
-                    innerBundleUserInfo.bundleUserInfo.userId * Constants::BASE_USER_RANGE;
-                // Same range check as RestoreUidAndGidFromUninstallInfo: a
-                // corrupt record must not poison the id map or the fs config.
-                // Only the main write is skipped — the clone/cli identities of
-                // this user are independent records and still restore below.
-                if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
-                    APP_LOGW("invalid main bundleId %{public}d, uid %{public}d", bundleId,
-                        innerBundleUserInfo.uid);
-                    onlyInsertOne = false;
-                } else {
-                    std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
-                    auto item = bundleIdMap_.find(bundleId);
-                    if (item == bundleIdMap_.end()) {
-                        bundleIdMap_.emplace(bundleId, restoreName);
-                    } else {
-                        bundleIdMap_[bundleId] = restoreName;
-                    }
-                    BundleUtil::MakeFsConfig(restoreName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
-                    BundleUtil::MakeFsConfig(restoreName, bundleId,
-                        ServiceConstants::SHAREFS_CONFIG_PATH);
-                    BundleUtil::MakeFsConfig(restoreName, ServiceConstants::HMDFS_CONFIG_PATH,
-                        info.second.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
-                }
-            }
-            // appClone
-            std::string bundleName = info.second.GetBundleName();
-            std::map<std::string, InnerBundleCloneInfo> &clones = innerBundleUserInfo.cloneInfos;
-            for (auto iter = clones.begin(); iter != clones.end(); iter++) {
-                auto &cloneInfo = iter->second;
-                if (cloneInfo.uid <= 0) {
-                    // Same guard as the main user info: a corrupt record must
-                    // not poison the id map or the fs config.
-                    continue;
-                }
-                int32_t bundleId = cloneInfo.uid - cloneInfo.userId * Constants::BASE_USER_RANGE;
-                if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
-                    APP_LOGW("invalid clone bundleId %{public}d, uid %{public}d", bundleId, cloneInfo.uid);
-                    continue;
-                }
-                std::string cloneBundleName =
-                    BundleCloneCommonHelper::GetCloneBundleIdKey(bundleName, cloneInfo.appIndex);
-                std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
-                auto item = bundleIdMap_.find(bundleId);
-                if (item == bundleIdMap_.end()) {
-                    bundleIdMap_.emplace(bundleId, cloneBundleName);
-                } else {
-                    bundleIdMap_[bundleId] = cloneBundleName;
-                }
-                BundleUtil::MakeFsConfig(cloneBundleName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
-                BundleUtil::MakeFsConfig(cloneBundleName, bundleId,
-                    ServiceConstants::SHAREFS_CONFIG_PATH);
-                BundleUtil::MakeFsConfig(innerBundleUserInfo.bundleName, ServiceConstants::HMDFS_CONFIG_PATH,
-                    info.second.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
-            }
-            // cli sandbox
-            const auto &cliSandboxInfos = innerBundleUserInfo.sandboxInfos;
-            for (auto iter = cliSandboxInfos.begin(); iter != cliSandboxInfos.end(); iter++) {
-                auto &cliInfo = iter->second;
-                if (cliInfo.uid <= 0) {
-                    continue;
-                }
-                // A dedicated CLI uid carries its own derived bundleId and is
-                // registered in the map like a clone identity. A legacy record
-                // that still shares the main app uid (records created before
-                // the dedicated-uid fix) derives the MAIN bundleId — registering
-                // it would overwrite the main entry with the composite name
-                // (the ON cross-check cannot catch it: the shared uid resolves
-                // through sandboxInfos too), so it is skipped — the main entry
-                // already resolves that uid.
-                if (cliInfo.uid == innerBundleUserInfo.uid) {
-                    continue;
-                }
-                int32_t bundleId = cliInfo.uid - cliInfo.userId * Constants::BASE_USER_RANGE;
-                if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
-                    APP_LOGW("invalid cli sandbox bundleId %{public}d, uid %{public}d", bundleId, cliInfo.uid);
-                    continue;
-                }
-                std::string cliBundleName =
-                    BundleCloneCommonHelper::GetCloneBundleIdKey(bundleName, cliInfo.appIndex);
-                std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
-                auto item = bundleIdMap_.find(bundleId);
-                if (item == bundleIdMap_.end()) {
-                    bundleIdMap_.emplace(bundleId, cliBundleName);
-                } else {
-                    bundleIdMap_[bundleId] = cliBundleName;
-                }
-                BundleUtil::MakeFsConfig(cliBundleName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
-                BundleUtil::MakeFsConfig(cliBundleName, bundleId,
-                    ServiceConstants::SHAREFS_CONFIG_PATH);
-                BundleUtil::MakeFsConfig(innerBundleUserInfo.bundleName, ServiceConstants::HMDFS_CONFIG_PATH,
-                    info.second.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
-            }
+        RestoreUidAndGidForRecordNoLock(info.second, Constants::EMPTY_STRING);
+    }
+    // === USER_ISOLATE: the isolate layer restores under the user-record identity
+    for (const auto &userItem : userBundleInfos_) {
+        for (const auto &infoItem : userItem.second) {
+            RestoreUidAndGidForRecordNoLock(infoItem.second,
+                UserRecordKeyHelper::MakeUserRecordKey(userItem.first, infoItem.first));
         }
     }
     // Restore persisted cursor from BmsParam to survive reboot.
@@ -9762,6 +10190,136 @@ bool BundleDataMgr::RestoreUidAndGid()
     }
     RestoreUidAndGidFromUninstallInfo();
     return true;
+}
+
+void BundleDataMgr::RestoreUidAndGidForRecordNoLock(const InnerBundleInfo &innerBundleInfo,
+    const std::string &userRecordKey)
+{
+    bool onlyInsertOne = false;
+    for (const auto &infoItem : innerBundleInfo.GetInnerBundleUserInfos()) {
+        auto innerBundleUserInfo = infoItem.second;
+        AddUserId(innerBundleUserInfo.bundleUserInfo.userId);
+        // Same guard as the clone loop below: a corrupt main record (uid <= 0,
+        // OTA / corruption leftovers) must not poison the id map or the fs
+        // config. The user id registration above still runs so the user set
+        // stays complete.
+        if (innerBundleUserInfo.uid <= 0) {
+            continue;
+        }
+        // === DUAL_MODE / USER_ISOLATE: the id-map registration name and the
+        // fs-config layout name are distinct identities. A dual-mode clone uses the
+        // prefixed name for both (the prefix doubles as the file path segment,
+        // matching what CreateBundleDataDir used at install time). A user-isolate
+        // record registers in the id map under the whole-record user-record key
+        // (u<userId>+<bundleName>) but keeps the shared (bare)
+        // file layout for fs config, matching what RecycleUidAndGid removes on
+        // uninstall (RemoveFsConfig keys the isolate record by its bare name).
+        // The two prefixed families are mutually exclusive (first character
+        // differs), so the branches can never both apply. ===
+        std::string restoreName = innerBundleUserInfo.bundleName;
+        std::string fsConfigName = innerBundleUserInfo.bundleName;
+        if (!userRecordKey.empty()) {
+            restoreName = userRecordKey;
+        } else if (innerBundleInfo.IsDualModeCloneApp()) {
+            restoreName = DualModeHelper::GetDualModeBundleName(innerBundleUserInfo.bundleName);
+            fsConfigName = restoreName;
+        }
+        if (!onlyInsertOne) {
+            onlyInsertOne = true;
+            int32_t bundleId = innerBundleUserInfo.uid -
+                innerBundleUserInfo.bundleUserInfo.userId * Constants::BASE_USER_RANGE;
+            // Same range check as RestoreUidAndGidFromUninstallInfo: a
+            // corrupt record must not poison the id map or the fs config.
+            // Only the main write is skipped — the clone/cli identities of
+            // this user are independent records and still restore below.
+            if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
+                APP_LOGW("invalid main bundleId %{public}d, uid %{public}d", bundleId,
+                    innerBundleUserInfo.uid);
+                onlyInsertOne = false;
+            } else {
+                std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
+                auto item = bundleIdMap_.find(bundleId);
+                if (item == bundleIdMap_.end()) {
+                    bundleIdMap_.emplace(bundleId, restoreName);
+                } else {
+                    bundleIdMap_[bundleId] = restoreName;
+                }
+                BundleUtil::MakeFsConfig(fsConfigName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
+                BundleUtil::MakeFsConfig(fsConfigName, bundleId,
+                    ServiceConstants::SHAREFS_CONFIG_PATH);
+                BundleUtil::MakeFsConfig(fsConfigName, ServiceConstants::HMDFS_CONFIG_PATH,
+                    innerBundleInfo.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
+            }
+        }
+        // appClone
+        std::string bundleName = innerBundleInfo.GetBundleName();
+        std::map<std::string, InnerBundleCloneInfo> &clones = innerBundleUserInfo.cloneInfos;
+        for (auto iter = clones.begin(); iter != clones.end(); iter++) {
+            auto &cloneInfo = iter->second;
+            if (cloneInfo.uid <= 0) {
+                // Same guard as the main user info: a corrupt record must
+                // not poison the id map or the fs config.
+                continue;
+            }
+            int32_t bundleId = cloneInfo.uid - cloneInfo.userId * Constants::BASE_USER_RANGE;
+            if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
+                APP_LOGW("invalid clone bundleId %{public}d, uid %{public}d", bundleId, cloneInfo.uid);
+                continue;
+            }
+            std::string cloneBundleName =
+                BundleCloneCommonHelper::GetCloneBundleIdKey(bundleName, cloneInfo.appIndex);
+            std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
+            auto item = bundleIdMap_.find(bundleId);
+            if (item == bundleIdMap_.end()) {
+                bundleIdMap_.emplace(bundleId, cloneBundleName);
+            } else {
+                bundleIdMap_[bundleId] = cloneBundleName;
+            }
+            BundleUtil::MakeFsConfig(cloneBundleName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
+            BundleUtil::MakeFsConfig(cloneBundleName, bundleId,
+                ServiceConstants::SHAREFS_CONFIG_PATH);
+            BundleUtil::MakeFsConfig(innerBundleUserInfo.bundleName, ServiceConstants::HMDFS_CONFIG_PATH,
+                innerBundleInfo.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
+        }
+        // cli sandbox
+        const auto &cliSandboxInfos = innerBundleUserInfo.sandboxInfos;
+        for (auto iter = cliSandboxInfos.begin(); iter != cliSandboxInfos.end(); iter++) {
+            auto &cliInfo = iter->second;
+            if (cliInfo.uid <= 0) {
+                continue;
+            }
+            // A dedicated CLI uid carries its own derived bundleId and is
+            // registered in the map like a clone identity. A legacy record
+            // that still shares the main app uid (records created before
+            // the dedicated-uid fix) derives the MAIN bundleId — registering
+            // it would overwrite the main entry with the composite name
+            // (the ON cross-check cannot catch it: the shared uid resolves
+            // through sandboxInfos too), so it is skipped — the main entry
+            // already resolves that uid.
+            if (cliInfo.uid == innerBundleUserInfo.uid) {
+                continue;
+            }
+            int32_t bundleId = cliInfo.uid - cliInfo.userId * Constants::BASE_USER_RANGE;
+            if (bundleId < Constants::BASE_APP_UID || bundleId >= Constants::MAX_APP_UID) {
+                APP_LOGW("invalid cli sandbox bundleId %{public}d, uid %{public}d", bundleId, cliInfo.uid);
+                continue;
+            }
+            std::string cliBundleName =
+                BundleCloneCommonHelper::GetCloneBundleIdKey(bundleName, cliInfo.appIndex);
+            std::unique_lock<std::shared_mutex> lock(bundleIdMapMutex_);
+            auto item = bundleIdMap_.find(bundleId);
+            if (item == bundleIdMap_.end()) {
+                bundleIdMap_.emplace(bundleId, cliBundleName);
+            } else {
+                bundleIdMap_[bundleId] = cliBundleName;
+            }
+            BundleUtil::MakeFsConfig(cliBundleName, bundleId, ServiceConstants::HMDFS_CONFIG_PATH);
+            BundleUtil::MakeFsConfig(cliBundleName, bundleId,
+                ServiceConstants::SHAREFS_CONFIG_PATH);
+            BundleUtil::MakeFsConfig(innerBundleUserInfo.bundleName, ServiceConstants::HMDFS_CONFIG_PATH,
+                innerBundleInfo.GetAppProvisionType(), Constants::APP_PROVISION_TYPE_FILE_NAME);
+        }
+    }
 }
 
 void BundleDataMgr::RestoreSandboxUidAndGid(std::map<int32_t, std::string> &bundleIdMap)
@@ -12488,20 +13046,56 @@ bool BundleDataMgr::UpdateQuickFixInnerBundleInfo(const std::string &bundleName,
 }
 
 bool BundleDataMgr::UpdateInnerBundleInfo(InnerBundleInfo &innerBundleInfo, bool needSaveStorage,
-    bool toTempBundle)
+    bool toTempBundle, int32_t recordUserId)
 {
     std::string bundleName = innerBundleInfo.GetBundleName();
     if (bundleName.empty()) {
         APP_LOGW("UpdateInnerBundleInfo failed, empty bundle name");
         return false;
     }
+    // Fail-closed backstop (mirrors AddInnerBundleInfo): a dual-mode
+    // cross-mode temp target is a clone-family record and never carries an isolate
+    // identity. The install gate rejects the combination upstream; an update
+    // reaching here with both set means a caller violated the disjoint-features
+    // rule. Fail closed instead of guessing the layer: reject means update
+    // nothing, modify nothing. The rule is record-scoped, not device-scoped:
+    // ordinary same-name-same-package apps isolate fine on dual-mode devices.
+    if (toTempBundle && recordUserId != Constants::INVALID_USERID) {
+        APP_LOGE("update bundle rejected, dual-mode temp target never carries a user-isolate "
+            "identity, bundleName:%{public}s recordUserId:%{public}d", bundleName.c_str(), recordUserId);
+        return false;
+    }
+    // Mirror of the add-path backstop: a clone-flagged record never
+    // carries an isolate identity either - same record-scoped rule, any device.
+    if (innerBundleInfo.IsDualModeCloneApp() && recordUserId != Constants::INVALID_USERID) {
+        APP_LOGE("update bundle rejected, a dual-mode clone record never carries a "
+            "user-isolate identity, bundleName:%{public}s recordUserId:%{public}d",
+            bundleName.c_str(), recordUserId);
+        return false;
+    }
     APP_LOGD("UpdateInnerBundleInfo:%{public}s", bundleName.c_str());
+    // Layer dispatch (disjoint-features rule): two orthogonal
+    // parameters, each owning one dimension - toTempBundle picks the temp layer
+    // versus the main maps, recordUserId picks the per-user layer versus the shared
+    // layer. The entry check above guarantees they never conflict (a temp target
+    // never carries an isolate identity), so recordUserId alone decides the
+    // isolated dispatch here.
+    const bool toIsolated = recordUserId != Constants::INVALID_USERID;
     std::string lastOdid;
     {
         std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
-        auto &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
-        auto infoItem = targetMap.find(bundleName);
-        if (infoItem == targetMap.end()) {
+        std::map<std::string, InnerBundleInfo> *targetMapPtr = toTempBundle ? &tempBundleInfos_ : &bundleInfos_;
+        if (toIsolated) {
+            auto userItem = userBundleInfos_.find(recordUserId);
+            if (userItem == userBundleInfos_.end()) {
+                APP_LOGW("bundle:%{public}s user record not exist, recordUserId:%{public}d",
+                    bundleName.c_str(), recordUserId);
+                return false;
+            }
+            targetMapPtr = &userItem->second;
+        }
+        auto infoItem = targetMapPtr->find(bundleName);
+        if (infoItem == targetMapPtr->end()) {
             APP_LOGW("bundle:%{public}s info is not existed", bundleName.c_str());
             return false;
         }
@@ -12526,15 +13120,33 @@ bool BundleDataMgr::UpdateInnerBundleInfo(InnerBundleInfo &innerBundleInfo, bool
         std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
         AllocateIpcGroupInfos(innerBundleInfo);
     }
+    if (toIsolated) {
+        // Pin the record identity so the storage key is self-describing,
+        // mirroring the Add commit point.
+        innerBundleInfo.SetRecordUserId(recordUserId);
+    } else if (!toTempBundle) {
+        // Shared target: normalize a residual identity (defense in depth; the
+        // gate never produces it, the storage key must stay self-describing).
+        innerBundleInfo.SetRecordUserId(Constants::INVALID_USERID);
+    }
     if (needSaveStorage && !dataStorage_->SaveStorageBundleInfo(innerBundleInfo)) {
         APP_LOGE("to update InnerBundleInfo:%{public}s failed", bundleName.c_str());
         return false;
     }
     {
         std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
-        auto &targetMap = toTempBundle ? tempBundleInfos_ : bundleInfos_;
-        auto infoItem = targetMap.find(bundleName);
-        if (infoItem == targetMap.end()) {
+        std::map<std::string, InnerBundleInfo> *targetMapPtr = toTempBundle ? &tempBundleInfos_ : &bundleInfos_;
+        if (toIsolated) {
+            auto userItem = userBundleInfos_.find(recordUserId);
+            if (userItem == userBundleInfos_.end()) {
+                APP_LOGW("bundle:%{public}s user record not exist after saving storage, "
+                    "recordUserId:%{public}d", bundleName.c_str(), recordUserId);
+                return false;
+            }
+            targetMapPtr = &userItem->second;
+        }
+        auto infoItem = targetMapPtr->find(bundleName);
+        if (infoItem == targetMapPtr->end()) {
             APP_LOGW("bundle:%{public}s info is not existed after saving storage", bundleName.c_str());
             return false;
         }
@@ -15055,34 +15667,54 @@ void BundleDataMgr::ResetExternalOverlayModuleState(const std::string &bundleNam
 }
 
 void BundleDataMgr::BuildExternalOverlayConnection(const std::string &moduleName, InnerBundleInfo &oldInfo,
-    int32_t userId)
+    int32_t userId, int32_t recordUserId)
 {
     APP_LOGD("start to update external overlay connection of module %{public}s under user %{public}d",
         moduleName.c_str(), userId);
-    for (auto &info : bundleInfos_) {
+    // fix: the record identity scopes the carrier scan - a
+    // user-isolated target scans only its own user layer; the shared-target
+    // scope (default, legacy 3-arg callers) scans the shared layer.
+    if (recordUserId != Constants::INVALID_USERID) {
+        auto userItem = userBundleInfos_.find(recordUserId);
+        if (userItem == userBundleInfos_.end()) {
+            APP_LOGW("no user layer %{public}d to scan for external overlay carriers", recordUserId);
+            return;
+        }
+        static_cast<void>(ProcessExternalOverlayCarriers(userItem->second, moduleName, oldInfo, "user"));
+        return;
+    }
+    static_cast<void>(ProcessExternalOverlayCarriers(bundleInfos_, moduleName, oldInfo, "shared"));
+}
+
+bool BundleDataMgr::ProcessExternalOverlayCarriers(std::map<std::string, InnerBundleInfo> &carriers,
+    const std::string &moduleName, InnerBundleInfo &oldInfo, const char *layer)
+{
+    APP_LOGD("scan %{public}s layer for external overlay carriers of %{public}s",
+        layer, oldInfo.GetBundleName().c_str());
+    for (auto &info : carriers) {
         if (info.second.GetTargetBundleName() != oldInfo.GetBundleName()) {
             continue;
         }
         // check target bundle is preInstall application
         if (!oldInfo.IsPreInstallApp()) {
             APP_LOGW("target bundle is not preInstall application");
-            return;
+            return false;
         }
 
         // check fingerprint of current bundle with target bundle
         if (oldInfo.GetCertificateFingerprint() != info.second.GetCertificateFingerprint()) {
             APP_LOGW("target bundle has different fingerprint with current bundle");
-            return;
+            return false;
         }
         // external overlay does not support FA model
         if (!oldInfo.GetIsNewVersion()) {
             APP_LOGW("target bundle is not stage model");
-            return;
+            return false;
         }
         // external overlay does not support service
         if (oldInfo.GetEntryInstallationFree()) {
             APP_LOGW("target bundle is service");
-            return;
+            return false;
         }
 
         const auto &innerModuleInfos = info.second.GetInnerModuleInfos();
@@ -15125,37 +15757,58 @@ void BundleDataMgr::BuildExternalOverlayConnection(const std::string &moduleName
             }
         }
     }
+    return true;
 }
 
 void BundleDataMgr::RemoveOverlayInfoAndConnection(const InnerBundleInfo &innerBundleInfo,
     const std::string &bundleName)
 {
+    // Both passes follow the removed record's identity
+    // - an isolated record's counterpart records (its target / its
+    // carriers) live in its own user layer, a shared one's in the shared layer.
+    std::map<std::string, InnerBundleInfo> *counterpartLayer = &bundleInfos_;
+    if (innerBundleInfo.GetRecordUserId() != Constants::INVALID_USERID) {
+        auto userItem = userBundleInfos_.find(innerBundleInfo.GetRecordUserId());
+        if (userItem == userBundleInfos_.end()) {
+            APP_LOGW("no user layer %{public}d to clean overlay connection",
+                innerBundleInfo.GetRecordUserId());
+            return;
+        }
+        counterpartLayer = &(userItem->second);
+    }
+
     if (innerBundleInfo.GetOverlayType() == OVERLAY_EXTERNAL_BUNDLE) {
         std::string targetBundleName = innerBundleInfo.GetTargetBundleName();
-        auto targetInfoItem = bundleInfos_.find(targetBundleName);
-        if (targetInfoItem == bundleInfos_.end()) {
+        auto targetInfoItem = counterpartLayer->find(targetBundleName);
+        if (targetInfoItem == counterpartLayer->end()) {
             APP_LOGW("target bundle(%{public}s) is not installed", targetBundleName.c_str());
         } else {
-            InnerBundleInfo targetInnerBundleInfo = bundleInfos_.at(targetBundleName);
+            InnerBundleInfo targetInnerBundleInfo = counterpartLayer->at(targetBundleName);
             OverlayDataMgr::GetInstance()->RemoveOverlayBundleInfo(bundleName, targetInnerBundleInfo);
             if (dataStorage_->SaveStorageBundleInfo(targetInnerBundleInfo)) {
                 APP_LOGD("update storage success bundle:%{public}s", bundleName.c_str());
-                bundleInfos_.at(targetBundleName) = targetInnerBundleInfo;
+                counterpartLayer->at(targetBundleName) = targetInnerBundleInfo;
             }
         }
     }
 
     if (innerBundleInfo.GetOverlayType() == NON_OVERLAY_TYPE) {
-        for (auto &info : bundleInfos_) {
-            if (info.second.GetTargetBundleName() != bundleName) {
-                continue;
-            }
-            const auto &innerModuleInfos = info.second.GetInnerModuleInfos();
-            for (const auto &moduleInfo : innerModuleInfos) {
-                info.second.SetOverlayModuleState(moduleInfo.second.moduleName, OverlayState::OVERLAY_INVALID);
-            }
-            dataStorage_->SaveStorageBundleInfo(info.second);
+        InvalidateOverlayCarrierStates(*counterpartLayer, bundleName);
+    }
+}
+
+void BundleDataMgr::InvalidateOverlayCarrierStates(std::map<std::string, InnerBundleInfo> &carriers,
+    const std::string &bundleName)
+{
+    for (auto &info : carriers) {
+        if (info.second.GetTargetBundleName() != bundleName) {
+            continue;
         }
+        const auto &innerModuleInfos = info.second.GetInnerModuleInfos();
+        for (const auto &moduleInfo : innerModuleInfos) {
+            info.second.SetOverlayModuleState(moduleInfo.second.moduleName, OverlayState::OVERLAY_INVALID);
+        }
+        dataStorage_->SaveStorageBundleInfo(info.second);
     }
 }
 #endif

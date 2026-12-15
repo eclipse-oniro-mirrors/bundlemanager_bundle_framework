@@ -171,7 +171,9 @@ group("unittest") {
       "unittest/bms_status_receiver_proxy_test:unittest",
       "unittest/bms_syscap_tool_test:unittest",
       "unittest/bms_update_selinux_mgr_test:unittest",
+      "unittest/bms_user_isolate_data_mgr_test:unittest",
       "unittest/bms_bundle_isolation_helper_test:unittest",
+      "unittest/bms_user_isolate_storage_test:unittest",
       "unittest/bundle_install_checker_test:unittest",
       "unittest/bundle_util_test:unittest",
     ]

@@ -66,7 +66,7 @@ public:
 
     /**
      * @brief Whether the SPM delayed permission model is enabled. Reads the
-     *        system parameter persist.bms.spm.enable (default false, spec FR-19);
+     *        system parameter persist.bms.spm.enable (default true);
      *        the value is cached per process, so a change needs a restart.
      */
     static bool IsEnabled();
