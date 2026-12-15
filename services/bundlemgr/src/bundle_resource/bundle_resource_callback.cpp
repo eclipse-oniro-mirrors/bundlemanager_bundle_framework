@@ -86,7 +86,11 @@ bool BundleResourceCallback::OnApplicationThemeChanged(const std::string &theme,
         APP_LOGE("failed parse theme %{public}s", theme.c_str());
         return false;
     }
-
+#ifdef GLOBAL_RESMGR_ENABLE
+    if (!SetThemeParamForThemeChanged(themeId, themeIcon)) {
+        APP_LOGE("set theme param failed, themeId %{public}d themeIcon %{public}u", themeId, themeIcon);
+    }
+#endif
     if (themeIcon == 0) {
         APP_LOGI("themeIcon no need to change, return");
         return false;
@@ -97,11 +101,6 @@ bool BundleResourceCallback::OnApplicationThemeChanged(const std::string &theme,
         currentUserId = Constants::START_USERID;
     }
     SetConfigInFile("", theme, themeId, themeIcon, type, currentUserId);
-#ifdef GLOBAL_RESMGR_ENABLE
-    if (!SetThemeParamForThemeChanged(themeId, themeIcon)) {
-        APP_LOGE("set theme param failed, themeId %{public}d themeIcon %{public}u", themeId, themeIcon);
-    }
-#endif
 
     auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
     if (manager == nullptr) {
