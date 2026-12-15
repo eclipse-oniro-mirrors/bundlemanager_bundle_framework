@@ -159,11 +159,17 @@ public:
     bool setInfoRet = true;
     bool deleteInfosRet = true;
     bool deleteInfoRet = true;
+    int32_t getInfoCallCount = 0;
 
     // Pre-populate a slot exactly as a real rdb would store it.
     void Put(int32_t userId, const std::string& type, const Element& element)
     {
         store_[userId][type] = element;
+    }
+
+    void PutEmptySlot(int32_t userId)
+    {
+        store_.try_emplace(userId);
     }
 
     bool GetDefaultApplicationInfos(int32_t userId, std::map<std::string, Element>& infos) override
@@ -172,12 +178,16 @@ public:
             return false;
         }
         auto it = store_.find(userId);
-        infos = (it != store_.end()) ? it->second : std::map<std::string, Element>{};
+        if (it == store_.end()) {
+            return false;
+        }
+        infos = it->second;
         return true;
     }
 
     bool GetDefaultApplicationInfo(int32_t userId, const std::string& type, Element& element) override
     {
+        ++getInfoCallCount;
         if (!getInfoRet) {
             return false;
         }
@@ -991,6 +1001,60 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SendDefaultAppChangeEventIfNeeded_0100, Fun
     bool ret = DefaultAppMgr::GetInstance().SendDefaultAppChangeEventIfNeeded(
         USER_ID, {WORD_DOC_UTD_ID, WORD_DOT_UTD_ID}, {});
     EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: SendDefaultAppChangeEventIfNeeded_0200
+ * @tc.name: an element that did not change is not reported as a change
+ * @tc.desc: the type holds the same element before and after => no change event is needed and the
+ *           function returns false.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, SendDefaultAppChangeEventIfNeeded_0200,
+    Function | SmallTest | Level1)
+{
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    element.moduleName = MODULE_NAME;
+    element.abilityName = ABILITY_NAME;
+    element.type = IMAGE_UTD_ID;
+    fakeDb->Put(USER_ID, IMAGE_UTD_ID, element);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
+    std::unordered_map<std::string, std::pair<bool, Element>> originStateMap;
+    originStateMap[IMAGE_UTD_ID] = std::make_pair(true, element);
+    auto ret = DefaultAppMgr::GetInstance().SendDefaultAppChangeEventIfNeeded(
+        USER_ID, {IMAGE_UTD_ID}, originStateMap);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: SendDefaultAppChangeEventIfNeeded_0300
+ * @tc.name: a type that gained its element is reported as a change
+ * @tc.desc: the type had no element before and holds one now => a change event is needed for it and
+ *           the function returns true.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, SendDefaultAppChangeEventIfNeeded_0300,
+    Function | SmallTest | Level1)
+{
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    element.moduleName = MODULE_NAME;
+    element.abilityName = ABILITY_NAME;
+    element.type = IMAGE_UTD_ID;
+    fakeDb->Put(USER_ID, IMAGE_UTD_ID, element);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard dbGuard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
+    std::unordered_map<std::string, std::pair<bool, Element>> originStateMap;
+    originStateMap[IMAGE_UTD_ID] = std::make_pair(false, Element());
+    auto ret = DefaultAppMgr::GetInstance().SendDefaultAppChangeEventIfNeeded(
+        USER_ID, {IMAGE_UTD_ID}, originStateMap);
+    EXPECT_TRUE(ret);
 }
 
 /**
@@ -2909,14 +2973,15 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, HandleUninstallBundle_PresetExempted_0001, 
 
 /**
  * @tc.number: GetDefaultApplicationBackupData_0100
- * @tc.name: a user slot without default apps is a normal empty result
- * @tc.desc: GetDefaultApplicationInfos succeeds with an empty map => ERR_OK with an empty map,
+ * @tc.name: a persisted slot without default apps is a normal empty result
+ * @tc.desc: the user slot exists in the db and holds an empty map => ERR_OK with an empty map,
  *           which is a normal state rather than a failure
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, GetDefaultApplicationBackupData_0100, Function | SmallTest | Level1)
 {
     auto fakeDb = std::make_shared<FakeDefaultAppDb>();
     ASSERT_NE(fakeDb, nullptr);
+    fakeDb->PutEmptySlot(BROWSER_USER_ID);
     auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
     DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
     ScopeGuard dbGuard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
@@ -3083,6 +3148,8 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0120, Func
 /**
  * @tc.number: SetDefaultApplicationRestoreData_0130
  * @tc.name: a valid browser element is written back
+ * @tc.desc: the slot is empty before the restore; the element is written back and the restore reads
+ *           the current state of the restored type once for the change check.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0130, Function | SmallTest | Level1)
 {
@@ -3106,6 +3173,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0130, Func
     infos[BROWSER] = element;
     auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
     EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(fakeDb->getInfoCallCount, 1);
     Element got;
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
     EXPECT_EQ(got.bundleName, BUNDLE_NAME);
@@ -3331,8 +3399,9 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0190, Func
 /**
  * @tc.number: SetDefaultApplicationRestoreData_0200
  * @tc.name: restoring a value identical to the current one keeps the slot unchanged
- * @tc.desc: the slot already holds the same BROWSER element as the backup; the restore succeeds and
- *           the slot content stays the same.
+ * @tc.desc: the slot already holds the same BROWSER element as the backup; the restore succeeds,
+ *           the current state of the restored type is read once for the change check, and the slot
+ *           content stays the same.
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0200, Function | SmallTest | Level1)
 {
@@ -3360,6 +3429,7 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, SetDefaultApplicationRestoreData_0200, Func
     infos[BROWSER] = current;
     auto ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(BROWSER_USER_ID, infos);
     EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(fakeDb->getInfoCallCount, 1);
     std::map<std::string, Element> allInfos;
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfos(BROWSER_USER_ID, allInfos));
     ASSERT_EQ(allInfos.size(), static_cast<size_t>(1));
@@ -3573,12 +3643,15 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, BackupDefaultApps_NullDb_0001, Function | S
 
 /**
  * @tc.number: BackupDefaultApps_EmptySlot_0001
- * @tc.name: a user without persisted defaults backs up an empty segment
+ * @tc.name: a persisted slot without default apps backs up an empty segment
+ * @tc.desc: the user slot exists in the db and holds an empty map => the segment stays empty and the
+ *           backup succeeds
  */
 HWTEST_F(BmsBundleDefaultAppMgrTest, BackupDefaultApps_EmptySlot_0001, Function | SmallTest | Level1)
 {
     auto fakeDb = std::make_shared<FakeDefaultAppDb>();
     ASSERT_NE(fakeDb, nullptr);
+    fakeDb->PutEmptySlot(BROWSER_USER_ID);
     auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
     DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
     ScopeGuard dbGuard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
