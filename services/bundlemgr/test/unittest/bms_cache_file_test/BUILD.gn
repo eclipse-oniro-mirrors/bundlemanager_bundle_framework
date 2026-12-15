@@ -21,6 +21,7 @@ module_output_path = "bundle_framework/bundle_framework"
 # replace + host impl validation + IPC dispatch. Permission passes, so the
 # positive paths and param validation are reachable.
 ohos_unittest("BmsCacheFileTest") {
+  branch_protector_ret = "pac_ret"
   use_exceptions = true
   module_out_path = module_output_path
 
@@ -125,6 +126,7 @@ ohos_unittest("BmsCacheFileTest") {
 # mock rejects every caller, covering the Foundation UID gate of the three
 # IPC entries (see bms_install_daemon_test/BmsInstallDaemonHostImplTest).
 ohos_unittest("BmsCacheFilePermissionTest") {
+  branch_protector_ret = "pac_ret"
   use_exceptions = true
   module_out_path = module_output_path
 
@@ -225,11 +227,17 @@ ohos_unittest("BmsCacheFilePermissionTest") {
   }
 }
 
-# Reconcile cache lifecycle (TASK-3): drives the real install/update/uninstall
-# flows of BmsExtendResourceManagerTest (real event handler + mock installd
-# stack + mock RDB storage) against resourceManagerTest.hap, and asserts the
-# reconcile cache hooks through the mock host impl observability helpers.
-ohos_unittest("BmsCacheFileLifecycleTest") {
+# Reconcile cache lifecycle (TASK-3): pure unit suite — fabricates bundle
+# records in the mock data manager (mock RDB storage) and drives the
+# reconcile-cache hooks directly (helper entry points plus the in-process
+# installd stub chain), asserting every transfer through the mock host impl
+# observability helpers; no hap/hsp resource is installed or pushed.
+# Named ...UnitTest to stay distinct from the systemtest target of the same
+# base name (test/systemtest/common/bms/bms_cache_file_lifecycle_test): both
+# map to the same module_output_path, and an identical name makes the two
+# binaries overwrite each other's device file and xdevice result.
+ohos_unittest("BmsCacheFileLifecycleUnitTest") {
+  branch_protector_ret = "pac_ret"
   sanitize = {
     cfi = true
     cfi_cross_dso = true
@@ -273,14 +281,11 @@ ohos_unittest("BmsCacheFileLifecycleTest") {
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
+
+  # Pure unit suite (see the header comment): no hap/hsp resource target is
+  # consumed — only the xdevice resource manifest deploy stays.
   deps = [
-    # hsp_C (v1000000) and hsp_C2 (v1000001): two versions of the same shared
-    # bundle com.example.hsptest, deployed to /data/test/resource/bms/hsp and
-    # /data/test/resource/bms/hspC2 for the cross-app HSP lifecycle cases.
-    "${bundle_framework_path}/test/sceneProject/unittest/bundle_hsp/hsp_C:hsp_C",
-    "${bundle_framework_path}/test/sceneProject/unittest/bundle_hsp/hsp_C2:hsp_C2",
     "${bundle_framework_path}/test/sceneProject/unittest/ohos_test:copy_ohos_test",
-    "${bundle_framework_path}/test/sceneProject/unittest/test_bundle/resourceManagerTest:resourceManagerTest",
     "${core_path}:appexecfwk_core",
   ]
   deps += bundle_install_deps
@@ -435,6 +440,7 @@ ohos_unittest("BmsCacheFileLifecycleTest") {
 # no-record and passthrough paths); the denied target keeps the mock rejecting,
 # covering the 8521226 gate (link form mirrors bms_host_impl_permission_test).
 ohos_unittest("BmsCacheFileQueryGrantedTest") {
+  branch_protector_ret = "pac_ret"
   sanitize = {
     cfi = true
     cfi_cross_dso = true
@@ -646,6 +652,7 @@ ohos_unittest("BmsCacheFileQueryGrantedTest") {
 # Denied variant of BmsCacheFileQueryGrantedTest: the permission mock rejects
 # every caller, so the single gate returns 8521226 before the installd transfer.
 ohos_unittest("BmsCacheFileQueryDeniedTest") {
+  branch_protector_ret = "pac_ret"
   sanitize = {
     cfi = true
     cfi_cross_dso = true
@@ -855,7 +862,7 @@ ohos_unittest("BmsCacheFileQueryDeniedTest") {
 group("unittest") {
   testonly = true
   deps = [
-    ":BmsCacheFileLifecycleTest",
+    ":BmsCacheFileLifecycleUnitTest",
     ":BmsCacheFilePermissionTest",
     ":BmsCacheFileQueryDeniedTest",
     ":BmsCacheFileQueryGrantedTest",
