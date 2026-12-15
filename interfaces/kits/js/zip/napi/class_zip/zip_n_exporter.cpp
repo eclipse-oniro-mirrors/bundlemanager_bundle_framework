@@ -1733,6 +1733,9 @@ napi_value ZipNExporter::Inflate(napi_env env, napi_callback_info info)
         }
         arg->errCode = inflate(zipEntity->zs.get(), flush);
         if (arg->errCode < 0) {
+            auto iter = errCodeTable.find(arg->errCode);
+            int32_t businessCode = (iter != errCodeTable.end()) ? iter->second.first : arg->errCode;
+            APP_LOGE("Inflate failed, errorCode: %{public}d, zlibCode: %{public}d", businessCode, arg->errCode);
             return NapiBusinessError(arg->errCode, true);
         }
         return NapiBusinessError(ERRNO_NOERR);
