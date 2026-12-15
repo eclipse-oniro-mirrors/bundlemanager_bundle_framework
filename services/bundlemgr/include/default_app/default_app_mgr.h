@@ -105,6 +105,7 @@ private:
         std::map<std::string, Element>& normalizedInfos);
     void GetValidRestoreInfos(int32_t userId, const std::map<std::string, Element>& normalizedInfos,
         std::map<std::string, Element>& validInfos) const;
+    // The caller must hold mutex_ and must have checked that defaultAppDb_ is not null.
     ErrCode MergeAndWriteRestoreInfos(int32_t userId, const std::map<std::string, Element>& validInfos,
         std::unordered_map<std::string, std::pair<bool, Element>>& originStateMap) const;
     bool ShouldSendEvent(
