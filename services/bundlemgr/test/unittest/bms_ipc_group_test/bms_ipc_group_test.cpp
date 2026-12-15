@@ -21,6 +21,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "account_helper.h"
 #include "bundle_constants.h"
 #include "bundle_data_mgr.h"
 #include "bundle_mgr_host_impl.h"
@@ -670,5 +671,79 @@ HWTEST_F(BmsIpcGroupTest, UpdateIpcGroupInfos_0001, Function | SmallTest | Level
     ASSERT_TRUE(info.GetIpcGroupInfos(USERID, infos));
     ASSERT_EQ(infos.size(), 1u);
     EXPECT_EQ(infos.at(IPC_GROUP_ID_ONE).uid, TEST_GROUP_UID_FIRST);
+}
+
+namespace {
+InnerBundleInfo MakeBundleInfoWithUser(const std::string &bundleName, int32_t userId)
+{
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.uid = TEST_UID;
+    innerBundleUserInfo.bundleName = bundleName;
+    innerBundleUserInfo.bundleUserInfo.userId = userId;
+    info.AddInnerBundleUserInfo(innerBundleUserInfo);
+    return info;
+}
+}  // namespace
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0001
+ * @tc.name: test CheckBundleExistInCurrentUser, bundle installed for current user
+ * @tc.desc: 1. a system-side caller (bm tool via hdc shell, native SA) runs as user 0 while
+ *              the bundle is installed for the current active user: the check must pass
+ */
+HWTEST_F(BmsIpcGroupTest, CheckBundleExistInCurrentUser_0001, Function | SmallTest | Level0)
+{
+    int32_t currentUserId = AccountHelper::GetCurrentActiveUserId();
+    if (currentUserId == Constants::INVALID_USERID) {
+        // account service unavailable: the guard branch already rejects the check
+        auto hostImpl = GetBundleMgrHostImpl();
+        ASSERT_NE(hostImpl, nullptr);
+        EXPECT_FALSE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME));
+        return;
+    }
+
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.emplace(BUNDLE_NAME, MakeBundleInfoWithUser(BUNDLE_NAME, currentUserId));
+    ScopeGuard bundleInfoGuard([&] { dataMgr->bundleInfos_.erase(BUNDLE_NAME); });
+
+    auto hostImpl = GetBundleMgrHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    EXPECT_TRUE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME));
+}
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0002
+ * @tc.name: test CheckBundleExistInCurrentUser, bundle installed for another user
+ * @tc.desc: 1. the bundle is installed only for a user that is not the current active
+ *              user: the check must fail
+ */
+HWTEST_F(BmsIpcGroupTest, CheckBundleExistInCurrentUser_0002, Function | SmallTest | Level0)
+{
+    int32_t currentUserId = AccountHelper::GetCurrentActiveUserId();
+    int32_t otherUserId = (currentUserId == Constants::INVALID_USERID) ? USERID : currentUserId + 1;
+
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.emplace(BUNDLE_NAME, MakeBundleInfoWithUser(BUNDLE_NAME, otherUserId));
+    ScopeGuard bundleInfoGuard([&] { dataMgr->bundleInfos_.erase(BUNDLE_NAME); });
+
+    auto hostImpl = GetBundleMgrHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    EXPECT_FALSE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME));
+}
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0003
+ * @tc.name: test CheckBundleExistInCurrentUser, bundle not installed at all
+ * @tc.desc: 1. any caller is still rejected when the bundle does not exist
+ */
+HWTEST_F(BmsIpcGroupTest, CheckBundleExistInCurrentUser_0003, Function | SmallTest | Level0)
+{
+    auto hostImpl = GetBundleMgrHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    EXPECT_FALSE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME));
 }
 }  // namespace OHOS

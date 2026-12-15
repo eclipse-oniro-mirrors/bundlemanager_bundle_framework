@@ -41,6 +41,7 @@
 #include "bundle_mgr_proxy.h"
 #include "bundle_status_callback_proxy.h"
 #include "bundle_stream_installer_host_impl.h"
+#include "account_helper.h"
 #include "clean_cache_callback_proxy.h"
 #include "clone_param.h"
 #include "directory_ex.h"
@@ -14853,7 +14854,7 @@ HWTEST_F(BmsBundleKitServiceTest, CleanBundleDataFilesAcrossUser_0300, Function 
 
 /**
  * @tc.number: CompileResetBundleInUser_0100
- * @tc.name: test CompileReset with bundle not installed in calling user
+ * @tc.name: test CompileReset with bundle not installed
  * @tc.desc: 1. bundle is not installed
  *           2. should return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST
  */
@@ -14866,8 +14867,8 @@ HWTEST_F(BmsBundleKitServiceTest, CompileResetBundleInUser_0100, Function | Smal
 
 /**
  * @tc.number: CompileResetBundleInUser_0200
- * @tc.name: test CompileReset with bundle installed in calling user
- * @tc.desc: 1. bundle is installed under the calling user
+ * @tc.name: test CompileReset with bundle installed in current user
+ * @tc.desc: 1. bundle is installed under the current active user
  *           2. should return ERR_OK
  */
 HWTEST_F(BmsBundleKitServiceTest, CompileResetBundleInUser_0200, Function | SmallTest | Level1)
@@ -14882,43 +14883,26 @@ HWTEST_F(BmsBundleKitServiceTest, CompileResetBundleInUser_0200, Function | Smal
 }
 
 /**
- * @tc.number: CheckBundleExistInCallingUser_0100
- * @tc.name: test CheckBundleExistInCallingUser with dataMgr nullptr
- * @tc.desc: 1. test CheckBundleExistInCallingUser when dataMgr is nullptr
- *           2. should return false
+ * @tc.number: CompileResetBundleInUser_0300
+ * @tc.name: test CompileReset with bundle installed only for current user
+ * @tc.desc: 1. bundle is installed only for the current active user (not for user 0)
+ *           2. system-side callers (bm tool via hdc shell, native SA) run as user 0 and
+ *              must not be intercepted by the user check
+ *           3. should return ERR_OK
  */
-HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0100, Function | SmallTest | Level1)
+HWTEST_F(BmsBundleKitServiceTest, CompileResetBundleInUser_0300, Function | SmallTest | Level1)
 {
-    DataMgrGuard guard;
-    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
-    bool ret = hostImpl->CheckBundleExistInCallingUser(BUNDLE_NAME_TEST);
-    EXPECT_FALSE(ret);
-}
+    // Resolve the current active user the same way as the service so that the
+    // bundle can be installed for exactly that user.
+    int32_t currentUserId = AccountHelper::GetCurrentActiveUserId();
+    if (currentUserId == Constants::INVALID_USERID) {
+        // account service unavailable: the user check rejects the reset
+        auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+        ErrCode ret = hostImpl->CompileReset(BUNDLE_NAME_TEST, false);
+        EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+        return;
+    }
 
-/**
- * @tc.number: CheckBundleExistInCallingUser_0200
- * @tc.name: test CheckBundleExistInCallingUser with bundle not exist
- * @tc.desc: 1. test CheckBundleExistInCallingUser with empty bundleName
- *           2. test CheckBundleExistInCallingUser when bundle is not installed
- *           3. should return false
- */
-HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0200, Function | SmallTest | Level1)
-{
-    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
-    bool ret = hostImpl->CheckBundleExistInCallingUser("");
-    EXPECT_FALSE(ret);
-    ret = hostImpl->CheckBundleExistInCallingUser(BUNDLE_NAME_TEST);
-    EXPECT_FALSE(ret);
-}
-
-/**
- * @tc.number: CheckBundleExistInCallingUser_0300
- * @tc.name: test CheckBundleExistInCallingUser with bundle not installed in calling user
- * @tc.desc: 1. bundle is installed only for another user, not for the calling user
- *           2. should return false
- */
-HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0300, Function | SmallTest | Level1)
-{
     auto dataMgr = GetBundleDataMgr();
     ASSERT_NE(dataMgr, nullptr);
 
@@ -14932,7 +14916,7 @@ HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0300, Function |
     InnerBundleUserInfo innerBundleUserInfo;
     innerBundleUserInfo.bundleName = BUNDLE_NAME_TEST;
     innerBundleUserInfo.bundleUserInfo.enabled = true;
-    innerBundleUserInfo.bundleUserInfo.userId = 100; // calling user is 0
+    innerBundleUserInfo.bundleUserInfo.userId = currentUserId; // only the current active user
     innerBundleUserInfo.uid = TEST_UID;
     innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
     innerBundleInfo.SetBaseBundleInfo(bundleInfo);
@@ -14942,24 +14926,131 @@ HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0300, Function |
     EXPECT_TRUE(dataMgr->UpdateBundleInstallState(BUNDLE_NAME_TEST, InstallState::INSTALL_SUCCESS));
 
     auto hostImpl = std::make_unique<BundleMgrHostImpl>();
-    bool ret = hostImpl->CheckBundleExistInCallingUser(BUNDLE_NAME_TEST);
+    ErrCode ret = hostImpl->CompileReset(BUNDLE_NAME_TEST, false);
+    EXPECT_EQ(ret, ERR_OK);
+
+    MockUninstallBundle(BUNDLE_NAME_TEST);
+}
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0100
+ * @tc.name: test CheckBundleExistInCurrentUser with dataMgr nullptr
+ * @tc.desc: 1. test CheckBundleExistInCurrentUser when dataMgr is nullptr
+ *           2. should return false
+ */
+HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCurrentUser_0100, Function | SmallTest | Level1)
+{
+    DataMgrGuard guard;
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    bool ret = hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0200
+ * @tc.name: test CheckBundleExistInCurrentUser with bundle not exist
+ * @tc.desc: 1. test CheckBundleExistInCurrentUser with empty bundleName
+ *           2. test CheckBundleExistInCurrentUser when bundle is not installed
+ *           3. should return false
+ */
+HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCurrentUser_0200, Function | SmallTest | Level1)
+{
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    bool ret = hostImpl->CheckBundleExistInCurrentUser("");
+    EXPECT_FALSE(ret);
+    ret = hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: CheckBundleExistInCurrentUser_0300
+ * @tc.name: test CheckBundleExistInCurrentUser with bundle not installed in current user
+ * @tc.desc: 1. bundle is installed only for another user, not for the current active user
+ *           2. should return false
+ */
+HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCurrentUser_0300, Function | SmallTest | Level1)
+{
+    // Resolve the current active user the same way as the service so that the
+    // bundle can be installed for a user guaranteed not to be the current one.
+    int32_t currentUserId = AccountHelper::GetCurrentActiveUserId();
+    if (currentUserId == Constants::INVALID_USERID) {
+        // account service unavailable: the guard branch already rejects the check
+        auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+        EXPECT_FALSE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST));
+        return;
+    }
+
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    InnerBundleInfo innerBundleInfo;
+    ApplicationInfo appInfo;
+    AddApplicationInfo(BUNDLE_NAME_TEST, appInfo);
+    BundleInfo bundleInfo;
+    AddBundleInfo(BUNDLE_NAME_TEST, bundleInfo);
+    innerBundleInfo.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.bundleName = BUNDLE_NAME_TEST;
+    innerBundleUserInfo.bundleUserInfo.enabled = true;
+    innerBundleUserInfo.bundleUserInfo.userId = currentUserId + 1; // not the current user
+    innerBundleUserInfo.uid = TEST_UID;
+    innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
+    innerBundleInfo.SetBaseBundleInfo(bundleInfo);
+
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(BUNDLE_NAME_TEST, InstallState::INSTALL_START));
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo(BUNDLE_NAME_TEST, innerBundleInfo));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(BUNDLE_NAME_TEST, InstallState::INSTALL_SUCCESS));
+
+    auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    bool ret = hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST);
     EXPECT_FALSE(ret);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);
 }
 
 /**
- * @tc.number: CheckBundleExistInCallingUser_0400
- * @tc.name: test CheckBundleExistInCallingUser with bundle installed in calling user
- * @tc.desc: 1. bundle is installed under the calling user
+ * @tc.number: CheckBundleExistInCurrentUser_0400
+ * @tc.name: test CheckBundleExistInCurrentUser with bundle installed in current user
+ * @tc.desc: 1. bundle is installed under the current active user
  *           2. should return true
  */
-HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCallingUser_0400, Function | SmallTest | Level1)
+HWTEST_F(BmsBundleKitServiceTest, CheckBundleExistInCurrentUser_0400, Function | SmallTest | Level1)
 {
-    MockInstallBundle(BUNDLE_NAME_TEST, MODULE_NAME_TEST, ABILITY_NAME_TEST);
+    // Resolve the current active user the same way as the service so that the
+    // bundle can be installed for exactly that user.
+    int32_t currentUserId = AccountHelper::GetCurrentActiveUserId();
+    if (currentUserId == Constants::INVALID_USERID) {
+        // account service unavailable: the guard branch already rejects the check
+        auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+        EXPECT_FALSE(hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST));
+        return;
+    }
+
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    InnerBundleInfo innerBundleInfo;
+    ApplicationInfo appInfo;
+    AddApplicationInfo(BUNDLE_NAME_TEST, appInfo);
+    BundleInfo bundleInfo;
+    AddBundleInfo(BUNDLE_NAME_TEST, bundleInfo);
+    innerBundleInfo.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.bundleName = BUNDLE_NAME_TEST;
+    innerBundleUserInfo.bundleUserInfo.enabled = true;
+    innerBundleUserInfo.bundleUserInfo.userId = currentUserId; // the current active user
+    innerBundleUserInfo.uid = TEST_UID;
+    innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
+    innerBundleInfo.SetBaseBundleInfo(bundleInfo);
+
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(BUNDLE_NAME_TEST, InstallState::INSTALL_START));
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo(BUNDLE_NAME_TEST, innerBundleInfo));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(BUNDLE_NAME_TEST, InstallState::INSTALL_SUCCESS));
 
     auto hostImpl = std::make_unique<BundleMgrHostImpl>();
-    bool ret = hostImpl->CheckBundleExistInCallingUser(BUNDLE_NAME_TEST);
+    bool ret = hostImpl->CheckBundleExistInCurrentUser(BUNDLE_NAME_TEST);
     EXPECT_TRUE(ret);
 
     MockUninstallBundle(BUNDLE_NAME_TEST);

@@ -3097,17 +3097,24 @@ ErrCode BundleMgrHostImpl::CompileProcessAOT(const std::string &bundleName, cons
     return AOTHandler::GetInstance().HandleCompile(bundleName, compileMode, isAllBundle, compileResults);
 }
 
-bool BundleMgrHostImpl::CheckBundleExistInCallingUser(const std::string &bundleName)
+bool BundleMgrHostImpl::CheckBundleExistInCurrentUser(const std::string &bundleName)
 {
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr == nullptr) {
         APP_LOGE("DataMgr is nullptr");
         return false;
     }
-    int32_t userId = BundleUtil::GetUserIdByCallingUid();
     InnerBundleInfo innerBundleInfo;
     if (!dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo)) {
         APP_LOGE("bundle %{public}s is not exist", bundleName.c_str());
+        return false;
+    }
+    // Check the bundle against the current active user instead of the calling user:
+    // system-side callers (bm tool via hdc shell, native SA) run as user 0 while the
+    // target bundle is usually installed for the current active user.
+    int32_t userId = AccountHelper::GetCurrentActiveUserId();
+    if (userId == Constants::INVALID_USERID) {
+        APP_LOGE("failed to get current active user");
         return false;
     }
     InnerBundleUserInfo innerBundleUserInfo;
@@ -3134,7 +3141,7 @@ ErrCode BundleMgrHostImpl::CompileReset(const std::string &bundleName, bool isAl
             return checkDebugResult;
         }
     }
-    if (!isAllBundle && !CheckBundleExistInCallingUser(bundleName)) {
+    if (!isAllBundle && !CheckBundleExistInCurrentUser(bundleName)) {
         return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
     }
     AOTHandler::GetInstance().HandleResetBundleAOT(bundleName, isAllBundle);
