@@ -353,18 +353,18 @@ std::string GetBootCacheName(const InnerBundleInfo &info)
     return info.IsDualModeCloneApp() ? DualModeHelper::GetDualModeBundleName(name) : name;
 }
 
-bool HasSameCacheFileRecord(const ReconcileCacheParam &lhs, const ReconcileCacheParam &rhs)
+// HAP metadata cannot resolve differences in the installed user lists.
+bool HasSameCacheProfile(const ReconcileCacheParam &lhs, const ReconcileCacheParam &rhs)
 {
     if (std::tie(lhs.bundleName, lhs.versionCode, lhs.entryModuleName, lhs.entryAbilityName, lhs.entryVisible,
         lhs.isSystemApp, lhs.bundleType) != std::tie(rhs.bundleName, rhs.versionCode, rhs.entryModuleName,
         rhs.entryAbilityName, rhs.entryVisible, rhs.isSystemApp, rhs.bundleType)) {
         return false;
     }
-    return std::is_permutation(lhs.userIds.begin(), lhs.userIds.end(), rhs.userIds.begin(), rhs.userIds.end()) &&
-        std::is_permutation(lhs.modules.begin(), lhs.modules.end(), rhs.modules.begin(), rhs.modules.end(),
-            [](const auto &left, const auto &right) {
-                return left.moduleName == right.moduleName && left.hapPath == right.hapPath;
-            });
+    return std::is_permutation(lhs.modules.begin(), lhs.modules.end(), rhs.modules.begin(), rhs.modules.end(),
+        [](const auto &left, const auto &right) {
+            return left.moduleName == right.moduleName && left.hapPath == right.hapPath;
+        });
 }
 
 bool ScanDir(const std::string &dir, ScanMode mode, ResultMode result, std::vector<std::string> &paths)
@@ -828,20 +828,6 @@ void ReconcileMissingCache(const BootScope &scope, const CacheRepair &repair)
     APP_LOGI("bundle_cache rebuild finished for %{public}s", repair.name.c_str());
 }
 
-bool RefreshMismatchedCacheFile(const BootScope &scope, const InnerBundleInfo &installed,
-    const ReconcileCacheParam &fileRecord, const PreInstallBundleInfo *preinstall)
-{
-    InnerBundleInfo profile;
-    if (!ScanProfileForReconcile(installed, fileRecord, preinstall, profile) ||
-        !RestoreBootReconcileUsers(scope, profile, fileRecord.userIds) ||
-        !scope.db.UpdateBootReconcileBundle(profile)) {
-        return false;
-    }
-    ReconcileCacheParam rebuilt;
-    return ReconcileCacheHelper::BuildParam(profile, rebuilt) &&
-        InstalldClient::GetInstance()->CreateReconcileCache(rebuilt) == ERR_OK;
-}
-
 void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
 {
     std::unique_lock packageLock(scope.db.GetBundleMutex(repair.name), std::try_to_lock);
@@ -855,13 +841,34 @@ void ReconcileMismatchedCache(const BootScope &scope, const CacheRepair &repair)
     ReconcileCacheParam fileRecord;
     ReconcileCacheParam memoryRecord;
     if (InstalldClient::GetInstance()->ParseReconcileCache(repair.cacheName, fileRecord) != ERR_OK ||
-        fileRecord.bundleName != repair.cacheName || !ReconcileCacheHelper::BuildParam(current, memoryRecord) ||
-        HasSameCacheFileRecord(memoryRecord, fileRecord)) {
-        APP_LOGI("bundle_cache refresh skipped after recheck for %{public}s", repair.name.c_str());
+        fileRecord.bundleName != repair.cacheName || !ReconcileCacheHelper::BuildParam(current, memoryRecord)) {
+        APP_LOGW("bundle_cache recheck failed for %{public}s", repair.name.c_str());
         return;
     }
-    if (!RefreshMismatchedCacheFile(scope, current, fileRecord, repair.preinstall)) {
-        APP_LOGW("boot reconcile mismatched cache file repair deferred for %{public}s", repair.name.c_str());
+    if (HasSameCacheProfile(memoryRecord, fileRecord)) {
+        return;
+    }
+
+    InnerBundleInfo profile;
+    if (!ScanProfileForReconcile(current, fileRecord, repair.preinstall, profile)) {
+        APP_LOGW("bundle_cache scan failed for %{public}s", repair.name.c_str());
+        return;
+    }
+    if (!scope.IsRunning()) {
+        return;
+    }
+    if (!scope.db.UpdateBootReconcileBundle(profile)) {
+        APP_LOGW("bundle_cache DB repair failed for %{public}s", repair.name.c_str());
+    }
+    ReconcileCacheParam rebuilt;
+    if (!scope.IsRunning() || !ReconcileCacheHelper::BuildParam(profile, rebuilt) ||
+        HasSameCacheProfile(fileRecord, rebuilt)) {
+        return;
+    }
+    rebuilt.userIds = std::move(fileRecord.userIds);
+    const auto ret = InstalldClient::GetInstance()->CreateReconcileCache(rebuilt);
+    if (ret != ERR_OK) {
+        APP_LOGW("bundle_cache refresh failed for %{public}s, ret=%{public}d", repair.name.c_str(), ret);
     } else {
         APP_LOGI("bundle_cache refreshed for %{public}s", repair.name.c_str());
     }
@@ -957,7 +964,7 @@ bool ReconcileBundleCache(const BootScope &scope)
         } else {
             ReconcileCacheParam memoryRecord;
             if (ReconcileCacheHelper::BuildParam(snapshot, memoryRecord) &&
-                !HasSameCacheFileRecord(memoryRecord, *file->second)) {
+                !HasSameCacheProfile(memoryRecord, *file->second)) {
                 repairs.push_back({CacheRepairAction::REFRESH_BUNDLE, priority, name, key});
             }
         }

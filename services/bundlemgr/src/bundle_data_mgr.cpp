@@ -13282,7 +13282,7 @@ bool BundleDataMgr::SaveBootReconcileBundle(InnerBundleInfo &info)
     return true;
 }
 
-bool BundleDataMgr::UpdateBootReconcileBundle(InnerBundleInfo &profile)
+bool BundleDataMgr::UpdateBootReconcileBundle(const InnerBundleInfo &profile)
 {
     const auto name = profile.GetBundleName();
     std::unique_lock lock(bundleInfoMutex_);
@@ -13297,37 +13297,25 @@ bool BundleDataMgr::UpdateBootReconcileBundle(InnerBundleInfo &profile)
         return false;
     }
 
-    // Publish the complete scanned record only after the replacement has been persisted.
-    profile.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
-    if (!dataStorage_->SaveStorageBundleInfo(profile)) {
+    // Assignment deep-copies the shared application and bundle metadata before any edits.
+    InnerBundleInfo updated;
+    updated = it->second;
+    if (!updated.ReconcileHapProfile(profile)) {
+        return true;
+    }
+    if (!dataStorage_->SaveStorageBundleInfo(updated)) {
         return false;
     }
-    if (it->second.GetApplicationBundleType() != profile.GetApplicationBundleType()) {
+    if (it->second.GetApplicationBundleType() != updated.GetApplicationBundleType()) {
         std::lock_guard hspLock(hspBundleNameMutex_);
-        if (profile.GetApplicationBundleType() == BundleType::APP_SERVICE_FWK) {
+        if (updated.GetApplicationBundleType() == BundleType::APP_SERVICE_FWK) {
             appServiceHspBundleName_.insert(name);
         } else {
             appServiceHspBundleName_.erase(name);
         }
     }
-    {
-        std::unique_lock idLock(bundleIdMapMutex_);
-        for (const auto &[key, user] : it->second.GetInnerBundleUserInfos()) {
-            if (user.uid < Constants::BASE_APP_UID || user.uid == user.bundleUserInfo.userId) {
-                continue;
-            }
-            auto entry = bundleIdMap_.find(user.uid % Constants::BASE_USER_RANGE);
-            if (entry != bundleIdMap_.end() && entry->second == name) {
-                bundleIdMap_.erase(entry);
-            }
-        }
-    }
-    it->second = profile;
-    for (const auto &[key, user] : profile.GetInnerBundleUserInfos()) {
-        if (user.uid >= Constants::BASE_APP_UID && user.uid != user.bundleUserInfo.userId) {
-            InsertBundleIdMapEntry(user.uid, name);
-        }
-    }
+    it->second = updated;
+    APP_LOGI("bundle_cache DB profile refreshed for %{public}s", name.c_str());
     return true;
 }
 

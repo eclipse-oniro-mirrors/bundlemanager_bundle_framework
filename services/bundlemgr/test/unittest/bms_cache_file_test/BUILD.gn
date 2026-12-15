@@ -227,11 +227,11 @@ ohos_unittest("BmsCacheFilePermissionTest") {
   }
 }
 
-# Reconcile cache lifecycle (TASK-3): pure unit suite — fabricates bundle
-# records in the mock data manager (mock RDB storage) and drives the
+# Reconcile cache lifecycle (TASK-3): the lifecycle cases fabricate bundle
+# records in the mock data manager (mock RDB storage) and drive the
 # reconcile-cache hooks directly (helper entry points plus the in-process
 # installd stub chain), asserting every transfer through the mock host impl
-# observability helpers; no hap/hsp resource is installed or pushed.
+# observability helpers. Boot cases parse deployed HAP/HSP fixtures without installing them.
 # Named ...UnitTest to stay distinct from the systemtest target of the same
 # base name (test/systemtest/common/bms/bms_cache_file_lifecycle_test): both
 # map to the same module_output_path, and an identical name makes the two
@@ -274,7 +274,10 @@ ohos_unittest("BmsCacheFileLifecycleUnitTest") {
   sources -= [ "${services_path}/bundlemgr/src/installd_client.cpp" ]
   sources += [ "${services_path}/bundlemgr/test/mock/src/installd_client.cpp" ]
 
-  sources += [ "bms_cache_file_lifecycle_test.cpp" ]
+  sources += [
+    "bms_boot_reconcile_test.cpp",
+    "bms_cache_file_lifecycle_test.cpp",
+  ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = []
@@ -282,10 +285,10 @@ ohos_unittest("BmsCacheFileLifecycleUnitTest") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
 
-  # Pure unit suite (see the header comment): no hap/hsp resource target is
-  # consumed — only the xdevice resource manifest deploy stays.
   deps = [
+    "${bundle_framework_path}/test/sceneProject/unittest/bundle_hsp/hsp_C:hsp_C",
     "${bundle_framework_path}/test/sceneProject/unittest/ohos_test:copy_ohos_test",
+    "${bundle_framework_path}/test/sceneProject/unittest/test_bundle/resourceManagerTest:resourceManagerTest",
     "${core_path}:appexecfwk_core",
   ]
   deps += bundle_install_deps

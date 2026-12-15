@@ -18,6 +18,7 @@
 
 #include <limits>
 #include <regex>
+#include <type_traits>
 
 #ifdef BUNDLE_FRAMEWORK_APP_CONTROL
 #include "app_control_constants.h"
@@ -2473,6 +2474,84 @@ void InnerBundleInfo::UpdateBaseApplicationInfo(const InnerBundleInfo &newInfo)
     baseApplicationInfo_->allowListenBundleChangedEvent =
         applicationInfo.allowListenBundleChangedEvent;
     baseApplicationInfo_->nativeChildProcessPreloadSoList = applicationInfo.nativeChildProcessPreloadSoList;
+}
+
+namespace {
+// Only select fields owned by the package parser. Installation and per-user state stay in DB.
+template<typename T, typename... Fields>
+bool SyncHapFields(T &target, const T &source, Fields... fields)
+{
+    bool changed = false;
+    auto sync = [&](auto field) {
+        using Value = std::decay_t<decltype(source.*field)>;
+        if constexpr (std::is_same_v<Value, std::string> || std::is_same_v<Value, std::vector<std::string>>) {
+            if ((source.*field).empty()) {
+                return;
+            }
+        }
+        if (target.*field != source.*field) {
+            target.*field = source.*field;
+            changed = true;
+        }
+    };
+    (sync(fields), ...);
+    return changed;
+}
+
+template<typename T>
+bool SyncHapComponents(std::map<std::string, T> &installed, const std::map<std::string, T> &scanned)
+{
+    bool changed = false;
+    for (const auto &[key, source] : scanned) {
+        auto [it, inserted] = installed.try_emplace(key, source);
+        if (inserted || SyncHapFields(it->second, source, &T::name, &T::moduleName, &T::visible, &T::type,
+            &T::srcEntrance, &T::process, &T::labelId, &T::iconId, &T::descriptionId, &T::label, &T::description)) {
+            changed = true;
+        }
+    }
+    return changed;
+}
+}
+
+bool InnerBundleInfo::ReconcileHapProfile(const InnerBundleInfo &profile)
+{
+    bool changed = SyncHapFields(*baseBundleInfo_, *profile.baseBundleInfo_, &BundleInfo::versionCode,
+        &BundleInfo::versionName, &BundleInfo::buildVersion, &BundleInfo::minCompatibleVersionCode,
+        &BundleInfo::compatibleVersion, &BundleInfo::compatibleMinorVersion, &BundleInfo::compatiblePatchVersion,
+        &BundleInfo::targetVersion, &BundleInfo::targetMinorApiVersion, &BundleInfo::targetPatchApiVersion,
+        &BundleInfo::vendor);
+    if (profile.HasEntry()) {
+        changed |= SyncHapFields(*baseBundleInfo_, *profile.baseBundleInfo_, &BundleInfo::mainEntry,
+            &BundleInfo::entryModuleName);
+    }
+    changed |= SyncHapFields(*baseApplicationInfo_, *profile.baseApplicationInfo_, &ApplicationInfo::versionCode,
+        &ApplicationInfo::versionName, &ApplicationInfo::bundleType, &ApplicationInfo::isSystemApp,
+        &ApplicationInfo::apiCompatibleVersion, &ApplicationInfo::apiTargetVersion,
+        &ApplicationInfo::compatibleMinorVersion, &ApplicationInfo::compatiblePatchVersion,
+        &ApplicationInfo::targetMinorApiVersion, &ApplicationInfo::targetPatchApiVersion,
+        &ApplicationInfo::minCompatibleVersionCode, &ApplicationInfo::vendor, &ApplicationInfo::labelId,
+        &ApplicationInfo::iconId, &ApplicationInfo::descriptionId, &ApplicationInfo::label,
+        &ApplicationInfo::description, &ApplicationInfo::icon);
+    if (appType_ != profile.appType_) {
+        appType_ = profile.appType_;
+        changed = true;
+    }
+
+    // Iterate the scan so a module or component absent from it is never deleted.
+    for (const auto &[key, source] : profile.innerModuleInfos_) {
+        auto [it, inserted] = innerModuleInfos_.try_emplace(key, source);
+        if (inserted || SyncHapFields(it->second, source, &InnerModuleInfo::hapPath, &InnerModuleInfo::moduleName,
+            &InnerModuleInfo::modulePackage, &InnerModuleInfo::mainAbility, &InnerModuleInfo::entryAbilityKey,
+            &InnerModuleInfo::isEntry, &InnerModuleInfo::versionCode, &InnerModuleInfo::versionName,
+            &InnerModuleInfo::labelId, &InnerModuleInfo::iconId, &InnerModuleInfo::descriptionId,
+            &InnerModuleInfo::label, &InnerModuleInfo::icon, &InnerModuleInfo::description,
+            &InnerModuleInfo::srcEntrance, &InnerModuleInfo::deviceTypes)) {
+            changed = true;
+        }
+    }
+    changed |= SyncHapComponents(baseAbilityInfos_, profile.baseAbilityInfos_);
+    changed |= SyncHapComponents(baseExtensionInfos_, profile.baseExtensionInfos_);
+    return changed;
 }
 
 void InnerBundleInfo::UpdatePartialInnerBundleInfo(const InnerBundleInfo &info)

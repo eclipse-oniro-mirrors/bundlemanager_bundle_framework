@@ -552,6 +552,8 @@ public:
      */
     void UpdateBaseApplicationInfo(const InnerBundleInfo &newInfo);
     void UpdatePartialInnerBundleInfo(const InnerBundleInfo &info);
+    // Returns true only when the scanned package changed a static field.
+    bool ReconcileHapProfile(const InnerBundleInfo &profile);
     /**
      * @brief Get application enabled.
      * @param userId Indicates the user ID.

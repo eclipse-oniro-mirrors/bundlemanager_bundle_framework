@@ -1400,8 +1400,8 @@ public:
     std::shared_ptr<std::set<std::string>> BeginBootReconcile(std::vector<std::string> &names);
     // Caller holds the original bundle name's package mutex until the recovered record is published.
     bool SaveBootReconcileBundle(InnerBundleInfo &info);
-    // Caller holds the package mutex and supplies a complete replacement record.
-    bool UpdateBootReconcileBundle(InnerBundleInfo &profile);
+    // Caller holds the package mutex. An unchanged profile succeeds without a DB write.
+    bool UpdateBootReconcileBundle(const InnerBundleInfo &profile);
     bool ReadBootReconcileInfo(const std::string &name, InnerBundleInfo &info) const;
     bool IsBootReconcileEligible(const std::string &name) const;
     bool SaveBootReconcileIdentity(const std::string &name, int32_t userId, const InnerBundleUserInfo &expected,
