@@ -158,73 +158,97 @@ ErrCode DefaultAppMgr::GetDefaultApplicationBackupData(
 ErrCode DefaultAppMgr::SetDefaultApplicationRestoreData(
     int32_t userId, const std::map<std::string, Element>& infos) const
 {
+    // Merge semantics (restore to a backup snapshot): only the restored entries that pass the
+    // full IsElementValid check (installed bundle / matching skill / BROWSER permission) replace
+    // the current value of their type, with the restored value taking precedence. Types that are
+    // absent from the restore content are left untouched, so defaults added after the backup
+    // (e.g. a type introduced by a later system update) are never clobbered.
+    std::map<std::string, Element> normalizedInfos;
+    std::map<std::string, Element> validInfos;
     std::unordered_map<std::string, std::pair<bool, Element>> originStateMap;
-    std::vector<std::string> restoredTypes;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (defaultAppDb_ == nullptr) {
             LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
             return ERR_APPEXECFWK_NULL_PTR;
         }
-        std::map<std::string, Element> normalizedInfos;
-        for (const auto& item : infos) {
-            if (item.first.size() > TYPE_MAX_SIZE) {
-                LOG_W(BMS_TAG_DEFAULT, "skip default app element whose type is too long, userId:%{public}d",
-                    userId);
-                continue;
-            }
-            std::vector<std::string> normalizedTypes = Normalize(item.first);
-            if (normalizedTypes.empty()) {
-                LOG_W(BMS_TAG_DEFAULT, "skip default app element with invalid type, userId:%{public}d", userId);
-                continue;
-            }
-            for (const auto& normalizedType : normalizedTypes) {
-                Element element = item.second;
-                element.type = normalizedType;
-                normalizedInfos[normalizedType] = element;
-            }
-        }
-        // Merge semantics (restore to a backup snapshot): only the restored entries that pass the
-        // full IsElementValid check (installed bundle / matching skill / BROWSER permission) replace
-        // the current value of their type, with the restored value taking precedence. Types that are
-        // absent from the restore content are left untouched, so defaults added after the backup
-        // (e.g. a type introduced by a later system update) are never clobbered.
-        std::map<std::string, Element> validInfos;
-        for (const auto& item : normalizedInfos) {
-            if (IsElementValid(userId, item.first, item.second) != ERR_OK) {
-                LOG_W(BMS_TAG_DEFAULT, "skip default app element not valid for type:%{public}s",
-                    item.first.c_str());
-                continue;
-            }
-            validInfos.emplace(item.first, item.second);
-        }
+        NormalizeRestoreInfos(userId, infos, normalizedInfos);
+        GetValidRestoreInfos(userId, normalizedInfos, validInfos);
         if (validInfos.empty()) {
             // Nothing valid to restore for this user; keep the current defaults untouched.
             LOG_W(BMS_TAG_DEFAULT, "no valid default app element to restore, skip writing for userId:%{public}d",
                 userId);
             return ERR_OK;
         }
-        // Read the current slot and merge the validated restored entries over it; residual types
-        // stay as-is, then write the merged snapshot back in one update.
-        std::map<std::string, Element> mergedInfos;
-        (void)defaultAppDb_->GetDefaultApplicationInfos(userId, mergedInfos);
-        for (const auto& item : validInfos) {
-            auto it = mergedInfos.find(item.first);
-            if (it != mergedInfos.end()) {
-                originStateMap[item.first] = std::make_pair(true, it->second);
-            } else {
-                originStateMap[item.first] = std::make_pair(false, Element());
-            }
-            restoredTypes.emplace_back(item.first);
-            mergedInfos[item.first] = item.second;
+        ErrCode ret = MergeAndWriteRestoreInfos(userId, validInfos, originStateMap);
+        if (ret != ERR_OK) {
+            return ret;
         }
-        if (!defaultAppDb_->SetDefaultApplicationInfos(userId, mergedInfos)) {
-            LOG_E(BMS_TAG_DEFAULT, "restore default app data failed, userId:%{public}d", userId);
-            return ERR_APPEXECFWK_DB_UPDATE_ERROR;
-        }
-        LOG_I(BMS_TAG_DEFAULT, "restore default app data success, userId:%{public}d", userId);
+    }
+    std::vector<std::string> restoredTypes;
+    for (const auto& item : validInfos) {
+        restoredTypes.emplace_back(item.first);
     }
     SendDefaultAppChangeEventIfNeeded(userId, restoredTypes, originStateMap);
+    return ERR_OK;
+}
+
+void DefaultAppMgr::NormalizeRestoreInfos(int32_t userId, const std::map<std::string, Element>& infos,
+    std::map<std::string, Element>& normalizedInfos)
+{
+    for (const auto& item : infos) {
+        if (item.first.size() > TYPE_MAX_SIZE) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element whose type is too long, userId:%{public}d",
+                userId);
+            continue;
+        }
+        std::vector<std::string> normalizedTypes = Normalize(item.first);
+        if (normalizedTypes.empty()) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element with invalid type, userId:%{public}d", userId);
+            continue;
+        }
+        for (const auto& normalizedType : normalizedTypes) {
+            Element element = item.second;
+            element.type = normalizedType;
+            normalizedInfos[normalizedType] = element;
+        }
+    }
+}
+
+void DefaultAppMgr::GetValidRestoreInfos(int32_t userId, const std::map<std::string, Element>& normalizedInfos,
+    std::map<std::string, Element>& validInfos) const
+{
+    for (const auto& item : normalizedInfos) {
+        if (IsElementValid(userId, item.first, item.second) != ERR_OK) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element not valid for type:%{public}s",
+                item.first.c_str());
+            continue;
+        }
+        validInfos.emplace(item.first, item.second);
+    }
+}
+
+// Read the current slot and merge the validated restored entries over it; residual types
+// stay as-is, then write the merged snapshot back in one update.
+ErrCode DefaultAppMgr::MergeAndWriteRestoreInfos(int32_t userId, const std::map<std::string, Element>& validInfos,
+    std::unordered_map<std::string, std::pair<bool, Element>>& originStateMap) const
+{
+    std::map<std::string, Element> mergedInfos;
+    (void)defaultAppDb_->GetDefaultApplicationInfos(userId, mergedInfos);
+    for (const auto& item : validInfos) {
+        auto it = mergedInfos.find(item.first);
+        if (it != mergedInfos.end()) {
+            originStateMap[item.first] = std::make_pair(true, it->second);
+        } else {
+            originStateMap[item.first] = std::make_pair(false, Element());
+        }
+        mergedInfos[item.first] = item.second;
+    }
+    if (!defaultAppDb_->SetDefaultApplicationInfos(userId, mergedInfos)) {
+        LOG_E(BMS_TAG_DEFAULT, "restore default app data failed, userId:%{public}d", userId);
+        return ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    LOG_I(BMS_TAG_DEFAULT, "restore default app data success, userId:%{public}d", userId);
     return ERR_OK;
 }
 
