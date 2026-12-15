@@ -25,6 +25,7 @@ ohos_unittest("BmsBundleInstallerProxyTest") {
   module_out_path = module_output_path
   include_dirs = [
     "${bundle_framework_path}interfaces/inner_api/appexecfwk_core/include/bundlemgr",
+    "${services_path}/bundlemgr/include",
     "${services_path}/bundlemgr/test/mock/include",
   ]
   sources = [
@@ -39,6 +40,7 @@ ohos_unittest("BmsBundleInstallerProxyTest") {
     "${base_path}:appexecfwk_base",
     "${common_path}:libappexecfwk_common",
     "${core_path}:appexecfwk_core",
+    "${kits_path}/js/common:bundle_napi_common",
   ]
 
   defines = [ "APP_LOG_TAG = \"BundleMgrTool\"" ]
@@ -49,6 +51,8 @@ ohos_unittest("BmsBundleInstallerProxyTest") {
     "googletest:gtest_main",
     "hilog:libhilog",
     "ipc:ipc_core",
+    "napi:ace_napi",
+    "node:node_header_notice",
     "safwk:api_cache_manager",
     "samgr:samgr_proxy",
   ]

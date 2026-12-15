@@ -24,6 +24,8 @@ namespace OHOS {
 namespace AppExecFwk {
 class BundleFileUtil {
 public:
+    static bool CheckInstallFilePaths(const std::vector<std::string> &bundlePaths,
+        std::vector<std::string> &realPaths, bool &sizeExceeded);
     static bool CheckFilePath(const std::string &bundlePath, std::string &realPath);
     static bool CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths);
     static constexpr int64_t LEGACY_INSTALL_PACKAGE_SIZE_LIMIT = 4LL * 1024 * 1024 * 1024;
@@ -37,6 +39,12 @@ public:
     static bool IsExistDir(const std::string &dirPath);
     static bool IsReportDataPartitionUsageEvent(const std::string &path);
     static int32_t GetCloneMaxCount();
+
+private:
+    static bool CheckInstallFilePath(const std::string &bundlePath, std::string &realPath, bool &sizeExceeded);
+    static bool CheckInstallDirectory(const std::string &currentBundlePath,
+        std::vector<std::string> &hapFileList, bool &sizeExceeded);
+    static bool CheckFileSizeImpl(const std::string &bundlePath, int64_t fileSize, bool &sizeExceeded);
 };
 } // AppExecFwk
 } // OHOS

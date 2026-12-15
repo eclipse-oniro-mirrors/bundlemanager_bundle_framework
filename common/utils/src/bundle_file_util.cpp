@@ -60,6 +60,12 @@ int64_t BundleFileUtil::GetMaxInstallPackageSize()
 
 bool BundleFileUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
 {
+    bool sizeExceeded = false;
+    return CheckInstallFilePath(bundlePath, realPath, sizeExceeded);
+}
+
+bool BundleFileUtil::CheckInstallFilePath(const std::string &bundlePath, std::string &realPath, bool &sizeExceeded)
+{
     if (!CheckFileName(bundlePath)) {
         APP_LOGE("bundle file path invalid");
         return false;
@@ -86,15 +92,19 @@ bool BundleFileUtil::CheckFilePath(const std::string &bundlePath, std::string &r
     const bool isPackage = CheckFileType(bundlePath, INSTALL_FILE_SUFFIX) ||
         CheckFileType(bundlePath, HSP_FILE_SUFFIX) || CheckFileType(bundlePath, APP_FILE_SUFFIX);
     const int64_t maxSize = isPackage ? GetMaxInstallPackageSize() : MAX_HAP_SIZE;
-    if (!CheckFileSize(realPath, maxSize)) {
-        APP_LOGE("path is not a regular file or file size is too large");
-        return false;
-    }
-    return true;
+    return CheckFileSizeImpl(realPath, maxSize, sizeExceeded);
 }
 
 bool BundleFileUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
 {
+    bool sizeExceeded = false;
+    return CheckInstallFilePaths(bundlePaths, realPaths, sizeExceeded);
+}
+
+bool BundleFileUtil::CheckInstallFilePaths(const std::vector<std::string> &bundlePaths,
+    std::vector<std::string> &realPaths, bool &sizeExceeded)
+{
+    sizeExceeded = false;
     // there are three cases for bundlePaths:
     // 1. one bundle direction in the bundlePaths, some hap files under this bundle direction.
     // 2. one hap direction in the bundlePaths.
@@ -110,21 +120,17 @@ bool BundleFileUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, 
         const std::string& bundlePath = bundlePaths.front();
         std::string realPath = "";
         // it is a file
-        if (CheckFilePath(bundlePaths.front(), realPath)) {
+        if (CheckInstallFilePath(bundlePath, realPath, sizeExceeded)) {
             APP_LOGD("path is a file");
             realPaths.emplace_back(realPath);
             return true;
         }
-        if (!GetHapFilesFromBundlePath(bundlePath, realPaths)) {
-            APP_LOGE("GetHapFilesFromBundlePath failed :%{public}s", bundlePaths.front().c_str());
-            return false;
-        }
-        return true;
+        return !sizeExceeded && CheckInstallDirectory(bundlePath, realPaths, sizeExceeded);
     }
     APP_LOGD("bundlePaths has more than one element");
     for (const std::string &bundlePath : bundlePaths) {
         std::string realPath = "";
-        if (!CheckFilePath(bundlePath, realPath)) {
+        if (!CheckInstallFilePath(bundlePath, realPath, sizeExceeded)) {
             return false;
         }
         realPaths.emplace_back(realPath);
@@ -165,6 +171,12 @@ bool BundleFileUtil::CheckFileName(const std::string &fileName)
 
 bool BundleFileUtil::CheckFileSize(const std::string &bundlePath, const int64_t fileSize)
 {
+    bool sizeExceeded = false;
+    return CheckFileSizeImpl(bundlePath, fileSize, sizeExceeded);
+}
+
+bool BundleFileUtil::CheckFileSizeImpl(const std::string &bundlePath, int64_t fileSize, bool &sizeExceeded)
+{
     struct stat fileInfo = { 0 };
     if (stat(bundlePath.c_str(), &fileInfo) != 0) {
         APP_LOGE("call stat error:%{public}d %{public}s", errno, bundlePath.c_str());
@@ -175,6 +187,9 @@ bool BundleFileUtil::CheckFileSize(const std::string &bundlePath, const int64_t 
         return false;
     }
     if (fileInfo.st_size > fileSize) {
+        sizeExceeded = true;
+        APP_LOGE("file size exceeds limit, size=%{public}" PRId64
+            " bytes, limit=%{public}" PRId64 " bytes", static_cast<int64_t>(fileInfo.st_size), fileSize);
         return false;
     }
     return true;
@@ -183,7 +198,14 @@ bool BundleFileUtil::CheckFileSize(const std::string &bundlePath, const int64_t 
 bool BundleFileUtil::GetHapFilesFromBundlePath(const std::string &currentBundlePath,
     std::vector<std::string> &hapFileList)
 {
-    APP_LOGD("GetHapFilesFromBundlePath with path is %{public}s", currentBundlePath.c_str());
+    bool sizeExceeded = false;
+    return CheckInstallDirectory(currentBundlePath, hapFileList, sizeExceeded);
+}
+
+bool BundleFileUtil::CheckInstallDirectory(const std::string &currentBundlePath,
+    std::vector<std::string> &hapFileList, bool &sizeExceeded)
+{
+    APP_LOGD("CheckInstallDirectory with path is %{public}s", currentBundlePath.c_str());
     if (currentBundlePath.empty()) {
         return false;
     }
@@ -206,8 +228,8 @@ bool BundleFileUtil::GetHapFilesFromBundlePath(const std::string &currentBundleP
         }
         const std::string hapFilePath = bundlePath + entry->d_name;
         std::string realPath = "";
-        if (!CheckFilePath(hapFilePath, realPath)) {
-            APP_LOGE("invalid hap path %{public}s", hapFilePath.c_str());
+        if (!CheckInstallFilePath(hapFilePath, realPath, sizeExceeded)) {
+            APP_LOGE("check directory entry failed, sizeExceeded=%{public}d", sizeExceeded);
             closedir(dir);
             return false;
         }

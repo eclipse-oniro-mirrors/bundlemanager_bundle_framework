@@ -460,9 +460,10 @@ ErrCode BundleInstallerProxy::StreamInstall(const std::vector<std::string> &bund
     }
 
     std::vector<std::string> realPaths;
-    if (!bundleFilePaths.empty() && !BundleFileUtil::CheckFilePath(bundleFilePaths, realPaths)) {
-        LOG_E(BMS_TAG_INSTALLER, "stream install failed due to check file failed");
-        return ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
+    bool sizeExceeded = false;
+    if (!bundleFilePaths.empty() && !BundleFileUtil::CheckInstallFilePaths(bundleFilePaths, realPaths, sizeExceeded)) {
+        LOG_E(BMS_TAG_INSTALLER, "stream install file check failed, sizeExceeded=%{public}d", sizeExceeded);
+        return sizeExceeded ? ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE : ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
     }
 
     sptr<IBundleStreamInstaller> streamInstaller = CreateStreamInstaller(installParam, statusReceiver, realPaths);
@@ -511,10 +512,10 @@ ErrCode BundleInstallerProxy::StreamInstall(const std::vector<std::string> &bund
     for (uint32_t i = 0; i < size; ++i) {
         realPaths.clear();
         std::vector<std::string> sharedBundleDir = {installParam.sharedBundleDirPaths[i]};
-        if (!BundleFileUtil::CheckFilePath(sharedBundleDir, realPaths)) {
-            LOG_E(BMS_TAG_INSTALLER, "stream install failed due to check shared package files failed");
+        if (!BundleFileUtil::CheckInstallFilePaths(sharedBundleDir, realPaths, sizeExceeded)) {
+            LOG_E(BMS_TAG_INSTALLER, "shared package check failed, sizeExceeded=%{public}d", sizeExceeded);
             DestoryBundleStreamInstaller(streamInstaller->GetInstallerId());
-            return ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
+            return sizeExceeded ? ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE : ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
         }
         for (const auto &path : realPaths) {
             res = WriteSharedFileToStream(streamInstaller, path, i);

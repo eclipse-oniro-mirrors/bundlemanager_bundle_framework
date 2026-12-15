@@ -25,6 +25,7 @@
 #include "accesstoken_kit.h"
 #include "appexecfwk_errors.h"
 #include "bundle_constants.h"
+#include "bundle_file_util.h"
 #include "bundle_info.h"
 #include "bundle_mgr_service.h"
 #include "bundle_util.h"
@@ -1600,6 +1601,18 @@ HWTEST_F(BmsBundleQuickFixTest, BmsBundleQuickFixTest_0049, Function | SmallTest
         std::vector<std::string> realFilePaths;
         auto ret = deployer->ProcessBundleFilePaths(secureDirs, realFilePaths);
         EXPECT_EQ(ret, ERR_OK);
+        EXPECT_EQ(secureDirs.size(), 1U);
+        if (secureDirs.size() == 1) {
+            const auto maxSize = static_cast<off_t>(BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT);
+            const int truncateResult = truncate(secureDirs.front().c_str(), maxSize + 1);
+            EXPECT_EQ(truncateResult, 0);
+            if (truncateResult == 0) {
+                realFilePaths.clear();
+                EXPECT_EQ(deployer->ProcessBundleFilePaths(secureDirs, realFilePaths),
+                    ERR_BUNDLEMANAGER_QUICK_FIX_PARAM_ERROR);
+                EXPECT_TRUE(realFilePaths.empty());
+            }
+        }
         DeleteFiles(sourceFiles);
         DeleteFiles(secureDirs);
     }
