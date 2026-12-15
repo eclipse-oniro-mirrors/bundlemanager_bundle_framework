@@ -1249,5 +1249,22 @@ HWTEST_F(SpmModuleParserTest, ParseSpmModule_DeviceTypes_0300, Function | SmallT
     EXPECT_EQ(info.deviceTypes[1], "phone");
 }
 
+/**
+ * @tc.name: ParseSpmModule_5600
+ * @tc.desc: module.json nesting far beyond the depth limit is rejected before
+ *           nlohmann::json::parse() runs, otherwise the recursive-descent
+ *           parser would overflow the stack.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SpmModuleParserTest, ParseSpmModule_5600, Function | SmallTest | Level1)
+{
+    constexpr size_t hostileDepth = 100000;
+    std::string hostile(hostileDepth, '[');
+    hostile.append(hostileDepth, ']');
+
+    InnerModuleInfoForSpm info;
+    EXPECT_FALSE(ParseSpmModule(hostile, info));
+}
+
 }  // namespace AppExecFwk
 }  // namespace OHOS

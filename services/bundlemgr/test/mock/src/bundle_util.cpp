@@ -398,6 +398,11 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
     return true;
 }
 
+bool BundleUtil::IsJsonNestedWithinDepth(const std::string &profile, uint32_t maxDepth)
+{
+    return true;
+}
+
 bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
 {
     return true;
@@ -774,6 +779,11 @@ bool BundleUtil::GetBitValue(const uint8_t num, const uint8_t pos)
 }
 
 bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
+{
+    return false;
+}
+
+bool BundleUtil::IsJsonNestedWithinDepth(const std::string &profile, uint32_t maxDepth)
 {
     return false;
 }

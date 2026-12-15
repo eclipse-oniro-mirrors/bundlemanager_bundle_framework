@@ -16,6 +16,7 @@
 #include "spm_module_parser.h"
 
 #include "app_log_tag_wrapper.h"
+#include "json_depth_check.h"
 #include "nlohmann/json.hpp"
 
 namespace OHOS {
@@ -254,6 +255,26 @@ bool ParseApiTargetVersion(const nlohmann::json &appObj, int32_t &apiTargetVersi
     }
     return true;
 }
+
+// module.json content is untrusted: the recursive-descent parser recurses
+// per nesting level, so the nesting depth must be bounded before parse
+// (keep the limit consistent with BundleUtil::JSON_MAX_NESTING_DEPTH).
+// Bundling the gate with the parse keeps the caller's branch count flat.
+bool ParseModuleJsonSafely(const std::string &moduleJson, nlohmann::json &jsonObject)
+{
+    constexpr uint32_t MAX_NESTING_DEPTH = 1000;
+    if (!IsJsonDepthAllowed(moduleJson, MAX_NESTING_DEPTH)) {
+        LOG_NOFUNC_E(BMS_TAG_DEFAULT, "parse module json failed, nesting depth exceeds %{public}u",
+            MAX_NESTING_DEPTH);
+        return false;
+    }
+    jsonObject = nlohmann::json::parse(moduleJson, nullptr, false, true);
+    if (jsonObject.is_discarded() || !jsonObject.is_object()) {
+        LOG_NOFUNC_E(BMS_TAG_DEFAULT, "parse module json failed, invalid json format");
+        return false;
+    }
+    return true;
+}
 } // anonymous namespace
 
 bool ParseSpmModule(const std::string &moduleJson, InnerModuleInfoForSpm &moduleInfo)
@@ -263,9 +284,8 @@ bool ParseSpmModule(const std::string &moduleJson, InnerModuleInfoForSpm &module
         return false;
     }
 
-    nlohmann::json jsonObject = nlohmann::json::parse(moduleJson, nullptr, false, true);
-    if (jsonObject.is_discarded() || !jsonObject.is_object()) {
-        LOG_NOFUNC_E(BMS_TAG_DEFAULT, "parse module json failed, invalid json format");
+    nlohmann::json jsonObject;
+    if (!ParseModuleJsonSafely(moduleJson, jsonObject)) {
         return false;
     }
 

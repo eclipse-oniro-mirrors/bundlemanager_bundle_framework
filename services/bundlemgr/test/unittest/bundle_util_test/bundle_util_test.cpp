@@ -1662,6 +1662,53 @@ HWTEST_F(BundleUtilTest, IsJsonNestedWithinDepth_0100, TestSize.Level2)
 }
 
 /**
+ * @tc.number: IsJsonNestedWithinDepth_0200
+ * @tc.name: test the IsJsonNestedWithinDepth string overload.
+ * @tc.desc: test the raw-text depth gate rejects over-deep input and does
+ *           not count brackets inside strings, escapes or comments.
+ */
+HWTEST_F(BundleUtilTest, IsJsonNestedWithinDepth_0200, TestSize.Level2)
+{
+    auto textOfDepth = [](uint32_t depth) {
+        std::string s;
+        for (uint32_t i = 0; i < depth; ++i) {
+            s += "[";
+        }
+        for (uint32_t i = 0; i < depth; ++i) {
+            s += "]";
+        }
+        return s;
+    };
+    // brackets of the root container put it at depth 1
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(textOfDepth(1000)));
+    EXPECT_FALSE(BundleUtil::IsJsonNestedWithinDepth(textOfDepth(1001)));
+    // custom limit
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(textOfDepth(2), 2));
+    EXPECT_FALSE(BundleUtil::IsJsonNestedWithinDepth(textOfDepth(3), 2));
+    // flat text carries no nesting (plain std::string: a const char* argument
+    // would be ambiguous between the json and std::string overloads)
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(std::string("")));
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(std::string("123")));
+    // limit 0 rejects everything, mirroring the DOM overload
+    EXPECT_FALSE(BundleUtil::IsJsonNestedWithinDepth(std::string("123"), 0));
+    // brackets inside string literals do not count, no matter how many
+    std::string bracketsOnlyInValue(1000, '[');
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(
+        std::string(R"({"k":")") + bracketsOnlyInValue + std::string(R"("})"), 2));
+    // an escaped quote must not end the string literal
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(std::string(R"({"k":"\"[[["})"), 2));
+    // brackets inside comments do not count: the parser is invoked with
+    // ignore_comments = true, so both comment forms must be skipped
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(
+        std::string(R"({"a":1 /* [[[[[[[[[[ */,"b":2})"), 2));
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(
+        std::string(R"({"a":1, // [[[[[[[[[[
+"b":2})"), 2));
+    // closing brackets may not drive the depth below zero
+    EXPECT_TRUE(BundleUtil::IsJsonNestedWithinDepth(std::string("]]]{}"), 5));
+}
+
+/**
  * @tc.number: IsJsonDumpWithinLength_0100
  * @tc.name: test the IsJsonDumpWithinLength.
  * @tc.desc: test IsJsonDumpWithinLength accepts values within the limit and rejects

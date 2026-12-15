@@ -318,6 +318,21 @@ public:
     static bool IsJsonNestedWithinDepth(const nlohmann::json &json,
         uint32_t maxDepth = JSON_MAX_NESTING_DEPTH);
     /**
+     * @brief Check whether the raw json text nests within maxDepth, to be
+     *        applied before nlohmann::json::parse(): the recursive-descent
+     *        parser recurses per nesting level, so hostile input would
+     *        overflow the stack before any DOM-level check could run.
+     *        Iterative and comment/string aware (the parser is invoked with
+     *        ignore_comments = true). Counts container nesting only: the
+     *        brackets of the root container put it at depth 1.
+     * @param profile Indicates the raw json text to check.
+     * @param maxDepth Indicates the max nesting depth allowed.
+     * @return Returns true if the nesting depth is within maxDepth; returns
+     *         false otherwise.
+     */
+    static bool IsJsonNestedWithinDepth(const std::string &profile,
+        uint32_t maxDepth = JSON_MAX_NESTING_DEPTH);
+    /**
      * @brief Check whether the serialized length of the json is within maxLength.
      *        dump() recurses per nesting level and re-escapes control characters
      *        (each inflates to 6 bytes), so an iterative lower-bound pre-check
