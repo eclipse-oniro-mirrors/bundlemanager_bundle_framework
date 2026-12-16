@@ -3521,7 +3521,8 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
     std::ofstream ofs(tmpFile, std::ios::trunc);
     ofs << "["
         << "{\"BUNDLE_NAME\":\"com.example.restore.test\",\"SHORTCUT_ID\":\"id1\","
-        << "\"USER_ID\":100,\"APP_INDEX\":0,\"SHORTCUT_INFO\":{}},"
+        << "\"USER_ID\":100,\"APP_INDEX\":0,"
+        << "\"SHORTCUT_INFO\":{\"bundleName\":\"com.example.restore.test\",\"id\":\"id1\"}},"
         << "{\"enterpriseResignCerts\":{\"userId\":100,\"certificateAlias\":\"a.cer\","
         << "\"certificateContent\":\"QUJD\"}},"
         << "{\"unknownElement\":\"forward-compat-drop\"}]";
@@ -3539,6 +3540,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
     const std::string bundleName = "com.example.restore.test";
     ShortcutDataStorageRdb storage;
     std::vector<ShortcutInfo> shortcutInfos;
+    // bundleName and id are read back from the SHORTCUT_INFO content of the restored row.
     storage.GetAllDesktopShortcutInfo(Constants::START_USERID, shortcutInfos);
     bool found = false;
     for (const auto &info : shortcutInfos) {

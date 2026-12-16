@@ -46,13 +46,9 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
     // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
     jsonObject = nlohmann::json::array();
-    nlohmann::json shortcuts = nlohmann::json::array();
-    if (!shortcutStorage_->GetAllTableDataToJson(shortcuts)) {
+    if (!shortcutStorage_->GetAllTableDataToJson(jsonObject)) {
         APP_LOGE("Failed to get shortcuts from storage");
         shortcutRet = ERR_APPEXECFWK_DB_GET_DATA_ERROR;
-    }
-    for (const auto &shortcut : shortcuts) {
-        jsonObject.push_back(shortcut);
     }
     // Mutual exclusion with EDM Add/Delete APIs (enterpriseCertMutex_) for an atomic snapshot.
     auto installer = DelayedSingleton<BundleMgrService>::GetInstance()->GetBundleInstaller();
