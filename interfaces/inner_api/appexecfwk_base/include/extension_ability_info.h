@@ -90,6 +90,7 @@ enum class ExtensionAbilityType {
     MODULAR_OBJECT = 39,
     UKEY_AUTH = 40,
     FILE_MANAGER = 41,
+    ENTERPRISE_AUTH = 42,
     UNSPECIFIED = 255,
     UI = 256,
     HMS_ACCOUNT = 257,
