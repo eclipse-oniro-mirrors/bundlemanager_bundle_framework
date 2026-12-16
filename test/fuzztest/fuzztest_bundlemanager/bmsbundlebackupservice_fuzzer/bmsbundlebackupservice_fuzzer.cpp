@@ -78,36 +78,32 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     }
     backupService->OnRestore(legacyArray);
 
-    // Test OnRestore with the v3 marker-array envelope: version marker, shortcut elements
-    // (uppercase keys), cert elements wrapped in "enterpriseResignCerts" and an unknown
-    // element (HIGH-VALUE: exercises the three-generation dispatch and the segment split).
-    nlohmann::json markerArray = nlohmann::json::array();
-    nlohmann::json marker;
-    marker["__version__"] = fdp.ConsumeIntegral<int32_t>();
-    markerArray.push_back(marker);
-    uint8_t v3ShortcutCount = fdp.ConsumeIntegral<uint8_t>() % 5;
-    for (uint8_t i = 0; i < v3ShortcutCount; ++i) {
-        nlohmann::json v3Shortcut;
-        v3Shortcut["BUNDLE_NAME"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-        v3Shortcut["SHORTCUT_ID"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-        v3Shortcut["USER_ID"] = fdp.ConsumeIntegral<int32_t>();
-        v3Shortcut["APP_INDEX"] = fdp.ConsumeIntegral<int32_t>();
-        v3Shortcut["SHORTCUT_INFO"] = nlohmann::json::object();
-        markerArray.push_back(v3Shortcut);
+    // Test OnRestore with the array format: shortcut elements, wrapped cert elements and
+    // an unknown element.
+    nlohmann::json backupArray = nlohmann::json::array();
+    uint8_t shortcutCount = fdp.ConsumeIntegral<uint8_t>() % 5;
+    for (uint8_t i = 0; i < shortcutCount; ++i) {
+        nlohmann::json shortcut;
+        shortcut["BUNDLE_NAME"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        shortcut["SHORTCUT_ID"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        shortcut["USER_ID"] = fdp.ConsumeIntegral<int32_t>();
+        shortcut["APP_INDEX"] = fdp.ConsumeIntegral<int32_t>();
+        shortcut["SHORTCUT_INFO"] = nlohmann::json::object();
+        backupArray.push_back(shortcut);
     }
-    uint8_t v3CertCount = fdp.ConsumeIntegral<uint8_t>() % 3;
-    for (uint8_t i = 0; i < v3CertCount; ++i) {
-        nlohmann::json v3Cert;
-        v3Cert["userId"] = fdp.ConsumeIntegral<int32_t>();
-        v3Cert["certificateAlias"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-        v3Cert["certificateContent"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-        nlohmann::json v3CertElement;
-        v3CertElement["enterpriseResignCerts"] = v3Cert;
-        markerArray.push_back(v3CertElement);
+    uint8_t certCount = fdp.ConsumeIntegral<uint8_t>() % 3;
+    for (uint8_t i = 0; i < certCount; ++i) {
+        nlohmann::json cert;
+        cert["userId"] = fdp.ConsumeIntegral<int32_t>();
+        cert["certificateAlias"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        cert["certificateContent"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        nlohmann::json certElement;
+        certElement["enterpriseResignCerts"] = cert;
+        backupArray.push_back(certElement);
     }
-    markerArray.push_back(
+    backupArray.push_back(
         nlohmann::json {{"unknownElement", fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH)}});
-    backupService->OnRestore(markerArray);
+    backupService->OnRestore(backupArray);
 
     // Test OnRestore with empty JSON object.
     nlohmann::json emptyJson = nlohmann::json::object();

@@ -3486,7 +3486,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0101, Function | MediumTest |
 /**
  * @tc.number: BundleBackupService_0102
  * @tc.name: test OnExtension backup then restore round trip
- * @tc.desc: 1.backup produces the v3 marker-array conf; restoring it succeeds
+ * @tc.desc: 1.backup produces an array of shortcut and cert elements; restoring it succeeds
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest | Level1)
 {
@@ -3496,16 +3496,17 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
     int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
     EXPECT_EQ(ret, ERR_OK);
     const std::string backupFile = "/data/service/el1/public/bms/bundle_manager_service/backup_config.conf";
-    // The written file must be a v3 marker array, not the v2 object. Read it before the
-    // restore, because the restore removes the file after loading it.
+    // Read the file before the restore: the restore removes it after loading it.
     std::ifstream ifs(backupFile);
     std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     nlohmann::json parsed = nlohmann::json::parse(content, nullptr, false);
     ASSERT_FALSE(parsed.is_discarded());
     ASSERT_TRUE(parsed.is_array());
-    auto service = DelayedSingleton<BundleBackupService>::GetInstance();
-    ASSERT_NE(service, nullptr);
-    EXPECT_TRUE(service->IsBackupVersionMarker(parsed.at(0)));
+    for (const auto &entry : parsed) {
+        EXPECT_TRUE(entry.is_object());
+        EXPECT_TRUE(entry.contains("BUNDLE_NAME") ||
+            entry.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
+    }
     int32_t fd = open(backupFile.c_str(), O_RDONLY);
     ASSERT_GE(fd, 0);
     MessageParcel restoreData;
@@ -3518,15 +3519,15 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
 
 /**
  * @tc.number: BundleBackupService_0300
- * @tc.name: test OnExtension restore with v3 marker-array envelope
- * @tc.desc: 1.marker + shortcut + wrapped cert + unknown element: shortcuts restore to
- *           RDB (content-level assertion), unknown element dropped, ERR_OK
+ * @tc.name: test OnExtension restore with shortcut and cert elements
+ * @tc.desc: 1.shortcut + wrapped cert + unknown element: shortcuts restore to RDB
+ *           (content-level assertion), unknown element dropped, ERR_OK
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest | Level1)
 {
-    const std::string tmpFile = "/data/local/tmp/bms_backup_v3_marker_test.conf";
+    const std::string tmpFile = "/data/local/tmp/bms_backup_array_test.conf";
     std::ofstream ofs(tmpFile, std::ios::trunc);
-    ofs << "[{\"__version__\":3},"
+    ofs << "["
         << "{\"BUNDLE_NAME\":\"com.example.restore.test\",\"SHORTCUT_ID\":\"id1\","
         << "\"USER_ID\":100,\"APP_INDEX\":0,\"SHORTCUT_INFO\":{}},"
         << "{\"enterpriseResignCerts\":{\"userId\":100,\"certificateAlias\":\"a.cer\","
@@ -3543,20 +3544,16 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
     int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
     EXPECT_EQ(ret, ERR_OK);
     (void)remove(tmpFile.c_str());
-    // Content-level assertion: a whole-segment silent drop would also return ERR_OK
-    // (UpdateAllShortcuts([]) == true), so the restored row must be checked in the RDB.
+    // Check the restored row in the RDB: an empty restore also returns ERR_OK.
     const std::string bundleName = "com.example.restore.test";
     ShortcutDataStorageRdb storage;
     nlohmann::json rows = nlohmann::json::array();
     EXPECT_TRUE(storage.GetAllTableDataToJson(rows));
     bool found = false;
     for (const auto &row : rows) {
-        if (row.is_object() && row.contains(ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY) &&
-            row.at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY).is_string() &&
-            row.at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY).get<std::string>() == bundleName &&
-            row.contains(ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY) &&
-            row.at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY).is_string() &&
-            row.at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY).get<std::string>() == "id1") {
+        if (row.is_object() && row.contains("BUNDLE_NAME") && row.at("BUNDLE_NAME").is_string() &&
+            row.at("BUNDLE_NAME").get<std::string>() == bundleName && row.contains("SHORTCUT_ID") &&
+            row.at("SHORTCUT_ID").is_string() && row.at("SHORTCUT_ID").get<std::string>() == "id1") {
             found = true;
             break;
         }
@@ -3567,71 +3564,21 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
 
 /**
  * @tc.number: BundleBackupService_0301
- * @tc.name: test OnExtension restore rejects duplicate version markers
- * @tc.desc: 1.two marker elements rejected with INVALID_JSON_STRUCTURE
+ * @tc.name: test FilterEnterpriseCertsJson and FilterShortcutJson
+ * @tc.desc: 1.only well-formed wrapped cert elements are picked, with their inner objects;
+ *           2.FilterShortcutJson keeps the shortcut element only
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0301, Function | MediumTest | Level1)
-{
-    const std::string tmpFile = "/data/local/tmp/bms_backup_v3_dup_marker_test.conf";
-    std::ofstream ofs(tmpFile, std::ios::trunc);
-    ofs << "[{\"__version__\":3},{\"__version__\":3}]";
-    ofs.close();
-    int32_t fd = open(tmpFile.c_str(), O_RDONLY);
-    ASSERT_GE(fd, 0);
-    MessageParcel data;
-    MessageParcel reply;
-    ASSERT_TRUE(data.WriteFileDescriptor(fd));
-    std::string extension = "restore";
-    int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE);
-    (void)remove(tmpFile.c_str());
-}
-
-/**
- * @tc.number: BundleBackupService_0302
- * @tc.name: test OnExtension restore rejects unsupported marker versions
- * @tc.desc: 1.marker version 4, a value beyond the int32 range and a negative value are
- *           all rejected with INVALID_JSON_STRUCTURE
- */
-HWTEST_F(BmsBundleManagerTest, BundleBackupService_0302, Function | MediumTest | Level1)
-{
-    const std::string tmpFile = "/data/local/tmp/bms_backup_v4_marker_test.conf";
-    const std::string rejectedVersions[] = {"4", "18446744073709551615", "-1"};
-    for (const auto &version : rejectedVersions) {
-        std::ofstream ofs(tmpFile, std::ios::trunc);
-        ofs << "[{\"__version__\":" << version << "}]";
-        ofs.close();
-        int32_t fd = open(tmpFile.c_str(), O_RDONLY);
-        ASSERT_GE(fd, 0);
-        MessageParcel data;
-        MessageParcel reply;
-        ASSERT_TRUE(data.WriteFileDescriptor(fd));
-        std::string extension = "restore";
-        int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
-        EXPECT_EQ(ret, ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE) << "version: " << version;
-    }
-    (void)remove(tmpFile.c_str());
-}
-
-/**
- * @tc.number: BundleBackupService_0303
- * @tc.name: test SplitBackupArray routing and the five-key guard
- * @tc.desc: 1.marker/shortcut/cert/unknown routing, cert unwrapped from its element;
- *           2.guard negative matrix; 3.old-device replay: only the shortcut survives
- */
-HWTEST_F(BmsBundleManagerTest, BundleBackupService_0303, Function | MediumTest | Level1)
 {
     auto service = DelayedSingleton<BundleBackupService>::GetInstance();
     ASSERT_NE(service, nullptr);
     ASSERT_NE(service->dataMgr_, nullptr);
-    nlohmann::json marker = nlohmann::json::object();
-    marker[ServiceConstants::BACKUP_MARKER_VERSION_KEY] = ServiceConstants::BACKUP_MARKER_FORMAT_VERSION;
     nlohmann::json shortcut = {
-        {ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY, "com.example.route.test"},
-        {ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY, "id1"},
-        {ServiceConstants::BACKUP_SHORTCUT_ENTRY_USER_ID_KEY, 100},
-        {ServiceConstants::BACKUP_SHORTCUT_ENTRY_APP_INDEX_KEY, 0},
-        {ServiceConstants::BACKUP_SHORTCUT_ENTRY_INFO_KEY, nlohmann::json::object()},
+        {"BUNDLE_NAME", "com.example.route.test"},
+        {"SHORTCUT_ID", "id1"},
+        {"USER_ID", 100},
+        {"APP_INDEX", 0},
+        {"SHORTCUT_INFO", nlohmann::json::object()},
     };
     nlohmann::json cert = {
         {ServiceConstants::BACKUP_CERT_USER_ID_KEY, 100},
@@ -3640,69 +3587,19 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0303, Function | MediumTest |
     };
     nlohmann::json certElement = nlohmann::json::object();
     certElement[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = cert;
-    // A cert element whose wrapper has the wrong type must be treated as unknown.
+    // A cert element whose wrapper has the wrong type must be skipped.
     nlohmann::json brokenCertElement = nlohmann::json::object();
     brokenCertElement[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = "not-an-object";
-    nlohmann::json array = nlohmann::json::array({marker, shortcut, certElement, brokenCertElement,
+    nlohmann::json array = nlohmann::json::array({shortcut, certElement, brokenCertElement,
         nlohmann::json {{"unknownElement", "drop"}}});
-    nlohmann::json shortcuts;
-    nlohmann::json certs;
-    service->SplitBackupArray(array, shortcuts, certs);
-    ASSERT_EQ(shortcuts.size(), static_cast<size_t>(1));
-    EXPECT_EQ(shortcuts.at(0).at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY).get<std::string>(),
-        "com.example.route.test");
+    nlohmann::json certs = service->FilterEnterpriseCertsJson(array);
     ASSERT_EQ(certs.size(), static_cast<size_t>(1));
     EXPECT_EQ(certs.at(0).at(ServiceConstants::BACKUP_CERT_ALIAS_KEY).get<std::string>(), "a.cer");
-
-    // Five-key guard negative matrix: each required key missing, and one wrong type.
-    EXPECT_FALSE(service->IsValidShortcutBackupEntry(nlohmann::json("scalar")));
-    const std::string keys[] = {
-        ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY,
-        ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY,
-        ServiceConstants::BACKUP_SHORTCUT_ENTRY_USER_ID_KEY,
-        ServiceConstants::BACKUP_SHORTCUT_ENTRY_APP_INDEX_KEY,
-        ServiceConstants::BACKUP_SHORTCUT_ENTRY_INFO_KEY,
-    };
-    for (const auto &key : keys) {
-        nlohmann::json broken = shortcut;
-        broken.erase(key);
-        EXPECT_FALSE(service->IsValidShortcutBackupEntry(broken));
-    }
-    nlohmann::json wrongType = shortcut;
-    wrongType[ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY] = 123;
-    EXPECT_FALSE(service->IsValidShortcutBackupEntry(wrongType));
-
-    // Old-device replay: an old FilterShortcutJson erases every element without a
-    // BUNDLE_NAME string key (marker/cert/unknown) and keeps the shortcut.
+    // FilterShortcutJson keeps the shortcut element only.
     nlohmann::json replay = array;
     service->dataMgr_->FilterShortcutJson(replay);
     ASSERT_EQ(replay.size(), static_cast<size_t>(1));
-    EXPECT_EQ(replay.at(0).at(ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY).get<std::string>(),
-        "com.example.route.test");
-}
-
-/**
- * @tc.number: BundleBackupService_0304
- * @tc.name: test OnBackup writes the v3 marker-array envelope
- * @tc.desc: 1.the output is an array whose first element is the version marker;
- *           2.every other element is a valid shortcut element or a wrapped cert element
- */
-HWTEST_F(BmsBundleManagerTest, BundleBackupService_0304, Function | MediumTest | Level1)
-{
-    auto service = DelayedSingleton<BundleBackupService>::GetInstance();
-    ASSERT_NE(service, nullptr);
-    nlohmann::json backup = nlohmann::json::object();
-    service->OnBackup(backup);
-    ASSERT_TRUE(backup.is_array());
-    ASSERT_GE(backup.size(), static_cast<size_t>(1));
-    ASSERT_TRUE(service->IsBackupVersionMarker(backup.at(0)));
-    EXPECT_EQ(backup.at(0).at(ServiceConstants::BACKUP_MARKER_VERSION_KEY).get<int32_t>(),
-        ServiceConstants::BACKUP_MARKER_FORMAT_VERSION);
-    for (size_t i = 1; i < backup.size(); ++i) {
-        EXPECT_TRUE(service->IsValidShortcutBackupEntry(backup.at(i)) ||
-            service->IsEnterpriseCertBackupEntry(backup.at(i))) << "unexpected element at " << i;
-        EXPECT_FALSE(service->IsBackupVersionMarker(backup.at(i)));
-    }
+    EXPECT_EQ(replay.at(0).at("BUNDLE_NAME").get<std::string>(), "com.example.route.test");
 }
 
 /**

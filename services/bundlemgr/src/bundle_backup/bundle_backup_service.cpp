@@ -28,18 +28,6 @@
 
 namespace OHOS {
 namespace AppExecFwk {
-namespace {
-// Const, type-checked key lookup used by the backup element shape checks.
-bool HasStringKey(const nlohmann::json &item, const char *key)
-{
-    return item.contains(key) && item.at(key).is_string();
-}
-
-bool HasIntegerKey(const nlohmann::json &item, const char *key)
-{
-    return item.contains(key) && item.at(key).is_number_integer();
-}
-}  // namespace
 
 BundleBackupService::BundleBackupService()
 {
@@ -51,60 +39,21 @@ BundleBackupService::~BundleBackupService() {}
 
 ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
 {
-    // v3 marker-array envelope: [ {"__version__":3}, ...shortcut elements,
-    // ...cert elements ]. The file stays a JSON array so that a device without the v2
-    // object reader can still restore it: that device's FilterShortcutJson drops every
-    // element without a BUNDLE_NAME string key (the marker and the cert elements carry
-    // none), so it restores the shortcuts and skips the rest. The v2 object envelope
-    // failed that restore outright.
-    // Segments are appended independently; the first failure in shortcut -> cert order
-    // is returned as-is (the caller only checks OK/fail). On non-ERR_OK the caller writes
-    // no file and returns no fd, so no partial backup is produced.
-    // Shortcut elements must keep their uppercase v1 keys byte-identical; see
-    // BACKUP_SHORTCUT_ENTRY_*_KEY and IsValidShortcutBackupEntry.
-    jsonObject = nlohmann::json::array();
-    nlohmann::json marker = nlohmann::json::object();
-    marker[ServiceConstants::BACKUP_MARKER_VERSION_KEY] = ServiceConstants::BACKUP_MARKER_FORMAT_VERSION;
-    jsonObject.push_back(marker);
-    ErrCode shortcutRet = AppendShortcutElements(jsonObject);
-    ErrCode certRet = AppendCertElements(jsonObject);
-    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
-    APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
-        shortcutRet, certRet, backupRet);
-    return backupRet;
-}
-
-ErrCode BundleBackupService::AppendShortcutElements(nlohmann::json &jsonObject) const
-{
+    // The backup file is a JSON array: the shortcut elements first, then one
+    // {"enterpriseResignCerts": {...}} element per cert.
+    // Segments run independently under one snapshot; the first failure in
+    // shortcut -> cert order is returned as-is (the caller only checks OK/fail).
+    // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
+    jsonObject = nlohmann::json::array();
     nlohmann::json shortcuts = nlohmann::json::array();
     if (!shortcutStorage_->GetAllTableDataToJson(shortcuts)) {
         APP_LOGE("Failed to get shortcuts from storage");
         shortcutRet = ERR_APPEXECFWK_DB_GET_DATA_ERROR;
     }
-    // Five-key guard: GetAllTableDataToJson writes a key only when its column read
-    // succeeds, so a partially-read row must be dropped here.
-    size_t droppedShortcuts = 0;
-    for (auto it = shortcuts.begin(); it != shortcuts.end();) {
-        if (!IsValidShortcutBackupEntry(*it)) {
-            it = shortcuts.erase(it);
-            ++droppedShortcuts;
-            continue;
-        }
-        ++it;
-    }
-    if (droppedShortcuts > 0) {
-        // Aggregate count only, never a per-element log inside the loop.
-        APP_LOGW("drop incomplete shortcut backup entries, count: %{public}zu", droppedShortcuts);
-    }
     for (const auto &shortcut : shortcuts) {
         jsonObject.push_back(shortcut);
     }
-    return shortcutRet;
-}
-
-ErrCode BundleBackupService::AppendCertElements(nlohmann::json &jsonObject) const
-{
     // Mutual exclusion with EDM Add/Delete APIs (enterpriseCertMutex_) for an atomic snapshot.
     auto installer = DelayedSingleton<BundleMgrService>::GetInstance()->GetBundleInstaller();
     std::unique_lock<std::shared_mutex> certLock;
@@ -131,14 +80,16 @@ ErrCode BundleBackupService::AppendCertElements(nlohmann::json &jsonObject) cons
     if (certRet != ERR_OK) {
         APP_LOGE("Backup enterprise resign certs failed, err is %{public}d", certRet);
     }
-    // One element per cert, wrapped in its segment key so that the restore side can
-    // recognize it by that key instead of by the inner field names.
+    // One element per cert, wrapped in the segment key.
     for (const auto &cert : certs) {
         nlohmann::json element = nlohmann::json::object();
         element[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = cert;
         jsonObject.push_back(element);
     }
-    return certRet;
+    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
+    APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
+        shortcutRet, certRet, backupRet);
+    return backupRet;
 }
 
 ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
@@ -147,12 +98,51 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
         return ERR_APPEXECFWK_NULL_PTR;
     }
     if (jsonObject.is_array()) {
-        // Legacy v1 array or v3 marker-array envelope, told apart by the version marker.
         return RestoreBackupArray(jsonObject);
     }
-    // v2 object envelope, written by devices that support the cert backup but not the
-    // marker array: kept as a read branch so those already-produced backup files stay
-    // restorable.
+    return RestoreV2Object(jsonObject);
+}
+
+ErrCode BundleBackupService::RestoreBackupArray(nlohmann::json &jsonArray)
+{
+    // Pick the cert elements out first: FilterShortcutJson erases every element that is
+    // not a shortcut element.
+    nlohmann::json certs = FilterEnterpriseCertsJson(jsonArray);
+    dataMgr_->FilterShortcutJson(jsonArray);
+    ErrCode shortcutRet = ERR_OK;
+    if (!shortcutStorage_->UpdateAllShortcuts(jsonArray)) {
+        APP_LOGE("Failed to clear shortcut table");
+        shortcutRet = ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    // Segment-independent restore: a shortcut failure does not block the cert segment
+    // (certs are a hard dependency of enterprise app install). The first failure in
+    // shortcut -> cert order is returned as-is; the caller only checks OK/fail.
+    ErrCode certRet = certs.empty() ? ERR_OK : RestoreEnterpriseCerts(certs);
+    ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
+    APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
+        shortcutRet, certRet, restoreRet);
+    return restoreRet;
+}
+
+nlohmann::json BundleBackupService::FilterEnterpriseCertsJson(const nlohmann::json &jsonArray) const
+{
+    // Keep the elements that carry the segment key with an object as its value, in the
+    // same style as FilterShortcutJson, and return the inner cert objects.
+    nlohmann::json certs = nlohmann::json::array();
+    for (const auto &item : jsonArray) {
+        if (!item.is_object() || !item.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY) ||
+            !item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY).is_object()) {
+            continue;
+        }
+        certs.push_back(item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
+    }
+    return certs;
+}
+
+ErrCode BundleBackupService::RestoreV2Object(nlohmann::json &jsonObject)
+{
+    // Restore a backup in the v2 object format ({"version", "shortcuts",
+    // "enterpriseResignCerts"}). Do not modify this function any more.
     if (!jsonObject.is_object() || !jsonObject.contains(ServiceConstants::BACKUP_VERSION_KEY) ||
         !jsonObject.at(ServiceConstants::BACKUP_VERSION_KEY).is_number_integer()) {
         APP_LOGE("Invalid backup json structure or unsupported version");
@@ -180,119 +170,6 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
     if (jsonObject.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY)) {
         certRet = RestoreEnterpriseCerts(jsonObject.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
     }
-    ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
-    APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
-        shortcutRet, certRet, restoreRet);
-    return restoreRet;
-}
-
-bool BundleBackupService::IsBackupVersionMarker(const nlohmann::json &item) const
-{
-    // Strict shape: exactly one integer member. A marker look-alike with extra keys is
-    // treated as segment data or an unknown element, never as a generational tag.
-    return item.is_object() && item.size() == 1 &&
-        item.contains(ServiceConstants::BACKUP_MARKER_VERSION_KEY) &&
-        item.at(ServiceConstants::BACKUP_MARKER_VERSION_KEY).is_number_integer();
-}
-
-bool BundleBackupService::IsValidShortcutBackupEntry(const nlohmann::json &item) const
-{
-    // Types mirror what UpdateAllShortcuts reads: BUNDLE_NAME/SHORTCUT_ID via
-    // get<std::string>, USER_ID/APP_INDEX via get<int>, and SHORTCUT_INFO via dump()
-    // (any JSON type is safe, presence is enough). At() is const access throughout;
-    // operator[] would silently insert nulls.
-    return item.is_object() &&
-        HasStringKey(item, ServiceConstants::BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY) &&
-        HasStringKey(item, ServiceConstants::BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY) &&
-        HasIntegerKey(item, ServiceConstants::BACKUP_SHORTCUT_ENTRY_USER_ID_KEY) &&
-        HasIntegerKey(item, ServiceConstants::BACKUP_SHORTCUT_ENTRY_APP_INDEX_KEY) &&
-        item.contains(ServiceConstants::BACKUP_SHORTCUT_ENTRY_INFO_KEY);
-}
-
-bool BundleBackupService::IsEnterpriseCertBackupEntry(const nlohmann::json &item) const
-{
-    // Exactly one key, so that an element carrying other keys besides the cert is never
-    // taken for a cert element.
-    return item.is_object() && item.size() == 1 &&
-        item.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY) &&
-        item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY).is_object();
-}
-
-void BundleBackupService::SplitBackupArray(const nlohmann::json &jsonArray, nlohmann::json &shortcuts,
-    nlohmann::json &certs) const
-{
-    shortcuts = nlohmann::json::array();
-    certs = nlohmann::json::array();
-    size_t droppedUnknown = 0;
-    for (const auto &item : jsonArray) {
-        if (IsBackupVersionMarker(item)) {
-            continue;
-        }
-        if (IsValidShortcutBackupEntry(item)) {
-            shortcuts.push_back(item);
-            continue;
-        }
-        if (IsEnterpriseCertBackupEntry(item)) {
-            certs.push_back(item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
-            continue;
-        }
-        // Unknown shape: drop it for forward compatibility. An old device would erase
-        // it too, because every element that matters to such a device carries BUNDLE_NAME.
-        ++droppedUnknown;
-    }
-    if (droppedUnknown > 0) {
-        // Aggregate count only, never a per-element log inside the loop.
-        APP_LOGW("drop unknown backup elements, count: %{public}zu", droppedUnknown);
-    }
-}
-
-ErrCode BundleBackupService::RestoreBackupArray(nlohmann::json &jsonArray)
-{
-    // Marker scan over the whole array: a repeated marker or an out-of-range version is
-    // rejected with the same semantics as the v2 object path.
-    bool hasMarker = false;
-    for (const auto &item : jsonArray) {
-        if (!IsBackupVersionMarker(item)) {
-            continue;
-        }
-        if (hasMarker) {
-            APP_LOGE("duplicate version marker element");
-            return ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE;
-        }
-        hasMarker = true;
-        // is_number_integer() is true for signed and unsigned values. Read as uint64_t
-        // (a plain static_cast that cannot throw under -fno-exceptions) so that a
-        // negative value or one beyond the int32 range is rejected instead of wrapping.
-        uint64_t markerVersion = item.at(ServiceConstants::BACKUP_MARKER_VERSION_KEY).get<uint64_t>();
-        if (markerVersion == 0 ||
-            markerVersion > static_cast<uint64_t>(ServiceConstants::BACKUP_MARKER_FORMAT_VERSION)) {
-            APP_LOGE("Unsupported backup version: %{public}llu",
-                static_cast<unsigned long long>(markerVersion));
-            return ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE;
-        }
-    }
-    if (!hasMarker) {
-        // Legacy v1 format: shortcuts only.
-        dataMgr_->FilterShortcutJson(jsonArray);
-        if (!shortcutStorage_->UpdateAllShortcuts(jsonArray)) {
-            APP_LOGE("Failed to clear shortcut table");
-            return ERR_APPEXECFWK_DB_UPDATE_ERROR;
-        }
-        return ERR_OK;
-    }
-    // v3 marker array: split by element shape, then restore each segment with the same
-    // semantics as the v2 object path. A shortcut failure does not block the cert
-    // segment; the first failure in shortcut -> cert order is returned as-is.
-    nlohmann::json shortcuts = nlohmann::json::array();
-    nlohmann::json certs = nlohmann::json::array();
-    SplitBackupArray(jsonArray, shortcuts, certs);
-    dataMgr_->FilterShortcutJson(shortcuts);
-    ErrCode shortcutRet = ERR_OK;
-    if (!shortcutStorage_->UpdateAllShortcuts(shortcuts)) {
-        APP_LOGE("Failed to clear shortcut table");
-        shortcutRet = ERR_APPEXECFWK_DB_UPDATE_ERROR;
-    }
-    ErrCode certRet = RestoreEnterpriseCerts(certs);
     ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
     APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
         shortcutRet, certRet, restoreRet);
