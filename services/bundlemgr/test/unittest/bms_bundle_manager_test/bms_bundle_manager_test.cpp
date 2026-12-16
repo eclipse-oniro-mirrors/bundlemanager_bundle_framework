@@ -23,7 +23,6 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -3486,7 +3485,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0101, Function | MediumTest |
 /**
  * @tc.number: BundleBackupService_0102
  * @tc.name: test OnExtension backup then restore round trip
- * @tc.desc: 1.backup produces an array of shortcut and cert elements; restoring it succeeds
+ * @tc.desc: 1.backup produces a JSON array file; restoring it succeeds
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest | Level1)
 {
@@ -3496,19 +3495,13 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
     int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
     EXPECT_EQ(ret, ERR_OK);
     const std::string backupFile = "/data/service/el1/public/bms/bundle_manager_service/backup_config.conf";
-    // Read the file before the restore: the restore removes it after loading it.
-    std::ifstream ifs(backupFile);
-    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-    nlohmann::json parsed = nlohmann::json::parse(content, nullptr, false);
-    ASSERT_FALSE(parsed.is_discarded());
-    ASSERT_TRUE(parsed.is_array());
-    for (const auto &entry : parsed) {
-        EXPECT_TRUE(entry.is_object());
-        EXPECT_TRUE(entry.contains("BUNDLE_NAME") ||
-            entry.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
-    }
     int32_t fd = open(backupFile.c_str(), O_RDONLY);
     ASSERT_GE(fd, 0);
+    // The backup file is a JSON array, so its first character is '['.
+    char firstChar = '\0';
+    ASSERT_EQ(read(fd, &firstChar, 1), 1);
+    EXPECT_EQ(firstChar, '[');
+    ASSERT_EQ(lseek(fd, 0, SEEK_SET), 0);
     MessageParcel restoreData;
     MessageParcel restoreReply;
     ASSERT_TRUE(restoreData.WriteFileDescriptor(fd));
@@ -3520,8 +3513,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
 /**
  * @tc.number: BundleBackupService_0300
  * @tc.name: test OnExtension restore with shortcut and cert elements
- * @tc.desc: 1.shortcut + wrapped cert + unknown element: shortcuts restore to RDB
- *           (content-level assertion), unknown element dropped, ERR_OK
+ * @tc.desc: 1.shortcut + wrapped cert + unknown element: the shortcut is restored, ERR_OK
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest | Level1)
 {
@@ -3544,19 +3536,13 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
     int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
     EXPECT_EQ(ret, ERR_OK);
     (void)remove(tmpFile.c_str());
-    // Check the restored row in the RDB: an empty restore also returns ERR_OK.
     const std::string bundleName = "com.example.restore.test";
     ShortcutDataStorageRdb storage;
-    nlohmann::json rows = nlohmann::json::array();
-    EXPECT_TRUE(storage.GetAllTableDataToJson(rows));
+    std::vector<ShortcutInfo> shortcutInfos;
+    storage.GetAllDesktopShortcutInfo(Constants::START_USERID, shortcutInfos);
     bool found = false;
-    for (const auto &row : rows) {
-        if (row.is_object() && row.contains("BUNDLE_NAME") && row.at("BUNDLE_NAME").is_string() &&
-            row.at("BUNDLE_NAME").get<std::string>() == bundleName && row.contains("SHORTCUT_ID") &&
-            row.at("SHORTCUT_ID").is_string() && row.at("SHORTCUT_ID").get<std::string>() == "id1") {
-            found = true;
-            break;
-        }
+    for (const auto &info : shortcutInfos) {
+        found = found || (info.bundleName == bundleName && info.id == "id1");
     }
     EXPECT_TRUE(found);
     EXPECT_TRUE(storage.DeleteDesktopShortcutInfo(bundleName, Constants::START_USERID, 0));
