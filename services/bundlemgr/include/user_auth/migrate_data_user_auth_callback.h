@@ -38,6 +38,11 @@ private:
     std::promise<int32_t> resultPromise_;
     std::shared_future<int32_t> future_ = resultPromise_.get_future().share();
     std::atomic<int32_t> result_{ 0 };
+    // Timeout for waiting the user-auth result, in milliseconds. 0 keeps the production timeout
+    // (WAIT_TIME minutes, defined in the .cpp); only tests may override it before calling
+    // GetUserAuthResult. Atomic like the other shared state because OnResult may run on the
+    // user-auth thread.
+    std::atomic<int32_t> waitTimeoutMs_ { 0 };
 };
 } // namespace AppExecFwk
 } // namespace OHOS

@@ -491,7 +491,8 @@ bool InstalldClient::LoadInstalldService()
         return false;
     }
 
-    auto waitStatus = loadSaCondition_.wait_for(lock, std::chrono::milliseconds(LOAD_SA_TIMEOUT_MS),
+    int32_t waitTimeoutMs = loadSaTimeoutMs_ > 0 ? loadSaTimeoutMs_ : LOAD_SA_TIMEOUT_MS;
+    auto waitStatus = loadSaCondition_.wait_for(lock, std::chrono::milliseconds(waitTimeoutMs),
         [this]() {
             return installdProxy_ != nullptr;
         });

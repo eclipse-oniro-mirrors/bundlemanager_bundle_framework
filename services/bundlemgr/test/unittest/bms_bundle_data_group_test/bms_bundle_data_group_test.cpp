@@ -66,6 +66,8 @@ constexpr int32_t TEST_GROUP_UID = 20100001;
 // uid derived by GenerateNewUserDataGroupInfos for USERID_TWO(101) from TEST_GROUP_UID
 // (the uniqueId 1 is inherited across users).
 constexpr int32_t TEST_GROUP_UID_USER_TWO = 20300001;
+// Exercises the user-auth timeout branch without waiting for the production five-minute timeout.
+constexpr int32_t USER_AUTH_WAIT_TIMEOUT_MS_FOR_TEST = 10;
 }  // namespace
 
 class BmsBundleDataGroupTest : public testing::Test {
@@ -1201,9 +1203,22 @@ HWTEST_F(BmsBundleDataGroupTest, MigrateDataUserAuthCallback_0040, Function | Me
 {
     MigrateDataUserAuthCallback callback;
     callback.isComplete_.store(false);
+    callback.waitTimeoutMs_.store(USER_AUTH_WAIT_TIMEOUT_MS_FOR_TEST);
 
     auto ret = callback.GetUserAuthResult();
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_MIGRATE_DATA_USER_AUTHENTICATION_TIME_OUT);
+}
+
+/**
+ * @tc.number: MigrateDataUserAuthCallback_0050
+ * @tc.name: test GetUserAuthResult
+ * @tc.desc: 1.Test that the wait timeout keeps the production default when not overridden
+ */
+HWTEST_F(BmsBundleDataGroupTest, MigrateDataUserAuthCallback_0050, Function | MediumTest | Level1)
+{
+    MigrateDataUserAuthCallback callback;
+
+    EXPECT_EQ(callback.waitTimeoutMs_.load(), 0);
 }
 
 /**

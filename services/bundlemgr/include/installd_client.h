@@ -653,6 +653,9 @@ private:
     std::condition_variable loadSaCondition_;
     sptr<IInstalld> installdProxy_;
     sptr<IRemoteObject::DeathRecipient> recipient_;
+    // Timeout for waiting the installd load callback, in milliseconds. 0 keeps the production
+    // timeout (LOAD_SA_TIMEOUT_MS); only tests may override it before first use. Guarded by mutex_.
+    int32_t loadSaTimeoutMs_ { 0 };
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
