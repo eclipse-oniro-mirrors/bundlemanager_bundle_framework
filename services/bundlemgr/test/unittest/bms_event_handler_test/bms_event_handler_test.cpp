@@ -101,7 +101,7 @@ namespace {
     const std::string PRELOAD_BUNDLE_PATH = "/preload/app/test";
     const std::string OLD_BUNDLE_DIR_NAME = "/data/app/el1/bundle/public/+old-com.example.mytest";
     const std::string REAL_BUNDLE_DIR_NAME = "/data/app/el1/bundle/public/com.example.mytest";
-    constexpr const char* SYSTEM_RESOURCES_CAMERA_PATH = "/system/app/Camera";
+    constexpr const char* SYSTEM_APP_DIR_PATH = "/system/app";
     constexpr const char* SYSTEM_RESOURCES_APP_PATH = "/system/app/ohos.global.systemres";
     constexpr const char* VERSION_CODE = "versionCode";
     constexpr const char* APP_PATCH_TYPE = "appPatchType";
@@ -1983,12 +1983,27 @@ HWTEST_F(BmsEventHandlerTest, GetBundleDirFromScan_0100, Function | SmallTest | 
     std::shared_ptr<BMSEventHandler> handler = std::make_shared<BMSEventHandler>();
     std::list<std::string> bundleDirs;
     handler->GetBundleDirFromScan(bundleDirs);
-    #ifdef USE_BUNDLE_EXTENSION
-    auto iter = std::find(bundleDirs.begin(), bundleDirs.end(), SYSTEM_RESOURCES_CAMERA_PATH);
-    #else
-    auto iter = std::find(bundleDirs.begin(), bundleDirs.end(), SYSTEM_RESOURCES_APP_PATH);
-    #endif
-    EXPECT_NE(iter, bundleDirs.end());
+
+    // The applications shipped with the system image differ between devices, so the expectation
+    // is derived from the current content of the system app directory.
+    std::vector<std::string> systemAppEntries;
+    std::error_code ec;
+    for (const auto &entry : std::filesystem::directory_iterator(SYSTEM_APP_DIR_PATH, ec)) {
+        systemAppEntries.push_back(entry.path().string());
+    }
+    ASSERT_FALSE(systemAppEntries.empty()) << ec.message();
+    for (const auto &systemAppEntry : systemAppEntries) {
+        EXPECT_NE(std::find(bundleDirs.begin(), bundleDirs.end(), systemAppEntry), bundleDirs.end())
+            << systemAppEntry;
+    }
+    // Each directory is reported only once.
+    std::set<std::string> uniqueBundleDirs(bundleDirs.begin(), bundleDirs.end());
+    EXPECT_EQ(uniqueBundleDirs.size(), bundleDirs.size());
+    if (std::find(systemAppEntries.begin(), systemAppEntries.end(), SYSTEM_RESOURCES_APP_PATH) !=
+        systemAppEntries.end()) {
+        // The system resources application is always reported first.
+        EXPECT_EQ(bundleDirs.front(), SYSTEM_RESOURCES_APP_PATH);
+    }
 }
 
 /**

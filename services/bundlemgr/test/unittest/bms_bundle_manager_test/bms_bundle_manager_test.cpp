@@ -3151,8 +3151,21 @@ HWTEST_F(BmsBundleManagerTest, BundleMgrHostImpl_0500, Function | MediumTest | L
 HWTEST_F(BmsBundleManagerTest, BundleMgrHostImpl_0600, Function | MediumTest | Level1)
 {
     auto hostImpl = std::make_unique<BundleMgrHostImpl>();
+    // The common users existing on the device differ between images, so the test registers a
+    // user of its own instead of relying on the number of the existing ones.
     std::set<int32_t> ret = hostImpl->GetExistsCommonUserIs();
-    EXPECT_EQ(ret.size(), 1);
+    int32_t testUserId = ret.empty() ? USERID : *ret.rbegin() + 1;
+    size_t existsUserCount = ret.size();
+    {
+        auto dataMgr = hostImpl->GetDataMgrFromService();
+        ASSERT_NE(dataMgr, nullptr);
+        dataMgr->AddUserId(testUserId);
+        ScopeGuard userGuard([&] { dataMgr->RemoveUserId(testUserId); });
+        ret = hostImpl->GetExistsCommonUserIs();
+        EXPECT_EQ(ret.count(testUserId), 1);
+        EXPECT_EQ(ret.size(), existsUserCount + 1);
+    }
+
     ClearDataMgr();
     ScopeGuard stateGuard([&] { ResetDataMgr(); });
     ret = hostImpl->GetExistsCommonUserIs();

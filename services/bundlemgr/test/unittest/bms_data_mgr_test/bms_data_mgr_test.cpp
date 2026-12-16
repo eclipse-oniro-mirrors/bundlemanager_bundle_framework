@@ -30,6 +30,7 @@
 #include "appexecfwk_errors.h"
 #include "app_provision_info_manager.h"
 #include "bms_extension_data_mgr.h"
+#include "bms_extension_test_env.h"
 #include "bundle_backup_mgr.h"
 #include "bundle_backup_service.h"
 #include "bundle_data_storage_interface.h"
@@ -5816,11 +5817,11 @@ HWTEST_F(BmsDataMgrTest, GetDirForAtomicService_0001, TestSize.Level1)
     std::string bundleName = "";
     std::string dataDir = "";
     auto ret = bundleDataMgr.GetDirForAtomicService(bundleName, dataDir);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_GET_ACCOUNT_INFO_FAILED);
-    #else
-    EXPECT_EQ(ret, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_GET_ACCOUNT_INFO_FAILED);
+    } else {
+        EXPECT_EQ(ret, ERR_OK);
+    }
 }
 
 /**

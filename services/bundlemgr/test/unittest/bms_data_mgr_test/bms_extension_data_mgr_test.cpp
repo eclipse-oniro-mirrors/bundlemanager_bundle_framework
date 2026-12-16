@@ -23,6 +23,7 @@
 #include "ability_manager_helper.h"
 #include "app_log_wrapper.h"
 #include "appexecfwk_errors.h"
+#include "bms_extension_test_env.h"
 #include "bundle_data_storage_interface.h"
 #include "bundle_data_mgr.h"
 #include "bundle_option.h"
@@ -327,11 +328,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgr_0001, Function | SmallTest
     BundleInfo bundleInfo;
     bundleInfo.compatibleVersion = COMPATIBLE_VERSION;
     bool res = bmsExtensionDataMgr.CheckApiInfo(bundleInfo, std::make_tuple(10, 0, 0));
-#ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, true);
-#else
-    EXPECT_EQ(res, false);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, true);
+    } else {
+        EXPECT_EQ(res, false);
+    }
 }
 
 /**
@@ -343,11 +344,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgr_0002, Function | SmallTest
 {
     BmsExtensionDataMgr bmsExtensionDataMgr;
     bool res = bmsExtensionDataMgr.OpenHandler();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, true);
-    #else
-    EXPECT_EQ(res, false);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, true);
+    } else {
+        EXPECT_EQ(res, false);
+    }
 }
 
 /**
@@ -439,11 +440,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgr_0008, Function | SmallTest
     std::string filePath;
     Security::Verify::HapVerifyResult hapVerifyResult;
     ErrCode res = bmsExtensionDataMgr.HapVerify(filePath, hapVerifyResult);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLEMANAGER_INSTALL_FAILED_SIGNATURE_EXTENSION_NOT_EXISTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLEMANAGER_INSTALL_FAILED_SIGNATURE_EXTENSION_NOT_EXISTED);
+    }
 }
 
 /**
@@ -647,11 +648,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionProfile_0006, Function | SmallTest
     BmsExtensionProfile bmsExtensionProfile;
     BmsExtension bmsExtension;
     ErrCode res = bmsExtensionProfile.ParseBmsExtension(BMS_EXTENSION_PATH, bmsExtension);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_PARSE_FILE_FAILED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_PARSE_FILE_FAILED);
+    }
 }
 
 /**
@@ -1127,11 +1128,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionKeyOperation_0001, Function | Smal
     BmsExtensionDataMgr bmsExtensionDataMgr;
     std::vector<CodeProtectBundleInfo> codeProtectBundleInfos;
     auto res = bmsExtensionDataMgr.KeyOperation(codeProtectBundleInfos, 1);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_NE(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_NE(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_OK);
+    }
 }
 
 /**
@@ -1268,11 +1269,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgr_0027, Function | SmallTest
 
     ErrCode res = bmsExtensionDataMgr.GetAllBundleResourceInfo(
         static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL), infos);
-#ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-#else
-    EXPECT_NE(res, ERR_OK);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_NE(res, ERR_OK);
+    }
 }
 
 /**
@@ -1287,11 +1288,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgr_0028, Function | SmallTest
 
     ErrCode res = bmsExtensionDataMgr.GetAllLauncherAbilityResourceInfo(
         static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL), infos);
-#ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-#else
-    EXPECT_NE(res, ERR_OK);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_NE(res, ERR_OK);
+    }
 }
 
 /**
@@ -1357,11 +1358,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgrTest_0032, Function | Small
 {
     BmsExtensionDataMgr bmsExtensionDataMgrTest;
     bool res = bmsExtensionDataMgrTest.IsRdDevice();
-#ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-#else
-    EXPECT_FALSE(res);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_FALSE(res);
+    }
 }
 
 /**
@@ -1388,11 +1389,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionDataMgrTest_0034, Function | Small
     BmsExtensionDataMgr bmsExtensionDataMgrTest;
     std::string bundleName = "bundleNameTest";
     std::string res = bmsExtensionDataMgrTest.GetCompatibleDeviceType(bundleName);
-#ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, "");
-#else
-    EXPECT_EQ(res, "default");
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, "");
+    } else {
+        EXPECT_EQ(res, "default");
+    }
 }
 
 /**
@@ -1407,11 +1408,11 @@ HWTEST_F(
     std::vector<std::string> bundleNames = {"bundleNameTest"};
     std::vector<BundleCompatibleDeviceType> compatibleDeviceTypes;
     ErrCode res = bmsExtensionDataMgrTest.BatchGetCompatibleDeviceType(bundleNames, compatibleDeviceTypes);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -1463,11 +1464,11 @@ HWTEST_F(BmsExtensionDataMgrTest, Init_001, Function | SmallTest | Level0)
     bmsExtensionDataMgrTest.handler_ = nullptr;
     bmsExtensionDataMgrTest.bmsExtension_.bmsExtensionBundleMgr.extensionName = "test";
     ErrCode res = bmsExtensionDataMgrTest.Init();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_PARSE_UNEXPECTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_PARSE_UNEXPECTED);
+    }
 }
 
 /**
@@ -1547,20 +1548,20 @@ HWTEST_F(BmsExtensionDataMgrTest, HapVerify_001, Function | SmallTest | Level0)
     std::string filePath = "../test";
     Security::Verify::HapVerifyResult hapVerifyResult;
     ErrCode res = bmsExtensionDataMgrTest.HapVerify(filePath, hapVerifyResult);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLEMANAGER_INSTALL_FAILED_SIGNATURE_EXTENSION_NOT_EXISTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLEMANAGER_INSTALL_FAILED_SIGNATURE_EXTENSION_NOT_EXISTED);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.HapVerify(filePath, hapVerifyResult);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
-    #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_FAILED_INVALID_SIGNATURE_FILE_PATH);
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+    }
 }
 
 /**
@@ -1572,20 +1573,20 @@ HWTEST_F(BmsExtensionDataMgrTest, IsRdDevice_001, Function | SmallTest | Level0)
 {
     BmsExtensionDataMgr bmsExtensionDataMgrTest;
     ErrCode res = bmsExtensionDataMgrTest.IsRdDevice();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-    #else
-    EXPECT_FALSE(res);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_FALSE(res);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.IsRdDevice();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-    #else
-    EXPECT_FALSE(res);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_FALSE(res);
+    }
 }
 
 /**
@@ -1602,26 +1603,30 @@ HWTEST_F(BmsExtensionDataMgrTest, QueryAbilityInfos_001, Function | SmallTest | 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     ErrCode res = bmsExtensionDataMgrTest.QueryAbilityInfos(want, userId, abilityInfos);
-#ifdef USE_EXTENSION_DATA
-    #ifdef CONTAIN_BROKER_CLIENT_ENABLED
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
 #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+    }
 
     bmsExtensionDataMgrTest.handler_ = nullptr;
     res = bmsExtensionDataMgrTest.QueryAbilityInfos(want, userId, abilityInfos);
-#if defined(USE_EXTENSION_DATA) && defined(CONTAIN_BROKER_CLIENT_ENABLED)
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+    if (HasBmsExtensionConfig()) {
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
+    }
 #else
     EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
@@ -1644,27 +1649,31 @@ HWTEST_F(BmsExtensionDataMgrTest, QueryAbilityInfosWithFlag_001, Function | Smal
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     ErrCode res = bmsExtensionDataMgrTest.QueryAbilityInfosWithFlag(want, flags, userId,
         abilityInfos, isNewVersion);
-#ifdef USE_EXTENSION_DATA
-    #ifdef CONTAIN_BROKER_CLIENT_ENABLED
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
 #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+    }
 
     bmsExtensionDataMgrTest.handler_ = nullptr;
     res = bmsExtensionDataMgrTest.QueryAbilityInfosWithFlag(want, flags, userId,
         abilityInfos, isNewVersion);
-#if defined(USE_EXTENSION_DATA) && defined(CONTAIN_BROKER_CLIENT_ENABLED)
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+    if (HasBmsExtensionConfig()) {
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
+    }
 #else
     EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
@@ -1685,26 +1694,30 @@ HWTEST_F(BmsExtensionDataMgrTest, GetBundleInfos_001, Function | SmallTest | Lev
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     ErrCode res = bmsExtensionDataMgrTest.GetBundleInfos(flags, bundleInfos, userId, isNewVersion);
-#ifdef USE_EXTENSION_DATA
-    #ifdef CONTAIN_BROKER_CLIENT_ENABLED
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
-    #endif
+    if (HasBmsExtensionConfig()) {
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
 #else
-    EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
+    } else {
+        EXPECT_EQ(res, ERR_APPEXECFWK_NULL_PTR);
+    }
 
     bmsExtensionDataMgrTest.handler_ = nullptr;
     res = bmsExtensionDataMgrTest.GetBundleInfos(flags, bundleInfos, userId, isNewVersion);
-#if defined(USE_EXTENSION_DATA) && defined(CONTAIN_BROKER_CLIENT_ENABLED)
-    EXPECT_THAT(res, testing::AnyOf(
-        ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
-        ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
-        ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+#if defined(CONTAIN_BROKER_CLIENT_ENABLED)
+    if (HasBmsExtensionConfig()) {
+        EXPECT_THAT(res, testing::AnyOf(
+            ERR_APPEXECFWK_FAILED_GET_REMOTE_PROXY,
+            ERR_BUNDLE_MANAGER_EXTENSION_PERMISSION_DENIED,
+            ERR_BUNDLE_MANAGER_EXTENSION_INVALID_PARAM));
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
+    }
 #else
     EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED);
 #endif
@@ -1907,20 +1920,20 @@ HWTEST_F(BmsExtensionDataMgrTest, GetBackupUninstallList_001, Function | SmallTe
     int32_t userId = 0;
     std::set<std::string> uninstallBundles;
     ErrCode res = bmsExtensionDataMgrTest.GetBackupUninstallList(userId, uninstallBundles);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.GetBackupUninstallList(userId, uninstallBundles);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -1934,20 +1947,20 @@ HWTEST_F(BmsExtensionDataMgrTest, ClearBackupUninstallFile_001, Function | Small
     bmsExtensionDataMgrTest.handler_ = nullptr;
     int32_t userId = 0;
     ErrCode res = bmsExtensionDataMgrTest.ClearBackupUninstallFile(userId);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.ClearBackupUninstallFile(userId);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2045,20 +2058,20 @@ HWTEST_F(BmsExtensionDataMgrTest, DeleteResourceInfo_001, Function | SmallTest |
     bmsExtensionDataMgrTest.handler_ = nullptr;
     std::string key = "test";
     ErrCode res = bmsExtensionDataMgrTest.DeleteResourceInfo(key);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.DeleteResourceInfo(key);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2073,20 +2086,20 @@ HWTEST_F(BmsExtensionDataMgrTest, KeyOperation_001, Function | SmallTest | Level
     std::vector<CodeProtectBundleInfo> codeProtectBundleInfos;
     int32_t type = 0;
     ErrCode res = bmsExtensionDataMgrTest.KeyOperation(codeProtectBundleInfos, type);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-    #else
-    EXPECT_EQ(res, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_EQ(res, ERR_OK);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.KeyOperation(codeProtectBundleInfos, type);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-    #else
-    EXPECT_EQ(res, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_EQ(res, ERR_OK);
+    }
 }
 
 /**
@@ -2128,21 +2141,21 @@ HWTEST_F(BmsExtensionDataMgrTest, GetLauncherAbilityResourceInfo_001, Function |
     int32_t appIndex = 1;
     ErrCode res = bmsExtensionDataMgrTest.GetLauncherAbilityResourceInfo(bundleName, flags,
         launcherAbilityResourceInfo, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.GetLauncherAbilityResourceInfo(bundleName, flags,
         launcherAbilityResourceInfo, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2157,20 +2170,20 @@ HWTEST_F(BmsExtensionDataMgrTest, GetAllBundleResourceInfo_001, Function | Small
     int32_t flags = 0;
     std::vector<BundleResourceInfo> bundleResourceInfos;
     ErrCode res = bmsExtensionDataMgrTest.GetAllBundleResourceInfo(flags, bundleResourceInfos);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.GetAllBundleResourceInfo(flags, bundleResourceInfos);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2185,20 +2198,20 @@ HWTEST_F(BmsExtensionDataMgrTest, GetAllLauncherAbilityResourceInfo_001, Functio
     int32_t flags = 0;
     std::vector<LauncherAbilityResourceInfo> launcherAbilityResourceInfos;
     ErrCode res = bmsExtensionDataMgrTest.GetAllLauncherAbilityResourceInfo(flags, launcherAbilityResourceInfos);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.GetAllLauncherAbilityResourceInfo(flags, launcherAbilityResourceInfos);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2224,11 +2237,11 @@ HWTEST_F(BmsExtensionDataMgrTest, DetermineCloneNum_001, Function | SmallTest | 
 
     bundleName = "testname";
     res = bmsExtensionDataMgrTest.DetermineCloneNum(bundleName, appIdentifier, cloneNum);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_TRUE(res);
-    #else
-    EXPECT_FALSE(res);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_FALSE(res);
+    }
 }
 
 /**
@@ -2243,11 +2256,11 @@ HWTEST_F(BmsExtensionDataMgrTest, GetCompatibleDeviceType_001, Function | SmallT
     std::string bundleName = "testname";
     std::vector<LauncherAbilityResourceInfo> launcherAbilityResourceInfos;
     std::string res = bmsExtensionDataMgrTest.GetCompatibleDeviceType(bundleName);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, "");
-    #else
-    EXPECT_EQ(res, "default");
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, "");
+    } else {
+        EXPECT_EQ(res, "default");
+    }
 }
 
 /**
@@ -2262,11 +2275,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BatchGetCompatibleDeviceType_001, Function | S
     std::vector<std::string> bundleNames = {"bundleNameTest"};
     std::vector<BundleCompatibleDeviceType> compatibleDeviceTypes;
     ErrCode res = bmsExtensionDataMgrTest.BatchGetCompatibleDeviceType(bundleNames, compatibleDeviceTypes);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2298,19 +2311,19 @@ HWTEST_F(BmsExtensionDataMgrTest, BmsExtensionInit_001, Function | SmallTest | L
     BmsExtensionDataMgr bmsExtensionDataMgrTest;
     bmsExtensionDataMgrTest.handler_ = nullptr;
     ErrCode res = bmsExtensionDataMgrTest.BmsExtensionInit();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
     int16_t handleTest = 1;
     bmsExtensionDataMgrTest.handler_ = &handleTest;
     res = bmsExtensionDataMgrTest.BmsExtensionInit();
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2441,11 +2454,11 @@ HWTEST_F(BmsExtensionDataMgrTest, BackupBundleData_001, Function | SmallTest | L
     int32_t userId = 100;
     int32_t appIndex = 0;
     auto res = bmsExtensionDataMgrTest.BackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2475,11 +2488,11 @@ HWTEST_F(BmsExtensionDataMgrTest, RecoverBackupBundleData_001, Function | SmallT
     int32_t userId = 100;
     int32_t appIndex = 0;
     auto res = bmsExtensionDataMgrTest.RecoverBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2509,11 +2522,11 @@ HWTEST_F(BmsExtensionDataMgrTest, RemoveBackupBundleData_001, Function | SmallTe
     int32_t userId = 100;
     int32_t appIndex = 0;
     auto res = bmsExtensionDataMgrTest.RemoveBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(res, ERR_OK);
-    #else
-    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(res, ERR_OK);
+    } else {
+        EXPECT_EQ(res, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2575,11 +2588,11 @@ HWTEST_F(BmsExtensionDataMgrTest, GetInstallAndRecoverList_0001, Function | Smal
     std::vector<std::string> recoverList;
     bmsExtensionDataMgr.handler_ = nullptr;
     ErrCode res = bmsExtensionDataMgr.GetInstallAndRecoverList(userId, bundleList, installList, recoverList);
-#ifdef USE_ARM64
-    EXPECT_TRUE(res);
-#else
-    EXPECT_FALSE(res);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_TRUE(res);
+    } else {
+        EXPECT_FALSE(res);
+    }
 
     bmsExtensionDataMgr.bmsExtension_.bmsExtensionBundleMgr.extensionName = TEST_EXTENSION_NAME;
     int32_t handleTest = TEST_NUMBER_ONE;

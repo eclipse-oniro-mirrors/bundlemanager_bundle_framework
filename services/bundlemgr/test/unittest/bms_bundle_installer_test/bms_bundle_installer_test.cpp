@@ -44,6 +44,7 @@
 #include "accesstoken_kit.h"
 #include "app_service_fwk/app_service_fwk_installer.h"
 #include "asset_dl_wrapper.h"
+#include "bms_extension_test_env.h"
 #include "bundle_constants.h"
 #include "bundle_extractor.h"
 #include "bundle_info.h"
@@ -4091,13 +4092,28 @@ HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0400, Function | SmallTest | Leve
  */
 HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0500, Function | SmallTest | Level1)
 {
-    BaseExtractor extractor("/system/etc/graphic/bootpic.zip");
-    bool ret = extractor.Init();
-#ifdef USE_BUNDLE_EXTENSION
-    EXPECT_FALSE(ret);
-#else
-    EXPECT_TRUE(ret);
-#endif
+    // An archive is created by the test itself, so that the result does not depend on the content
+    // of the archive shipped with the system image.
+    const std::string emptyZipDir = RESOURCE_ROOT_PATH + "base_extractor_test";
+    ScopeGuard emptyZipGuard([&] { std::filesystem::remove_all(emptyZipDir); });
+    std::error_code ec;
+    std::filesystem::create_directories(emptyZipDir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const std::string emptyZipPath = emptyZipDir + "/empty.zip";
+
+    BaseExtractor invalidExtractor(emptyZipDir + "/not_exist.zip");
+    EXPECT_FALSE(invalidExtractor.Init());
+
+    // A ZIP end-of-central-directory record without any entry is the smallest valid archive.
+    std::string emptyZipData("PK\x05\x06", 4);
+    emptyZipData.append(18, '\0');
+    std::ofstream emptyZipFile(emptyZipPath, std::ios::binary);
+    emptyZipFile.write(emptyZipData.data(), static_cast<std::streamsize>(emptyZipData.size()));
+    emptyZipFile.close();
+    ASSERT_TRUE(emptyZipFile.good());
+
+    BaseExtractor extractor(emptyZipPath);
+    EXPECT_TRUE(extractor.Init());
 }
 
 /**
@@ -7669,11 +7685,11 @@ HWTEST_F(BmsBundleInstallerTest, UninstallBundleFromBmsExtension_0400, Function 
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
     auto ret = installer.UninstallBundleFromBmsExtension("");
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #else
-    EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    } else {
+        EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
+    }
     if (isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
     }
@@ -7699,11 +7715,11 @@ HWTEST_F(BmsBundleInstallerTest, UninstallBundleFromBmsExtension_0500, Function 
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "false");
     }
     auto ret = installer.UninstallBundleFromBmsExtension("");
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, BMS_BROKER_ERR_UNINSTALL_FAILED);
-    #else
-    EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, BMS_BROKER_ERR_UNINSTALL_FAILED);
+    } else {
+        EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
+    }
     if (!isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
     }
@@ -7729,11 +7745,11 @@ HWTEST_F(BmsBundleInstallerTest, UninstallBundleFromBmsExtension_0600, Function 
         OHOS::system::SetParameter(ServiceConstants::ENABLE_FUSION, "true");
     }
     auto ret = installer.UninstallBundleFromBmsExtension("");
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, BMS_BROKER_ERR_UNINSTALL_FAILED);
-    #else
-    EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, BMS_BROKER_ERR_UNINSTALL_FAILED);
+    } else {
+        EXPECT_EQ(ret, ERR_APPEXECFWK_UNINSTALL_MISSING_INSTALLED_BUNDLE);
+    }
     if (!isEnableHmos) {
         OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
     }
@@ -11838,11 +11854,11 @@ HWTEST_F(BmsBundleInstallerTest, BaseBundleInstaller_7500, Function | SmallTest 
 
     baseBundleInstaller.sysEventInfo_.callingUid = ServiceConstants::SHELL_UID;
     auto ret = baseBundleInstaller.CheckShellInstall(hapVerifyRes);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_OK);
-    #else
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_RELEASE_BUNDLE_NOT_ALLOWED_FOR_SHELL);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_OK);
+    } else {
+        EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_RELEASE_BUNDLE_NOT_ALLOWED_FOR_SHELL);
+    }
 }
 
 /**
@@ -11907,11 +11923,11 @@ HWTEST_F(BmsBundleInstallerTest, BaseBundleInstaller_7580, Function | SmallTest 
 
     baseBundleInstaller.sysEventInfo_.callingUid = Constants::DEV_ASSISTANT_UID;
     auto ret = baseBundleInstaller.CheckShellInstall(hapVerifyRes);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_OK);
-    #else
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_RELEASE_BUNDLE_NOT_ALLOWED_FOR_SHELL);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_OK);
+    } else {
+        EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_RELEASE_BUNDLE_NOT_ALLOWED_FOR_SHELL);
+    }
 }
 
 namespace {
@@ -17373,11 +17389,11 @@ HWTEST_F(BmsBundleInstallerTest, BaseBundleInstaller_1018, Function | SmallTest 
     OHOS::system::SetParameter("persist.arkwebcore.package_name", "");
     
     bool ret = installer.IsArkWeb("com.ohos.arkwebcore");
-#ifdef USE_EXTENSION_DATA
-    EXPECT_FALSE(ret);
-#else
-    EXPECT_TRUE(ret);
-#endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_FALSE(ret);
+    } else {
+        EXPECT_TRUE(ret);
+    }
 }
 
 /**

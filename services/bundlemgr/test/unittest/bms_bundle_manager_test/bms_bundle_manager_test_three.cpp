@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "accesstoken_kit.h"
+#include "bms_extension_test_env.h"
 #include "bundle_info.h"
 #include "bundle_file_util.h"
 #include "bundle_constants.h"
@@ -2008,11 +2009,11 @@ HWTEST_F(BmsBundleManagerTest3, BundleMgrHostImpl_3401, Function | MediumTest | 
     std::vector<std::string> bundleNames = {BUNDLE_NAME};
     std::vector<BundleCompatibleDeviceType> compatibleDeviceTypes;
     ErrCode retCode = hostImpl->BatchGetCompatibleDeviceType(bundleNames, compatibleDeviceTypes);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(retCode, ERR_OK);
-    #else
-    EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(retCode, ERR_OK);
+    } else {
+        EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
 }
 
 /**
@@ -2303,11 +2304,11 @@ HWTEST_F(BmsBundleManagerTest3, GetPluginInfo_0001, Function | MediumTest | Leve
     int32_t userId = 100;
     PluginBundleInfo pluginBundleInfo;
     ErrCode retCode = hostImpl->GetPluginInfo(hostBundleName, pluginBundleName, 100, pluginBundleInfo);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_INVALID_USER_ID);
-    #else
-    EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_INVALID_USER_ID);
+    } else {
+        EXPECT_EQ(retCode, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+    }
 }
 
 /**
@@ -2745,11 +2746,11 @@ HWTEST_F(BmsBundleManagerTest3, RecoverBackupBundleData_0004, Function | MediumT
     int32_t userId = 100;
     int32_t appIndex = 0;
     auto testRet = hostImpl->RecoverBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(testRet, ERR_OK);
-    #else
-    EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(testRet, ERR_OK);
+    } else {
+        EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
     UnInstallBundle(BUNDLE_BACKUP_NAME);
 }
 
@@ -2824,11 +2825,11 @@ HWTEST_F(BmsBundleManagerTest3, RemoveBackupBundleData_0004, Function | MediumTe
     int32_t userId = 100;
     int32_t appIndex = 0;
     auto testRet = hostImpl->RemoveBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(testRet, ERR_OK);
-    #else
-    EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(testRet, ERR_OK);
+    } else {
+        EXPECT_EQ(testRet, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
+    }
     UnInstallBundle(BUNDLE_BACKUP_NAME);
 }
 
