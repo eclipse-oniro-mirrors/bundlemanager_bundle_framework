@@ -81,8 +81,8 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     // Test OnRestore with the array format: shortcut elements, wrapped cert elements and
     // an unknown element.
     nlohmann::json backupArray = nlohmann::json::array();
-    uint8_t shortcutCount = fdp.ConsumeIntegral<uint8_t>() % 5;
-    for (uint8_t i = 0; i < shortcutCount; ++i) {
+    uint8_t arrayShortcutCount = fdp.ConsumeIntegral<uint8_t>() % 5;
+    for (uint8_t i = 0; i < arrayShortcutCount; ++i) {
         nlohmann::json shortcut;
         shortcut["BUNDLE_NAME"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
         shortcut["SHORTCUT_ID"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
@@ -91,8 +91,8 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         shortcut["SHORTCUT_INFO"] = nlohmann::json::object();
         backupArray.push_back(shortcut);
     }
-    uint8_t certCount = fdp.ConsumeIntegral<uint8_t>() % 3;
-    for (uint8_t i = 0; i < certCount; ++i) {
+    uint8_t arrayCertCount = fdp.ConsumeIntegral<uint8_t>() % 3;
+    for (uint8_t i = 0; i < arrayCertCount; ++i) {
         nlohmann::json cert;
         cert["userId"] = fdp.ConsumeIntegral<int32_t>();
         cert["certificateAlias"] = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
