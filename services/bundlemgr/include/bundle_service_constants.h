@@ -82,8 +82,6 @@ constexpr const char* ENTERPRISE_CERT_PATH = "/certificates/enterprise/";
 constexpr const char* BACKUP_VERSION_KEY = "version";
 constexpr int32_t BACKUP_FORMAT_VERSION = 2;
 constexpr const char* BACKUP_SHORTCUTS_KEY = "shortcuts";
-// Cert segment key: the name of the cert array in the v2 object, and the wrapper key of
-// each cert element ({"enterpriseResignCerts": {...}}) in the array format.
 constexpr const char* BACKUP_ENTERPRISE_CERTS_KEY = "enterpriseResignCerts";
 constexpr const char* BACKUP_CERT_USER_ID_KEY = "userId";
 constexpr const char* BACKUP_CERT_ALIAS_KEY = "certificateAlias";
