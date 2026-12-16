@@ -75,6 +75,11 @@ constexpr const char* IS_INSTALL_BY_BUNDLE_NAME = "isInstallByBundleName";
 constexpr const char* IS_ENABLED = "isEnabled";
 constexpr const char* APP_ENABLED = "enable";
 constexpr const char* PACKAGE_UNINSTALLED_DATA_CLEARED = "usual.event.PACKAGE_UNINSTALLED_DATA_CLEARED";
+constexpr const char* KEY_CLEAN_CACHE_CALLER_APP = "callerAPP";
+constexpr const char* KEY_CLEAN_CACHE_USER_ID = "userId";
+constexpr const char* KEY_CLEAN_CACHE_API_NAME = "apiName";
+constexpr const char* KEY_CLEAN_CACHE_APP_COUNT = "cleanedAppCount";
+constexpr const char* KEY_CLEAN_CACHE_SIZE = "cleanedSize";
 constexpr const char* IS_BMS_EXTENSION_UNINSTALLED = "isBmsExtensionUninstalled";
 constexpr const char* ADDED_SKILLS = "added";
 constexpr const char* CHANGED_SKILLS = "changed";
@@ -870,6 +875,37 @@ void BundleCommonEventMgr::NotifyBundleStatusAsync(const NotifyBundleEvents &eve
 {
     SubmitEventAsync([self = shared_from_this(), event, dataMgr]() {
         self->NotifyBundleStatus(event, dataMgr);
+    });
+}
+
+void BundleCommonEventMgr::NotifyCleanCacheEvent(const CleanCacheEventParams &params)
+{
+    OHOS::AAFwk::Want want;
+    want.SetAction(PACKAGE_CACHE_CLEAN_REPORTED);
+    want.SetParam(KEY_CLEAN_CACHE_CALLER_APP, params.callerApp);
+    want.SetParam(KEY_CLEAN_CACHE_USER_ID, params.userId);
+    want.SetParam(KEY_CLEAN_CACHE_API_NAME, params.apiName);
+    want.SetParam(KEY_CLEAN_CACHE_APP_COUNT, params.cleanedAppCount);
+    // Want::GetLongParam returns long (32-bit on ILP32 targets), so an int64
+    // value cannot round-trip through the long-typed param API (INT64_MAX
+    // reads back -1 on ARM32, the same constraint that moved themeTimestamp
+    // onto the string path). Per the confirmed event contract, cleanedSize is
+    // published verbatim as a decimal string, preserving the full uint64 range.
+    want.SetParam(KEY_CLEAN_CACHE_SIZE, std::to_string(params.cleanedSize));
+    EventFwk::CommonEventData commonData { want };
+    EventFwk::CommonEventPublishInfo publishInfo;
+    publishInfo.SetSubscriberType(EventFwk::SubscriberType::SYSTEM_SUBSCRIBER_TYPE);
+    std::string identity = IPCSkeleton::ResetCallingIdentity();
+    if (!EventFwk::CommonEventManager::PublishCommonEventAsUser(commonData, publishInfo, params.userId)) {
+        APP_LOGE("NotifyCleanCacheEvent PublishCommonEventAsUser failed, userId:%{public}d", params.userId);
+    }
+    IPCSkeleton::SetCallingIdentity(identity);
+}
+
+void BundleCommonEventMgr::NotifyCleanCacheEventAsync(const CleanCacheEventParams &params)
+{
+    SubmitEventAsync([self = shared_from_this(), params]() {
+        self->NotifyCleanCacheEvent(params);
     });
 }
 } // AppExecFwk

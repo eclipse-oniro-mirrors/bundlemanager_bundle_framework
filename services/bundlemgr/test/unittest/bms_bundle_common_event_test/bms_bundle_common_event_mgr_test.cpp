@@ -19,6 +19,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -68,6 +69,13 @@ thread_local int32_t g_packageRemovedPublishCount = 0;
 thread_local bool g_captureSandboxPublish = false;
 thread_local EventFwk::CommonEventData g_publishedSandboxEvent;
 thread_local int32_t g_sandboxPublishCount = 0;
+// Cache clean result events (PACKAGE_CACHE_CLEAN_REPORTED) also use
+// PublishCommonEventAsUser; capture is armed per test and observed on the
+// calling thread (synchronous NotifyCleanCacheEvent path).
+thread_local bool g_captureCleanCachePublish = false;
+thread_local EventFwk::CommonEventData g_publishedCleanCacheEvent;
+thread_local EventFwk::CommonEventPublishInfo g_publishedCleanCacheInfo;
+thread_local int32_t g_cleanCachePublishCount = 0;
 }  // namespace
 
 // Preserve the original publish path unless a new test explicitly enables capture.
@@ -94,6 +102,12 @@ bool CommonEventManager::PublishCommonEvent(const CommonEventData &data,
 bool CommonEventManager::PublishCommonEventAsUser(const CommonEventData &data,
     const CommonEventPublishInfo &publishInfo, const int32_t &userId)
 {
+    if (g_captureCleanCachePublish && data.GetWant().GetAction() == PACKAGE_CACHE_CLEAN_REPORTED) {
+        g_publishedCleanCacheEvent = data;
+        g_publishedCleanCacheInfo = publishInfo;
+        ++g_cleanCachePublishCount;
+        return true;
+    }
     if (!g_capturePackageRemovedPublish || data.GetWant().GetAction() != PACKAGE_REMOVED_ACTION) {
         return NewPublishCommonEventAsUser(data, publishInfo, userId) == ERR_OK;
     }
@@ -949,6 +963,130 @@ HWTEST_F(BmsBundleCommonEventMgrTest, ThemeTimestamp_NonThemeWantOmitsField, Tes
     EXPECT_FALSE(want.HasParameter("themeTimestamp"));
     EXPECT_EQ(want.GetIntParam("userId", -1), TEST_USER_ID);
     EXPECT_EQ(want.GetIntParam("bundleResourceChangeType", -1), static_cast<int32_t>(type));
+}
+
+/**
+ * @tc.name: NotifyCleanCacheEvent_Parameters_001
+ * @tc.desc: Test the cache clean event carries all five fields and is published
+ *   with the system subscriber type for the caller's userId
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifyCleanCacheEvent_Parameters_001, TestSize.Level1)
+{
+    g_captureCleanCachePublish = true;
+    ScopeGuard restorePublish([] { g_captureCleanCachePublish = false; });
+    g_cleanCachePublishCount = 0;
+
+    CleanCacheEventParams params;
+    params.callerApp = "com.test.cleaner";
+    params.userId = TEST_USER_ID;
+    params.apiName = "cleanAllBundleCacheAndGetSize";
+    params.cleanedAppCount = 3;
+    params.cleanedSize = 123456789;
+    eventMgr_->NotifyCleanCacheEvent(params);
+
+    EXPECT_EQ(g_cleanCachePublishCount, 1);
+    auto want = g_publishedCleanCacheEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), PACKAGE_CACHE_CLEAN_REPORTED);
+    EXPECT_EQ(want.GetStringParam("callerAPP"), "com.test.cleaner");
+    EXPECT_EQ(want.GetIntParam("userId", -1), TEST_USER_ID);
+    EXPECT_EQ(want.GetStringParam("apiName"), "cleanAllBundleCacheAndGetSize");
+    EXPECT_EQ(want.GetIntParam("cleanedAppCount", -1), 3);
+    EXPECT_EQ(want.GetStringParam("cleanedSize"), "123456789");
+    EXPECT_EQ(g_publishedCleanCacheInfo.GetSubscriberType(),
+        static_cast<int32_t>(EventFwk::SubscriberType::SYSTEM_SUBSCRIBER_TYPE));
+}
+
+/**
+ * @tc.name: NotifyCleanCacheEvent_SizeString_002
+ * @tc.desc: Test the uint64 cleanedSize is published verbatim as a decimal
+ *   string param (Want::GetLongParam returns long, 32-bit on ILP32 targets,
+ *   so an int64 value cannot round-trip through it), covering values beyond
+ *   int32, the int64 boundary and the full uint64 range
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifyCleanCacheEvent_SizeString_002, TestSize.Level1)
+{
+    g_captureCleanCachePublish = true;
+    ScopeGuard restorePublish([] { g_captureCleanCachePublish = false; });
+
+    CleanCacheEventParams params;
+    params.callerApp = "com.test.cleaner";
+    params.userId = TEST_USER_ID;
+    params.apiName = "CleanBundleCacheFilesAutomatic";
+    params.cleanedAppCount = 1;
+    g_cleanCachePublishCount = 0;
+
+    params.cleanedSize = 42;
+    eventMgr_->NotifyCleanCacheEvent(params);
+    EXPECT_EQ(g_cleanCachePublishCount, 1);
+    EXPECT_EQ(g_publishedCleanCacheEvent.GetWant().GetStringParam("cleanedSize"), "42");
+
+    // The int64 boundary survives verbatim (a long-typed param would read -1
+    // on ILP32 targets); the expected literal comes from numeric_limits.
+    params.cleanedSize = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    eventMgr_->NotifyCleanCacheEvent(params);
+    EXPECT_EQ(g_cleanCachePublishCount, 2);
+    EXPECT_EQ(g_publishedCleanCacheEvent.GetWant().GetStringParam("cleanedSize"),
+        std::to_string(std::numeric_limits<int64_t>::max()));
+
+    // The string encoding preserves the full uint64 range.
+    params.cleanedSize = std::numeric_limits<uint64_t>::max();
+    eventMgr_->NotifyCleanCacheEvent(params);
+    EXPECT_EQ(g_cleanCachePublishCount, 3);
+    EXPECT_EQ(g_publishedCleanCacheEvent.GetWant().GetStringParam("cleanedSize"),
+        std::to_string(std::numeric_limits<uint64_t>::max()));
+}
+
+/**
+ * @tc.name: NotifyCleanCacheEvent_EmptyFields_003
+ * @tc.desc: Test empty callerApp/apiName strings are carried as empty values
+ *   without any field being dropped from the want
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifyCleanCacheEvent_EmptyFields_003, TestSize.Level1)
+{
+    g_captureCleanCachePublish = true;
+    ScopeGuard restorePublish([] { g_captureCleanCachePublish = false; });
+    g_cleanCachePublishCount = 0;
+
+    CleanCacheEventParams params;
+    params.userId = TEST_USER_ID_2;
+    params.cleanedAppCount = 0;
+    params.cleanedSize = 1;
+    eventMgr_->NotifyCleanCacheEvent(params);
+
+    EXPECT_EQ(g_cleanCachePublishCount, 1);
+    auto want = g_publishedCleanCacheEvent.GetWant();
+    EXPECT_EQ(want.GetAction(), PACKAGE_CACHE_CLEAN_REPORTED);
+    EXPECT_TRUE(want.HasParameter("callerAPP"));
+    EXPECT_EQ(want.GetStringParam("callerAPP"), "");
+    EXPECT_TRUE(want.HasParameter("apiName"));
+    EXPECT_EQ(want.GetStringParam("apiName"), "");
+    EXPECT_EQ(want.GetIntParam("cleanedAppCount", -1), 0);
+    EXPECT_EQ(want.GetIntParam("userId", -1), TEST_USER_ID_2);
+    EXPECT_EQ(want.GetStringParam("cleanedSize"), "1");
+}
+
+/**
+ * @tc.name: NotifyCleanCacheEventAsync_NoCrash_001
+ * @tc.desc: Test the async wrapper enqueues the publish through the event queue
+ *   without crashing (event content is verified by the synchronous tests)
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleCommonEventMgrTest, NotifyCleanCacheEventAsync_NoCrash_001, TestSize.Level1)
+{
+    CleanCacheEventParams params;
+    params.callerApp = "com.test.cleaner";
+    params.userId = TEST_USER_ID;
+    params.apiName = "cleanBundleCacheFilesAndGetSize";
+    params.cleanedAppCount = 1;
+    params.cleanedSize = 2048;
+    eventMgr_->NotifyCleanCacheEventAsync(params);
+
+    // Wait for the async queue to drain.
+    std::this_thread::sleep_for(std::chrono::milliseconds(WAIT_TIME_MS));
+    EXPECT_TRUE(true);
 }
 
 } // namespace OHOS

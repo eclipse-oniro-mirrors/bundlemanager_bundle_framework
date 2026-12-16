@@ -2061,6 +2061,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
 
     BundleCacheMgr::TryMarkCleaning();
     ScopeGuard guard([]() {
@@ -2080,6 +2081,8 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
     int64_t endTime = BundleUtil::GetCurrentTimeMs();
     const int32_t PERIOD_ANNUALLY = 4; // 4 is the number of the period ANN
     uint32_t notRunningSum = 0; // The total amount of application that is not running
+    int32_t cleanedAppCount = 0; // The number of applications that are actually cleaned
+    std::string callingBundleName;
     cleanedSize = std::nullopt;
 #ifdef DEVICE_USAGE_STATISTICS_ENABLED
     std::vector<DeviceUsageStats::BundleActivePackageStats> useStats;
@@ -2127,6 +2130,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
         APP_LOGE_NOFUNC("get dataMgr is nullptr");
         return ERR_APPEXECFWK_NULL_PTR;
     }
+    (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
     uint64_t cleanCacheSum = 0; // The total amount of application cache currently cleaned
     for (auto useStat : useStats) {
         if (runningSet.find(useStat.bundleName_) != runningSet.end()) {
@@ -2148,6 +2152,7 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
                     useStat.bundleName_.c_str(), currentUserId, ret);
                 continue;
             }
+            ++cleanedAppCount;
             APP_LOGI("bundleName : %{public}s, cleanCacheSize: %{public}" PRIu64 "",
                 useStat.bundleName_.c_str(), cleanCacheSize);
             if (cleanCacheSum <= std::numeric_limits<uint64_t>::max() - cleanCacheSize) {
@@ -2158,6 +2163,8 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
             }
             if (cleanCacheSum >= cacheSize) {
                 cleanedSize = cleanCacheSum;
+                NotifyCleanCacheEvent({ GetCleanCacheCallerApp(callingBundleName, callingUid),
+                    currentUserId, "CleanBundleCacheFilesAutomatic", cleanedAppCount, cleanCacheSum });
                 APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d "
                     "%{public}d %{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType),
                     IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0),
@@ -2172,7 +2179,8 @@ ErrCode BundleMgrHostImpl::CleanBundleCacheFilesAutomatic(uint64_t cacheSize, Cl
         APP_LOGE("All apps are running under the current active user");
         return ERR_BUNDLE_MANAGER_ALL_BUNDLES_ARE_RUNNING;
     }
-
+    NotifyCleanCacheEvent({ GetCleanCacheCallerApp(callingBundleName, callingUid),
+        currentUserId, "CleanBundleCacheFilesAutomatic", cleanedAppCount, cleanedSize.value_or(0) });
     APP_LOGI_NOFUNC("CleanBundleCacheFilesAutomatic finished %{public}" PRIu64 " %{public}d %{public}d %{public}d "
         "%{public}" PRIu64 " %{public}d", cacheSize, static_cast<int32_t>(cleanType), IPCSkeleton::GetCallingUid(),
         IPCSkeleton::GetCallingPid(), cleanedSize.value_or(0), currentUserId);
@@ -2645,11 +2653,14 @@ ErrCode BundleMgrHostImpl::CleanBundlePartialCacheAutomatic(
         return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
     }
 
+    int32_t callingUid = IPCSkeleton::GetCallingUid();
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr == nullptr) {
         APP_LOGE_NOFUNC("BundleCacheTask dataMgr is nullptr");
         return ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     }
+    std::string callingBundleName;
+    (void)dataMgr->GetBundleNameForUid(callingUid, callingBundleName);
     auto bundleName = cleanCacheInfo.bundleName;
     auto appIndex = cleanCacheInfo.appIndex;
     auto ret = dataMgr->CheckBundleExist(bundleName, userId, appIndex);
@@ -2699,9 +2710,33 @@ ErrCode BundleMgrHostImpl::CleanBundlePartialCacheAutomatic(
         APP_LOGW("cleanBundlePartialCacheAutomatic error, beforeCleanedSize = %{public}" PRIu64 ","
             "afterCleanedSize = %{public}" PRIu64, beforeCleanedSize, afterCleanedSize);
     }
+    if (ret == ERR_OK && afterCleanedSize < beforeCleanedSize) {
+        uint64_t eventCleanedSize = beforeCleanedSize - afterCleanedSize;
+        NotifyCleanCacheEvent({ GetCleanCacheCallerApp(callingBundleName, callingUid), userId,
+            "CleanBundlePartialCacheAutomatic", 1, eventCleanedSize });
+    }
     APP_LOGI_NOFUNC("CleanBundlePartialCacheAutomatic finished %{public}s %{public}d %{public}d %{public}" PRIu64
         " %{public}" PRIu64, bundleName.c_str(), userId, appIndex, beforeCleanedSize, afterCleanedSize);
     return ret;
+}
+
+std::string BundleMgrHostImpl::GetCleanCacheCallerApp(const std::string &bundleName, int32_t callingUid)
+{
+    return bundleName.empty() ? std::to_string(callingUid) : bundleName;
+}
+
+void BundleMgrHostImpl::NotifyCleanCacheEvent(const CleanCacheEventParams &params)
+{
+    // No publish when nothing was cleaned
+    if (params.cleanedSize == 0) {
+        return;
+    }
+    auto commonEventMgr = DelayedSingleton<BundleCommonEventMgr>::GetInstance();
+    if (commonEventMgr == nullptr) {
+        APP_LOGE("NotifyCleanCacheEvent commonEventMgr is nullptr");
+        return;
+    }
+    commonEventMgr->NotifyCleanCacheEventAsync(params);
 }
 
 void BundleMgrHostImpl::CleanBundleCacheTask(const std::string &bundleName,
@@ -2826,6 +2861,10 @@ void BundleMgrHostImpl::CleanBundleCacheTaskWithSize(const std::string &bundleNa
         APP_LOGD("CleanBundleCacheFilesWithSize with succeed %{public}d, cleanedSize %{public}" PRIu64,
             succeed, cleanedSize);
         NotifyCleanCacheStatus(bundleName, userId, appIndex, dataMgr);
+        if (ret == ERR_OK) {
+            NotifyCleanCacheEvent({ GetCleanCacheCallerApp(callingBundleName, callingUid),
+                userId, "cleanBundleCacheFilesAndGetSize", 1, cleanedSize });
+        }
     };
     ffrt::submit(cleanCacheWithSize);
 }

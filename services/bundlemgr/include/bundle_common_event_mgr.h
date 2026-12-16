@@ -140,6 +140,15 @@ struct NotifyBundleEvents {
     }
 };
 
+// Params of the cache clean event (usual 5 fields, wrapped as one struct).
+struct CleanCacheEventParams {
+    std::string callerApp;
+    int32_t userId = 0;
+    std::string apiName;
+    int32_t cleanedAppCount = 0;
+    uint64_t cleanedSize = 0;
+};
+
 class BundleCommonEventMgr : public std::enable_shared_from_this<BundleCommonEventMgr> {
 public:
     BundleCommonEventMgr();
@@ -182,6 +191,12 @@ public:
     // Async version of NotifyBundleStatus
     void NotifyBundleStatusAsync(const NotifyBundleEvents &event,
         const std::shared_ptr<BundleDataMgr> &dataMgr);
+
+    // Notify cache clean result via CommonEvent (usual.event.PACKAGE_CACHE_CLEAN_REPORTED)
+    void NotifyCleanCacheEvent(const CleanCacheEventParams &params);
+
+    // Async version of NotifyCleanCacheEvent
+    void NotifyCleanCacheEventAsync(const CleanCacheEventParams &params);
 
 private:
     static OHOS::AAFwk::Want CreateBundleResourcesChangedWant(

@@ -1567,6 +1567,10 @@ private:
     void CleanBundleCacheTaskWithSize(const std::string &bundleName,
         const sptr<ICleanCacheCallback> cleanCacheCallback,
         const std::shared_ptr<BundleDataMgr> &dataMgr, int32_t userId, int32_t appIndex = 0);
+    static std::string GetCleanCacheCallerApp(const std::string &bundleName, int32_t callingUid);
+    // Publish the clean cache event via BundleCommonEventMgr; drops the call when
+    // cleanedSize == 0 or when the singleton instance is not ready.
+    void NotifyCleanCacheEvent(const CleanCacheEventParams &params);
     void NotifyCleanCacheStatus(const std::string &bundleName, int32_t userId, int32_t appIndex,
         const std::shared_ptr<BundleDataMgr> &dataMgr);
     ErrCode CleanBundleCacheFilesGetCleanSize(const std::string &bundleName,
