@@ -15,9 +15,52 @@
 
 #define private public
 #include <gtest/gtest.h>
+#include "bundle_install_checker.h"
 #include "driver/driver_installer.h"
 #include "inner_bundle_info.h"
 #include "extension_ability_info.h"
+
+// driver_installer.cpp is excluded from the target sources and compiled here directly
+#include "../../../src/driver/driver_installer.cpp"
+
+namespace {
+using namespace OHOS::AppExecFwk;
+
+constexpr uint32_t PRINT_DRIVER_TEST_VERSION_CODE = 123;
+
+InnerBundleInfo MakePrintDriverBundleInfo()
+{
+    InnerBundleInfo info;
+    info.baseBundleInfo_ = std::make_shared<BundleInfo>();
+    // GetBundleName() reads baseApplicationInfo_->bundleName (not baseBundleInfo_->name),
+    // and the default-constructed ApplicationInfo has an empty bundleName.
+    info.baseApplicationInfo_->bundleName = "com.example.printdriver";
+    info.baseBundleInfo_->name = "com.example.printdriver";
+    info.baseBundleInfo_->versionName = "1.2.3";
+    info.baseBundleInfo_->versionCode = PRINT_DRIVER_TEST_VERSION_CODE;
+    info.baseBundleInfo_->signatureInfo.appIdentifier = "appIdentifier123";
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = "driver_module";
+    RequestPermission permission;
+    permission.name = "ohos.permission.PRINT_JOB";
+    BundlePermissions bundlePermissions;
+    bundlePermissions.AddPermission(permission);
+    moduleInfo.bundlePermissions = bundlePermissions;
+    info.innerModuleInfos_["driver_module"] = moduleInfo;
+    info.currentPackage_ = "driver_module";
+
+    InnerExtensionInfo extInfo;
+    extInfo.type = ExtensionAbilityType::DRIVER;
+    extInfo.moduleName = "driver_module";
+    Metadata meta;
+    meta.name = "cupsFilter";
+    meta.resource = "libs/libprint.so";
+    meta.value = "/system/lib/";
+    extInfo.metadata = {meta};
+    info.baseExtensionInfos_["extPrint"] = extInfo;
+    return info;
+}
+}  // namespace
 
 using namespace testing::ext;
 using namespace OHOS;
@@ -25,8 +68,6 @@ using namespace OHOS::AppExecFwk;
 
 class BmsDriverInstallerTest : public testing::Test {
 public:
-    void SetUp() override {}
-    void TearDown() override {}
 };
 
 // === CreateDriverSoDestinedDir ===
@@ -209,4 +250,54 @@ TEST_F(BmsDriverInstallerTest, RemoveDriverSoFile_NonDriverExtension_Skipped)
     info.baseExtensionInfos_["ext1"] = extInfo;
     // Should skip non-DRIVER extensions without crash
     EXPECT_NO_THROW(installer.RemoveDriverSoFile(info, "module", false));
+}
+
+// === CopyDriverSoFile ===
+
+TEST_F(BmsDriverInstallerTest, CopyDriverSoFile_NoDriverMetadata_ErrOk)
+{
+    DriverInstaller installer;
+    InnerBundleInfo info;
+    info.baseBundleInfo_ = std::make_shared<BundleInfo>();
+    info.baseBundleInfo_->name = "com.example.nodriver";
+    ErrCode ret = installer.CopyDriverSoFile(info, "srcPath", false);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+// === IsPrintOrScanDriver (gate predicate deciding whether the print check runs) ===
+
+TEST_F(BmsDriverInstallerTest, IsPrintOrScanDriver_PrintMetadata_True)
+{
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    EXPECT_TRUE(IsPrintOrScanDriver(info));
+}
+
+TEST_F(BmsDriverInstallerTest, IsPrintOrScanDriver_NonPrintDriver_False)
+{
+    InnerBundleInfo info;
+    info.baseBundleInfo_ = std::make_shared<BundleInfo>();
+    info.baseBundleInfo_->name = "com.example.koDriver";
+    InnerExtensionInfo extInfo;
+    extInfo.type = ExtensionAbilityType::DRIVER;
+    extInfo.moduleName = "driver_module";
+    Metadata meta;
+    // "externalDriverSource" is not in the print/scan property list -> not a print/scan driver.
+    meta.name = "externalDriverSource";
+    meta.resource = "resources/rawfile/driver.ko";
+    extInfo.metadata = {meta};
+    info.baseExtensionInfos_["extKo"] = extInfo;
+    EXPECT_FALSE(IsPrintOrScanDriver(info));
+
+    // Non-driver extension carrying print metadata must also report false.
+    InnerBundleInfo info2;
+    info2.baseBundleInfo_ = std::make_shared<BundleInfo>();
+    info2.baseBundleInfo_->name = "com.example.notdriver";
+    InnerExtensionInfo extInfo2;
+    extInfo2.type = ExtensionAbilityType::FORM;
+    extInfo2.moduleName = "module";
+    Metadata meta2;
+    meta2.name = "cupsFilter";
+    extInfo2.metadata = {meta2};
+    info2.baseExtensionInfos_["extForm"] = extInfo2;
+    EXPECT_FALSE(IsPrintOrScanDriver(info2));
 }
