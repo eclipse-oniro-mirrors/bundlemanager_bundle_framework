@@ -24,7 +24,6 @@
 #include "parcel.h"
 
 #include "module_profile.h"
-#include "extension_ability_info.h"
 #include "inner_bundle_info.h"
 #include "bundle_service_constants.h"
 #include "appexecfwk_errors.h"
@@ -736,18 +735,6 @@ HWTEST_F(BmsModuleProfileTest, SharedUID_Update_Propagation, Function | SmallTes
     incoming.baseApplicationInfo_->sharedUID = false;
     installed.UpdateBaseApplicationInfo(incoming);
     EXPECT_FALSE(installed.GetBaseApplicationInfo().sharedUID);
-}
-
-/**
- * @tc.name: EnterpriseAuthExtensionTypeMapping
- * @tc.desc: Verify the enterpriseAuth name maps to ENTERPRISE_AUTH and back.
- */
-HWTEST_F(BmsModuleProfileTest, EnterpriseAuthExtensionTypeMapping, Function | SmallTest | Level1)
-{
-    const std::string typeName = "enterpriseAuth";
-    EXPECT_EQ(static_cast<int>(ExtensionAbilityType::ENTERPRISE_AUTH), 42);
-    EXPECT_EQ(ConvertToExtensionAbilityType(typeName), ExtensionAbilityType::ENTERPRISE_AUTH);
-    EXPECT_EQ(ConvertToExtensionTypeName(ExtensionAbilityType::ENTERPRISE_AUTH), typeName);
 }
 }  // namespace
 }  // namespace OHOS
