@@ -78,7 +78,8 @@ constexpr const char* CURRENT_DEVICE_ID = "PHONE-001";
 constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
 constexpr const char* HAP_COPY_PATH = "/data/service/el1/public/bms/bundle_manager_service";
 constexpr const char* ENTERPRISE_CERT_PATH = "/certificates/enterprise/";
-// backup config json keys (backup_config.conf v2)
+// backup config json keys (backup_config.conf: the v2 object keys below, then the
+// v3 marker-array envelope keys)
 constexpr const char* BACKUP_VERSION_KEY = "version";
 constexpr int32_t BACKUP_FORMAT_VERSION = 2;
 constexpr const char* BACKUP_SHORTCUTS_KEY = "shortcuts";
@@ -86,6 +87,21 @@ constexpr const char* BACKUP_ENTERPRISE_CERTS_KEY = "enterpriseResignCerts";
 constexpr const char* BACKUP_CERT_USER_ID_KEY = "userId";
 constexpr const char* BACKUP_CERT_ALIAS_KEY = "certificateAlias";
 constexpr const char* BACKUP_CERT_CONTENT_KEY = "certificateContent";
+// v3 marker-array envelope: the file stays a JSON array so that a device without the
+// v2 object reader (it only accepts an array) can still restore it. That device's
+// FilterShortcutJson drops every element without a BUNDLE_NAME string key, i.e. the
+// marker and the cert elements, while the shortcut elements pass through untouched.
+// Each cert is wrapped as {"enterpriseResignCerts": {...}} (BACKUP_ENTERPRISE_CERTS_KEY).
+constexpr const char* BACKUP_MARKER_VERSION_KEY = "__version__";
+constexpr int32_t BACKUP_MARKER_FORMAT_VERSION = 3;
+// Shortcut element keys: uppercase, byte-identical to the v1 generator output
+// (GetAllTableDataToJson). An old FilterShortcutJson keys on BUNDLE_NAME, so the
+// element shape must never drift from these names.
+constexpr const char* BACKUP_SHORTCUT_ENTRY_BUNDLE_NAME_KEY = "BUNDLE_NAME";
+constexpr const char* BACKUP_SHORTCUT_ENTRY_SHORTCUT_ID_KEY = "SHORTCUT_ID";
+constexpr const char* BACKUP_SHORTCUT_ENTRY_USER_ID_KEY = "USER_ID";
+constexpr const char* BACKUP_SHORTCUT_ENTRY_APP_INDEX_KEY = "APP_INDEX";
+constexpr const char* BACKUP_SHORTCUT_ENTRY_INFO_KEY = "SHORTCUT_INFO";
 constexpr const char* TMP_SUFFIX = "_tmp";
 // The installd LinkDedupedSo step rotates a stale placeholder at the so link
 // position to <position> + this marker + "." + an unpredictable token before
