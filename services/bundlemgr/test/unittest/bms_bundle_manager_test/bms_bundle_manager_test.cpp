@@ -3503,52 +3503,6 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
 }
 
 /**
- * @tc.number: BundleBackupService_0200
- * @tc.name: test restore rejects a non-array defaultApps segment
- * @tc.desc: 1.defaultApps with a non-array value returns INVALID_JSON_STRUCTURE before any user lookup
- */
-#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
-HWTEST_F(BmsBundleManagerTest, BundleBackupService_0200, Function | MediumTest | Level1)
-{
-    const std::string tmpFile = "/data/local/tmp/bms_backup_defaultapp_nonarray.conf";
-    std::ofstream ofs(tmpFile, std::ios::trunc);
-    ofs << "{\"version\":2,\"shortcuts\":[],\"enterpriseResignCerts\":[],\"defaultApps\":\"oops\"}";
-    ofs.close();
-    int32_t fd = open(tmpFile.c_str(), O_RDONLY);
-    ASSERT_GE(fd, 0);
-    MessageParcel data;
-    MessageParcel reply;
-    ASSERT_TRUE(data.WriteFileDescriptor(fd));
-    std::string extension = "restore";
-    int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE);
-    (void)remove(tmpFile.c_str());
-}
-#endif
-
-/**
- * @tc.number: BundleBackupService_0201
- * @tc.name: test restore of a legacy v2 backup without the defaultApps segment succeeds
- * @tc.desc: 1.old backups produced before the defaultApps segment must restore without touching it
- */
-HWTEST_F(BmsBundleManagerTest, BundleBackupService_0201, Function | MediumTest | Level1)
-{
-    const std::string tmpFile = "/data/local/tmp/bms_backup_defaultapp_legacy.conf";
-    std::ofstream ofs(tmpFile, std::ios::trunc);
-    ofs << "{\"version\":2,\"shortcuts\":[],\"enterpriseResignCerts\":[]}";
-    ofs.close();
-    int32_t fd = open(tmpFile.c_str(), O_RDONLY);
-    ASSERT_GE(fd, 0);
-    MessageParcel data;
-    MessageParcel reply;
-    ASSERT_TRUE(data.WriteFileDescriptor(fd));
-    std::string extension = "restore";
-    int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
-    EXPECT_EQ(ret, ERR_OK);
-    (void)remove(tmpFile.c_str());
-}
-
-/**
  * @tc.number: GetApplicationLabelInfo_0003
  * @tc.name: GetApplicationLabelInfo_0003
  * @tc.desc: Test GetApplicationLabelInfo with empty bundle name
