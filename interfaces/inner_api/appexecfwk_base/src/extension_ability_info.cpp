@@ -118,7 +118,8 @@ const std::unordered_map<std::string, ExtensionAbilityType> EXTENSION_TYPE_MAP =
     { "agentUI", ExtensionAbilityType::AGENT_UI },
     { "modularObject", ExtensionAbilityType::MODULAR_OBJECT },
     { "embeddedCashier", ExtensionAbilityType::EMBEDDED_CASHIER },
-    { "ukeyAuth", ExtensionAbilityType::UKEY_AUTH }
+    { "ukeyAuth", ExtensionAbilityType::UKEY_AUTH },
+    { "enterpriseAuth", ExtensionAbilityType::ENTERPRISE_AUTH }
 };
 
 // the new extension type does not need to be added here
