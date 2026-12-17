@@ -3809,25 +3809,15 @@ bool BundleMgrProxy::ImplicitQueryInfos(const Want &want, int32_t flags, int32_t
         LOG_E(BMS_TAG_QUERY, "reply result false");
         return false;
     }
-    int32_t abilityInfoSize = reply.ReadInt32();
-    CONTAINER_SECURITY_VERIFY(reply, abilityInfoSize, &abilityInfos);
-    for (int32_t i = 0; i < abilityInfoSize; i++) {
-        std::unique_ptr<AbilityInfo> abilityInfoPtr(reply.ReadParcelable<AbilityInfo>());
-        if (abilityInfoPtr == nullptr) {
-            LOG_E(BMS_TAG_QUERY, "Read Parcelable abilityInfos failed");
-            return false;
-        }
-        abilityInfos.emplace_back(*abilityInfoPtr);
+    // The vector payloads are written by the host as [dataSize][raw data], read them
+    // through the large-data channel to keep consistent with the host side.
+    if (InnerGetVectorFromParcelIntelligent<AbilityInfo>(reply, abilityInfos) != ERR_OK) {
+        LOG_E(BMS_TAG_QUERY, "Read Parcelable abilityInfos failed");
+        return false;
     }
-    int32_t extensionInfoSize = reply.ReadInt32();
-    CONTAINER_SECURITY_VERIFY(reply, extensionInfoSize, &extensionInfos);
-    for (int32_t i = 0; i < extensionInfoSize; i++) {
-        std::unique_ptr<ExtensionAbilityInfo> extensionInfoPtr(reply.ReadParcelable<ExtensionAbilityInfo>());
-        if (extensionInfoPtr == nullptr) {
-            LOG_E(BMS_TAG_QUERY, "Read Parcelable extensionInfos failed");
-            return false;
-        }
-        extensionInfos.emplace_back(*extensionInfoPtr);
+    if (InnerGetVectorFromParcelIntelligent<ExtensionAbilityInfo>(reply, extensionInfos) != ERR_OK) {
+        LOG_E(BMS_TAG_QUERY, "Read Parcelable extensionInfos failed");
+        return false;
     }
     findDefaultApp = reply.ReadBool();
 
@@ -6026,15 +6016,11 @@ bool BundleMgrProxy::GetParcelableInfos(
         return false;
     }
 
-    int32_t infoSize = reply.ReadInt32();
-    CONTAINER_SECURITY_VERIFY(reply, infoSize, &parcelableInfos);
-    for (int32_t i = 0; i < infoSize; i++) {
-        std::unique_ptr<T> info(reply.ReadParcelable<T>());
-        if (info == nullptr) {
-            APP_LOGE("Read Parcelable infos failed");
-            return false;
-        }
-        parcelableInfos.emplace_back(*info);
+    // The vector payload is written by the host as [dataSize][raw data], read it
+    // through the large-data channel to keep consistent with the host side.
+    if (InnerGetVectorFromParcelIntelligent<T>(reply, parcelableInfos) != ERR_OK) {
+        APP_LOGE("Read Parcelable infos failed");
+        return false;
     }
     APP_LOGD("get parcelable infos success");
     return true;
@@ -6051,20 +6037,18 @@ ErrCode BundleMgrProxy::GetParcelableInfosWithErrCode(BundleMgrInterfaceCode cod
     }
 
     ErrCode res = reply.ReadInt32();
-    if (res == ERR_OK) {
-        int32_t infoSize = reply.ReadInt32();
-        CONTAINER_SECURITY_VERIFY(reply, infoSize, &parcelableInfos);
-        for (int32_t i = 0; i < infoSize; i++) {
-            std::unique_ptr<T> info(reply.ReadParcelable<T>());
-            if (info == nullptr) {
-                APP_LOGE("Read Parcelable infos failed");
-                return ERR_APPEXECFWK_PARCEL_ERROR;
-            }
-            parcelableInfos.emplace_back(*info);
-        }
-        APP_LOGD("get parcelable infos success");
+    if (res != ERR_OK) {
+        APP_LOGD("GetParcelableInfosWithErrCode ErrCode : %{public}d", res);
+        return res;
     }
-    APP_LOGD("GetParcelableInfosWithErrCode ErrCode : %{public}d", res);
+    // The vector payload is written by the host as [dataSize][raw data], read it
+    // through the large-data channel to keep consistent with the host side.
+    ErrCode readRes = InnerGetVectorFromParcelIntelligent<T>(reply, parcelableInfos);
+    if (readRes != ERR_OK) {
+        APP_LOGE("Read Parcelable infos failed");
+        return readRes;
+    }
+    APP_LOGD("get parcelable infos success");
     return res;
 }
 
@@ -6079,20 +6063,18 @@ ErrCode BundleMgrProxy::GetParcelableInfosWithErrCode(BundleMgrInterfaceCode cod
     }
 
     ErrCode res = reply.ReadInt32();
-    if (res == ERR_OK) {
-        int32_t infoSize = reply.ReadInt32();
-        CONTAINER_SECURITY_VERIFY(reply, infoSize, &parcelableInfos);
-        for (int32_t i = 0; i < infoSize; i++) {
-            std::unique_ptr<T> info(reply.ReadParcelable<T>());
-            if (info == nullptr) {
-                APP_LOGE("Read Parcelable infos failed");
-                return ERR_APPEXECFWK_PARCEL_ERROR;
-            }
-            parcelableInfos.emplace_back(*info);
-        }
-        APP_LOGD("get parcelable infos success");
+    if (res != ERR_OK) {
+        APP_LOGD("GetParcelableInfosWithErrCode ErrCode : %{public}d", res);
+        return res;
     }
-    APP_LOGD("GetParcelableInfosWithErrCode ErrCode : %{public}d", res);
+    // The vector payload is written by the host as [dataSize][raw data], read it
+    // through the large-data channel to keep consistent with the host side.
+    ErrCode readRes = InnerGetVectorFromParcelIntelligent<T>(reply, parcelableInfos);
+    if (readRes != ERR_OK) {
+        APP_LOGE("Read Parcelable infos failed");
+        return readRes;
+    }
+    APP_LOGD("get parcelable infos success");
     return res;
 }
 
