@@ -36,7 +36,8 @@ public:
 private:
     // Restore a backup in the v2 object format. Do not modify this function any more.
     ErrCode RestoreV2Object(nlohmann::json &jsonObject);
-    // Restore a backup in the array format: shortcut elements plus wrapped cert elements.
+    // Restore a backup in the array format: shortcut elements, wrapped cert elements and
+    // wrapped default app elements.
     ErrCode RestoreBackupArray(nlohmann::json &jsonArray);
     // Pick the cert elements out of a backup array and return the inner cert objects.
     nlohmann::json FilterEnterpriseCertsJson(const nlohmann::json &jsonArray) const;
@@ -45,6 +46,17 @@ private:
     ErrCode RestoreEnterpriseCerts(const nlohmann::json &certs);
     // Keep only cert items belonging to currentUserId (per-user backup model).
     nlohmann::json FilterCertsByCurrentUser(const nlohmann::json &certsArray, int32_t currentUserId) const;
+    // Pick the default app elements out of a backup array and return the inner {userId, infos}
+    // objects.
+    nlohmann::json FilterDefaultAppsJson(const nlohmann::json &jsonArray) const;
+    // Default app segment of OnBackup: put the default apps of activeUserId into defaultApps
+    // as one {userId, infos} item.
+    ErrCode BackupDefaultApps(int32_t activeUserId, nlohmann::json &defaultApps) const;
+    // Default app segment of OnRestore: validate the items of the active user and merge them
+    // into the default app settings.
+    ErrCode RestoreDefaultApps(int32_t activeUserId, const nlohmann::json &defaultApps) const;
+    // Keep only default app items belonging to currentUserId.
+    nlohmann::json FilterDefaultAppsByCurrentUser(const nlohmann::json &defaultAppsArray, int32_t currentUserId) const;
 
     std::shared_ptr<IShortcutDataStorage> shortcutStorage_;
     std::shared_ptr<BundleDataMgr> dataMgr_;

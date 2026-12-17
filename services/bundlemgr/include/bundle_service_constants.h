@@ -86,6 +86,9 @@ constexpr const char* BACKUP_ENTERPRISE_CERTS_KEY = "enterpriseResignCerts";
 constexpr const char* BACKUP_CERT_USER_ID_KEY = "userId";
 constexpr const char* BACKUP_CERT_ALIAS_KEY = "certificateAlias";
 constexpr const char* BACKUP_CERT_CONTENT_KEY = "certificateContent";
+constexpr const char* BACKUP_DEFAULT_APPS_KEY = "defaultApps";
+constexpr const char* BACKUP_DEFAULT_APP_USER_ID_KEY = "userId";
+constexpr const char* BACKUP_DEFAULT_APP_INFOS_KEY = "infos";
 constexpr const char* TMP_SUFFIX = "_tmp";
 // The installd LinkDedupedSo step rotates a stale placeholder at the so link
 // position to <position> + this marker + "." + an unpredictable token before

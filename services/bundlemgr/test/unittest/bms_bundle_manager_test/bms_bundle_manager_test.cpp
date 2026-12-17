@@ -3588,6 +3588,30 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0301, Function | MediumTest |
     EXPECT_EQ(replay.at(0).at("BUNDLE_NAME").get<std::string>(), "com.example.route.test");
 }
 
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+/**
+ * @tc.number: BundleBackupService_0201
+ * @tc.name: test restore of a v2 object backup without the defaultApps key
+ * @tc.desc: 1.a v2 object backup without the defaultApps key is restored without touching default apps
+ */
+HWTEST_F(BmsBundleManagerTest, BundleBackupService_0201, Function | MediumTest | Level1)
+{
+    const std::string tmpFile = "/data/local/tmp/bms_backup_defaultapp_legacy.conf";
+    std::ofstream ofs(tmpFile, std::ios::trunc);
+    ofs << "{\"version\":2,\"shortcuts\":[],\"enterpriseResignCerts\":[]}";
+    ofs.close();
+    int32_t fd = open(tmpFile.c_str(), O_RDONLY);
+    ASSERT_GE(fd, 0);
+    MessageParcel data;
+    MessageParcel reply;
+    ASSERT_TRUE(data.WriteFileDescriptor(fd));
+    std::string extension = "restore";
+    int32_t ret = DelayedSingleton<BundleMgrService>::GetInstance()->OnExtension(extension, data, reply);
+    EXPECT_EQ(ret, ERR_OK);
+    (void)remove(tmpFile.c_str());
+}
+#endif
+
 /**
  * @tc.number: GetApplicationLabelInfo_0003
  * @tc.name: GetApplicationLabelInfo_0003

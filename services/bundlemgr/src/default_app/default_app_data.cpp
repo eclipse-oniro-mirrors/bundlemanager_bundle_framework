@@ -69,6 +69,29 @@ int32_t DefaultAppData::FromJson(const nlohmann::json& jsonObject)
     return ret;
 }
 
+bool DefaultAppData::ParseElement(const nlohmann::json& jsonObject, Element& element)
+{
+    // Defensive single-element parse for untrusted JSON (backup/restore input),
+    // built without exceptions (the product compiles with -fno-exceptions):
+    // 1) reject non-object values first, otherwise the underlying jsonObject.find()
+    //    in BMSJsonUtil would throw type_error(302);
+    // 2) hold g_mutex and reset the shared g_defaultAppJson parse state so the
+    //    result of one element never leaks into the next (and no concurrent
+    //    FromJson call races on the global);
+    // 3) fail when the parse state recorded a field-type mismatch, so a malformed
+    //    element is dropped instead of being silently accepted.
+    if (!jsonObject.is_object()) {
+        LOG_W(BMS_TAG_DEFAULT, "element json is not an object");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_defaultAppJson = ERR_OK;
+    from_json(jsonObject, element);
+    int32_t parseRet = g_defaultAppJson;
+    g_defaultAppJson = ERR_OK;
+    return parseRet == ERR_OK;
+}
+
 void DefaultAppData::ParseDefaultApplicationConfig(const nlohmann::json& jsonObject)
 {
     LOG_D(BMS_TAG_DEFAULT, "begin to ParseDefaultApplicationConfig");

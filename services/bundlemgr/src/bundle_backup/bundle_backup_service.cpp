@@ -15,6 +15,7 @@
 
 #include "bundle_backup_service.h"
 
+#include <limits>
 #include <mutex>
 #include <shared_mutex>
 
@@ -22,6 +23,7 @@
 #include "app_log_wrapper.h"
 #include "bundle_constants.h"
 #include "bundle_mgr_service.h"
+#include "default_app_mgr.h"
 #include "enterprise_cert_backup_helper.h"
 #include "parameters.h"
 #include "shortcut_data_storage_rdb.h"
@@ -40,9 +42,10 @@ BundleBackupService::~BundleBackupService() {}
 ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
 {
     // The backup file is a JSON array: the shortcut elements first, then one
-    // {"enterpriseResignCerts": {...}} element per cert.
+    // {"enterpriseResignCerts": {...}} element per cert, then one
+    // {"defaultApps": {...}} element for the default apps of the active user.
     // Segments run independently under one snapshot; the first failure in
-    // shortcut -> cert order is returned as-is (the caller only checks OK/fail).
+    // shortcut -> cert -> default app order is returned as-is (the caller only checks OK/fail).
     // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
     jsonObject = nlohmann::json::array();
@@ -82,9 +85,22 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
         element[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = cert;
         jsonObject.push_back(element);
     }
-    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
-    APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
-        shortcutRet, certRet, backupRet);
+    ErrCode defaultAppRet = ERR_OK;
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+    nlohmann::json defaultApps = nlohmann::json::array();
+    defaultAppRet = BackupDefaultApps(activeUserId, defaultApps);
+    if (defaultAppRet != ERR_OK) {
+        APP_LOGE("Backup default apps failed, err is %{public}d", defaultAppRet);
+    }
+    for (const auto &item : defaultApps) {
+        nlohmann::json element = nlohmann::json::object();
+        element[ServiceConstants::BACKUP_DEFAULT_APPS_KEY] = item;
+        jsonObject.push_back(element);
+    }
+#endif
+    ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : defaultAppRet);
+    APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, defaultApp: %{public}d, ret: %{public}d",
+        shortcutRet, certRet, defaultAppRet, backupRet);
     return backupRet;
 }
 
@@ -101,9 +117,12 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
 
 ErrCode BundleBackupService::RestoreBackupArray(nlohmann::json &jsonArray)
 {
-    // Pick the cert elements out first: FilterShortcutJson erases every element that is
-    // not a shortcut element.
+    // Pick the cert and default app elements out first: FilterShortcutJson erases every
+    // element that is not a shortcut element.
     nlohmann::json certs = FilterEnterpriseCertsJson(jsonArray);
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+    nlohmann::json defaultApps = FilterDefaultAppsJson(jsonArray);
+#endif
     dataMgr_->FilterShortcutJson(jsonArray);
     ErrCode shortcutRet = ERR_OK;
     if (!shortcutStorage_->UpdateAllShortcuts(jsonArray)) {
@@ -112,11 +131,18 @@ ErrCode BundleBackupService::RestoreBackupArray(nlohmann::json &jsonArray)
     }
     // Segment-independent restore: a shortcut failure does not block the cert segment
     // (certs are a hard dependency of enterprise app install). The first failure in
-    // shortcut -> cert order is returned as-is; the caller only checks OK/fail.
+    // shortcut -> cert -> default app order is returned as-is; the caller only checks OK/fail.
     ErrCode certRet = certs.empty() ? ERR_OK : RestoreEnterpriseCerts(certs);
-    ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
-    APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
-        shortcutRet, certRet, restoreRet);
+    ErrCode defaultAppRet = ERR_OK;
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+    if (!defaultApps.empty()) {
+        int32_t activeUserId = AccountHelper::GetCurrentActiveUserId();
+        defaultAppRet = RestoreDefaultApps(activeUserId, defaultApps);
+    }
+#endif
+    ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : (certRet != ERR_OK ? certRet : defaultAppRet);
+    APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, defaultApp: %{public}d, ret: %{public}d",
+        shortcutRet, certRet, defaultAppRet, restoreRet);
     return restoreRet;
 }
 
@@ -133,6 +159,21 @@ nlohmann::json BundleBackupService::FilterEnterpriseCertsJson(const nlohmann::js
         certs.push_back(item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
     }
     return certs;
+}
+
+nlohmann::json BundleBackupService::FilterDefaultAppsJson(const nlohmann::json &jsonArray) const
+{
+    // Keep the elements that carry the default app key with an object as its value, and
+    // return the inner {userId, infos} objects. Every other element is skipped.
+    nlohmann::json defaultApps = nlohmann::json::array();
+    for (const auto &item : jsonArray) {
+        if (!item.is_object() || !item.contains(ServiceConstants::BACKUP_DEFAULT_APPS_KEY) ||
+            !item.at(ServiceConstants::BACKUP_DEFAULT_APPS_KEY).is_object()) {
+            continue;
+        }
+        defaultApps.push_back(item.at(ServiceConstants::BACKUP_DEFAULT_APPS_KEY));
+    }
+    return defaultApps;
 }
 
 ErrCode BundleBackupService::RestoreV2Object(nlohmann::json &jsonObject)
@@ -234,5 +275,111 @@ nlohmann::json BundleBackupService::FilterCertsByCurrentUser(
     }
     return filtered;
 }
+
+#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
+ErrCode BundleBackupService::BackupDefaultApps(int32_t activeUserId, nlohmann::json &defaultApps) const
+{
+    if (activeUserId == Constants::INVALID_USERID) {
+        // Fail the segment instead of producing a backup without default apps.
+        APP_LOGE("get current active userId failed, skip default app backup");
+        return ERR_APPEXECFWK_BACKUP_INVALID_PARAMETER;
+    }
+    std::map<std::string, Element> infos;
+    ErrCode ret = DefaultAppMgr::GetInstance().GetDefaultApplicationBackupData(activeUserId, infos);
+    if (ret != ERR_OK) {
+        APP_LOGE("get default app data failed, err is %{public}d", ret);
+        return ret;
+    }
+    if (infos.empty()) {
+        APP_LOGI("no default app data to backup for userId %{public}d", activeUserId);
+        return ERR_OK;
+    }
+    nlohmann::json item;
+    item[ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY] = activeUserId;
+    item[ServiceConstants::BACKUP_DEFAULT_APP_INFOS_KEY] = infos;
+    defaultApps.push_back(item);
+    APP_LOGI("backup default apps for userId %{public}d, size %{public}zu", activeUserId, infos.size());
+    return ERR_OK;
+}
+
+ErrCode BundleBackupService::RestoreDefaultApps(int32_t activeUserId, const nlohmann::json &defaultApps) const
+{
+    if (!defaultApps.is_array()) {
+        APP_LOGE("Invalid default apps json structure, not an array");
+        return ERR_APPEXECFWK_BACKUP_INVALID_JSON_STRUCTURE;
+    }
+    if (activeUserId == Constants::INVALID_USERID) {
+        APP_LOGE("get current active userId failed, skip default app restore");
+        return ERR_APPEXECFWK_BACKUP_INVALID_PARAMETER;
+    }
+    nlohmann::json filtered = FilterDefaultAppsByCurrentUser(defaultApps, activeUserId);
+    for (const auto &item : filtered) {
+        if (!item.is_object() || !item.contains(ServiceConstants::BACKUP_DEFAULT_APP_INFOS_KEY)) {
+            APP_LOGW("skip default app item without infos");
+            continue;
+        }
+        if (!item.at(ServiceConstants::BACKUP_DEFAULT_APP_INFOS_KEY).is_object()) {
+            APP_LOGW("skip default app item whose infos is not an object");
+            continue;
+        }
+        std::map<std::string, Element> infos;
+        for (const auto &infoItem : item.at(ServiceConstants::BACKUP_DEFAULT_APP_INFOS_KEY).items()) {
+            Element element;
+            if (!DefaultAppData::ParseElement(infoItem.value(), element)) {
+                APP_LOGW("skip default app element for type %{public}s", infoItem.key().c_str());
+                continue;
+            }
+            if (!DefaultAppMgr::VerifyElementFormat(element)) {
+                APP_LOGW("skip invalid default app element for type %{public}s", infoItem.key().c_str());
+                continue;
+            }
+            // The backup key is the authoritative type.
+            element.type = infoItem.key();
+            infos[infoItem.key()] = element;
+        }
+        ErrCode ret = DefaultAppMgr::GetInstance().SetDefaultApplicationRestoreData(activeUserId, infos);
+        if (ret != ERR_OK) {
+            APP_LOGE("restore default app data failed, err is %{public}d", ret);
+            return ret;
+        }
+    }
+    return ERR_OK;
+}
+
+nlohmann::json BundleBackupService::FilterDefaultAppsByCurrentUser(
+    const nlohmann::json &defaultAppsArray, int32_t currentUserId) const
+{
+    nlohmann::json filtered = nlohmann::json::array();
+    for (const auto &item : defaultAppsArray) {
+        if (!item.is_object() || !item.contains(ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY)) {
+            APP_LOGW("skip default app item without userId");
+            continue;
+        }
+        const nlohmann::json& userIdJson = item.at(ServiceConstants::BACKUP_DEFAULT_APP_USER_ID_KEY);
+        if (!userIdJson.is_number_integer() && !userIdJson.is_number_unsigned()) {
+            APP_LOGW("skip default app item with non-integer userId");
+            continue;
+        }
+        // Read as uint64_t (a plain static_cast); the range check below rejects
+        // out-of-range values.
+        uint64_t userIdValue = userIdJson.get<uint64_t>();
+        if (userIdValue < static_cast<uint64_t>(Constants::START_USERID) ||
+            userIdValue > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+            APP_LOGW("skip default app item with invalid userId %{public}llu",
+                static_cast<unsigned long long>(userIdValue));
+            continue;
+        }
+        int32_t userId = static_cast<int32_t>(userIdValue);
+        if (userId != currentUserId) {
+            // Other users' default apps are restored in their own sessions.
+            APP_LOGW("userId %{public}d is not current user %{public}d, skip its default apps",
+                userId, currentUserId);
+            continue;
+        }
+        filtered.push_back(item);
+    }
+    return filtered;
+}
+#endif  // BUNDLE_FRAMEWORK_DEFAULT_APP
 }  // namespace AppExecFwk
 }  // namespace OHOS

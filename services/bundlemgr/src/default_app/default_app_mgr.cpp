@@ -139,6 +139,65 @@ void DefaultAppMgr::Init()
     defaultAppDb_->RegisterDeathListener();
 }
 
+ErrCode DefaultAppMgr::GetDefaultApplicationBackupData(
+    int32_t userId, std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    if (!defaultAppDb_->GetDefaultApplicationInfos(userId, infos)) {
+        // A user without any persisted default app is a normal state, not a failure.
+        // Kept at DEBUG (the backup segment logs the single operational INFO) so a real
+        // RDB read error still leaves a trace without raising a false warning.
+        LOG_D(BMS_TAG_DEFAULT, "no default app data for userId:%{public}d", userId);
+        infos.clear();
+    }
+    return ERR_OK;
+}
+
+ErrCode DefaultAppMgr::SetDefaultApplicationRestoreData(
+    int32_t userId, const std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    // Merge semantics (restore to a backup snapshot): only the restored entries that pass the
+    // full IsElementValid check (installed bundle / matching skill / BROWSER permission) replace
+    // the current value of their type, with the restored value taking precedence. Types that are
+    // absent from the restore content are left untouched, so defaults added after the backup
+    // (e.g. a type introduced by a later system update) are never clobbered.
+    std::map<std::string, Element> validInfos;
+    for (const auto& item : infos) {
+        if (IsElementValid(userId, item.first, item.second) != ERR_OK) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element not valid for type:%{public}s", item.first.c_str());
+            continue;
+        }
+        validInfos.emplace(item.first, item.second);
+    }
+    if (validInfos.empty()) {
+        // Nothing valid to restore for this user; keep the current defaults untouched.
+        LOG_W(BMS_TAG_DEFAULT, "no valid default app element to restore, skip writing for userId:%{public}d", userId);
+        return ERR_OK;
+    }
+    // Read the current slot and merge the validated restored entries over it; residual types
+    // stay as-is, then write the merged snapshot back in one update.
+    std::map<std::string, Element> mergedInfos;
+    (void)defaultAppDb_->GetDefaultApplicationInfos(userId, mergedInfos);
+    for (const auto& item : validInfos) {
+        mergedInfos[item.first] = item.second;
+    }
+    if (!defaultAppDb_->SetDefaultApplicationInfos(userId, mergedInfos)) {
+        LOG_E(BMS_TAG_DEFAULT, "restore default app data failed, userId:%{public}d", userId);
+        return ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    LOG_I(BMS_TAG_DEFAULT, "restore default app data success, userId:%{public}d", userId);
+    return ERR_OK;
+}
+
 ErrCode DefaultAppMgr::IsDefaultApplication(int32_t userId, const std::string& type, bool& isDefaultApp) const
 {
     LOG_I(BMS_TAG_DEFAULT, "IsDefault,userId:%{public}d,type:%{private}s", userId, type.c_str());
