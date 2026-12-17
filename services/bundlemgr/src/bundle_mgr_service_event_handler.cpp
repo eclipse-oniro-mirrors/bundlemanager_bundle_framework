@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <sys/stat.h>
@@ -185,6 +186,7 @@ std::set<std::string> uninstallList_;
 std::set<PreBundleConfigInfo> installListCapabilities_;
 std::set<std::string> extensiontype_;
 bool hasLoadPreInstallProFile_ = false;
+std::mutex preInstallProfileMutex;
 std::vector<std::string> bundleNameList_;
 std::set<int32_t> allUserIds_;
 std::unordered_map<int32_t, std::vector<std::string>> xmlMap_;
@@ -318,6 +320,8 @@ void BMSEventHandler::BmsStartEvent()
 void BMSEventHandler::BeforeBmsStart()
 {
     needNotifyBundleScanStatus_ = false;
+    reconcileCacheReadyAtBoot_ = false;
+    (void)CheckOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE, reconcileCacheReadyAtBoot_);
     if (!BundlePermissionMgr::Init()) {
         LOG_W(BMS_TAG_DEFAULT, "BundlePermissionMgr::Init failed");
     }
@@ -422,8 +426,11 @@ void BMSEventHandler::AfterBmsStart()
     // which requires valid tokens. Every startup path (db-loaded, guard recover, reinstall,
     // first boot) converges here. If the reset fails the persist parameter stays set and the
     // next boot retries the whole pass idempotently (mostly already-exist).
-    BundleAccessTokenRecoveryMgr::ProcessRecovery(
-        GetDataMgrFromService(), "AfterBmsStart");
+    auto dataMgr = GetDataMgrFromService();
+    BundleAccessTokenRecoveryMgr::ProcessRecovery(dataMgr, "AfterBmsStart");
+    if (dataMgr != nullptr) {
+        PrepareBootReconcile(*dataMgr);
+    }
     DelayedSingleton<BundleMgrService>::GetInstance()->RegisterService();
     // delay after regist
 #ifdef BUNDLE_FRAMEWORK_QUICK_FIX
@@ -645,10 +652,7 @@ void BMSEventHandler::BundleRebootStartEvent()
         ModuleJsonUpdater::UpdateModuleJsonAsync();
         ProcessDeleteResourceSlaveDb();
         ProcessMigrateUninstallBundleResource();
-        // Rebuild the bundle-level reconcile cache for every installed bundle
-        // after the OTA state settles: idempotent, failures never block the
-        // boot (v16: runs inline — the rebuild and the flag write complete
-        // before this branch returns, so no update hook can race them).
+        // Finish the initial cache build before any post-boot install hook can update a record.
         ProcessReconcileCacheForOTA();
     } else {
         if (BundleSpmManager::IsEnabled() && !IsAccessTokenMigrationFinished()) {
@@ -1228,6 +1232,7 @@ void BMSEventHandler::GetPreInstallRootDirList(std::vector<std::string> &rootDir
 
 void BMSEventHandler::ClearPreInstallCache()
 {
+    std::lock_guard lock(preInstallProfileMutex);
     if (!hasLoadPreInstallProFile_) {
         return;
     }
@@ -1243,6 +1248,7 @@ void BMSEventHandler::ClearPreInstallCache()
 
 bool BMSEventHandler::LoadPreInstallProFile()
 {
+    std::lock_guard lock(preInstallProfileMutex);
     if (hasLoadPreInstallProFile_) {
         return !installList_.empty();
     }
@@ -1261,6 +1267,19 @@ bool BMSEventHandler::LoadPreInstallProFile()
 
     hasLoadPreInstallProFile_ = true;
     return !installList_.empty();
+}
+
+std::vector<PreScanInfo> BMSEventHandler::GetBootReconcilePreinstalledSources()
+{
+    std::lock_guard lock(preInstallProfileMutex);
+    std::vector<PreScanInfo> sources;
+    for (const auto &source : installList_) {
+        if (!source.removable && !source.onDemandInstall && !source.isDataPreloadHap &&
+            uninstallList_.count(source.bundleDir) == 0) {
+            sources.push_back(source);
+        }
+    }
+    return sources;
 }
 
 bool BMSEventHandler::HasPreInstallProfile()
@@ -4987,77 +5006,11 @@ bool BMSEventHandler::CheckAndParseHapFiles(
     bool isPreInstallApp,
     std::unordered_map<std::string, InnerBundleInfo> &infos)
 {
-    std::unique_ptr<BundleInstallChecker> bundleInstallChecker =
-        std::make_unique<BundleInstallChecker>();
-
-    ErrCode checkSysCapRes = bundleInstallChecker->CheckSysCap(realPaths);
-    if (checkSysCapRes != ERR_OK) {
-        LOG_D(BMS_TAG_DEFAULT, "hap syscap check failed");
-    }
-
-    std::vector<Security::Verify::HapVerifyResult> hapVerifyResults;
-    auto ret = bundleInstallChecker->CheckMultipleHapsSignInfo(realPaths, hapVerifyResults, true);
-    if (ret != ERR_OK) {
-        LOG_E(BMS_TAG_DEFAULT, "CheckMultipleHapsSignInfo failed");
-        return false;
-    }
-
-    InstallCheckParam checkParam;
-    checkParam.isPreInstallApp = isPreInstallApp;
-    if (isPreInstallApp) {
-        checkParam.appType = Constants::AppType::SYSTEM_APP;
-    }
-
     if (!LoadPreInstallProFile()) {
         LOG_W(BMS_TAG_DEFAULT, "load json failed for restore");
     }
-    ret = bundleInstallChecker->ParseHapFiles(
-        realPaths, checkParam, hapVerifyResults, infos);
-    if (ret != ERR_OK) {
-        LOG_E(BMS_TAG_DEFAULT, "parse haps file failed");
-        return false;
-    }
-
-    if (checkSysCapRes != ERR_OK) {
-        ret = bundleInstallChecker->CheckDeviceType(infos, checkSysCapRes);
-        if (ret != ERR_OK) {
-            LOG_E(BMS_TAG_INSTALLER, "CheckDeviceType failed due to errorCode : %{public}d", ret);
-            return false;
-        }
-    }
-
-    ret = bundleInstallChecker->CheckHspInstallCondition(hapVerifyResults);
-    if (ret != ERR_OK) {
-        LOG_E(BMS_TAG_DEFAULT, "CheckHspInstallCondition failed %{public}d", ret);
-        return false;
-    }
-
-    ret = bundleInstallChecker->CheckAppLabelInfo(infos);
-    if (ret != ERR_OK) {
-        LOG_E(BMS_TAG_DEFAULT, "Check APP label failed %{public}d", ret);
-        return false;
-    }
-
-    ret = bundleInstallChecker->CheckMultiNativeFile(infos);
-    if (ret != ERR_OK) {
-        LOG_E(BMS_TAG_DEFAULT, "CheckMultiNativeFile failed %{public}d", ret);
-        return false;
-    }
-    std::string developerId;
-    if (!hapVerifyResults.empty()) {
-        developerId = hapVerifyResults[0].GetProvisionInfo().bundleInfo.developerId;
-        if (developerId.empty()) {
-            developerId = hapVerifyResults[0].GetProvisionInfo().bundleInfo.bundleName;
-        }
-    }
-
-    // set hapPath
-    std::for_each(infos.begin(), infos.end(), [&developerId](auto &item) {
-        item.second.SetModuleHapPath(item.first);
-        item.second.UpdateDeveloperId(developerId);
-    });
-
-    return true;
+    BundleInstallChecker checker;
+    return checker.CheckAndParseInstalledHaps(realPaths, isPreInstallApp, infos);
 }
 
 bool BMSEventHandler::ParseHapFiles(
@@ -5103,6 +5056,7 @@ bool BMSEventHandler::IsPreInstallCompressed(const std::string &path)
     auto isCompressedDir = [&path](const PreScanInfo &info) {
         return info.compressed && (info.bundleDir == path);
     };
+    std::lock_guard lock(preInstallProfileMutex);
     return std::any_of(installList_.begin(), installList_.end(), isCompressedDir) ||
         std::any_of(onDemandInstallList_.begin(), onDemandInstallList_.end(), isCompressedDir);
 }
@@ -6547,6 +6501,7 @@ void BMSEventHandler::ProcessRebootCheckOnDemandBundle()
         auto hasPreInstalled = dataMgr->GetPreInstallBundleInfo(infos.begin()->second.GetBundleName(),
             preInstallBundleInfo);
         if (hasPreInstalled) {
+            std::lock_guard lock(preInstallProfileMutex);
             installList_.insert(preScanInfo);
             continue;
         }
@@ -7141,6 +7096,21 @@ void BMSEventHandler::ProcessMigrateUninstallBundleResource()
     } else {
         LOG_E(BMS_TAG_DEFAULT, "migrate failed");
     }
+}
+
+void BMSEventHandler::PrepareBootReconcile(BundleDataMgr &dataMgr)
+{
+    if (dataMgr.IsCleanupModeEnabled()) {
+        reconcileCacheReadyAtBoot_ = false;
+        return;
+    }
+    if (!reconcileCacheReadyAtBoot_) {
+        // A flag written during this boot only enables reconciliation on the next boot.
+        ProcessReconcileCacheForOTA();
+        return;
+    }
+    // The HAP parser uses the preinstall capability profile during recovery.
+    (void)LoadPreInstallProFile();
 }
 
 void BMSEventHandler::ProcessReconcileCacheForOTA()

@@ -48,8 +48,7 @@ bool g_mockCleanBundleDataDirResult = true;
 // above (the installd-host mock keeps its own reconcile-cache call log); tests arm
 // them via the *ForTest accessors below, never extern. v12: the retired isExist
 // out-param leaves the no-record state to the NOT_EXIST result code.
-static int32_t g_parseReconcileCacheCallCount = 0;
-static std::string g_lastParseReconcileCacheBundleName;
+static std::vector<std::string> g_parseReconcileCacheCalls;
 static ErrCode g_parseReconcileCacheRet = ERR_OK;
 static ReconcileCacheParam g_parseReconcileCacheParam;
 // v13: batch query knobs — call recording plus result-list injection (the
@@ -62,8 +61,7 @@ static std::vector<ReconcileCacheParam> g_queryAllReconcileCacheResult;
 
 void ResetParseReconcileCacheStateForTest()
 {
-    g_parseReconcileCacheCallCount = 0;
-    g_lastParseReconcileCacheBundleName.clear();
+    g_parseReconcileCacheCalls.clear();
     g_parseReconcileCacheRet = ERR_OK;
     g_parseReconcileCacheParam = ReconcileCacheParam();
     g_queryAllReconcileCacheCallCount = 0;
@@ -73,15 +71,20 @@ void ResetParseReconcileCacheStateForTest()
 
 int32_t GetParseReconcileCacheCallCountForTest()
 {
-    return g_parseReconcileCacheCallCount;
+    return static_cast<int32_t>(g_parseReconcileCacheCalls.size());
+}
+
+const std::vector<std::string> &GetParseReconcileCacheCallsForTest()
+{
+    return g_parseReconcileCacheCalls;
 }
 
 bool GetLastParseReconcileCacheParamForTest(std::string &bundleName)
 {
-    if (g_parseReconcileCacheCallCount == 0) {
+    if (g_parseReconcileCacheCalls.empty()) {
         return false;
     }
-    bundleName = g_lastParseReconcileCacheBundleName;
+    bundleName = g_parseReconcileCacheCalls.back();
     return true;
 }
 
@@ -1504,8 +1507,7 @@ ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
     // BundleMgrHostImpl query tests stay independent of the real installd service.
     // v12: the armed ret IS the wire state — ERR_OK delivers the record param,
     // NOT_EXIST stands for the no-record state, anything else is a failure.
-    ++g_parseReconcileCacheCallCount;
-    g_lastParseReconcileCacheBundleName = bundleName;
+    g_parseReconcileCacheCalls.push_back(bundleName);
     if (g_parseReconcileCacheRet != ERR_OK) {
         return g_parseReconcileCacheRet;
     }

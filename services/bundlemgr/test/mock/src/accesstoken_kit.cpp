@@ -770,6 +770,13 @@ int32_t AccessTokenKit::ReconcileHapPathInfoList(const std::vector<HapReconcileI
 
 int32_t AccessTokenKit::GetHapIdentity(const HapBaseInfo& info, Identity& identity)
 {
+    for (const auto &entry : bootIdentities) {
+        if (entry.baseInfo.bundleName == info.bundleName && entry.baseInfo.userID == info.userID &&
+            entry.baseInfo.instIndex == info.instIndex) {
+            identity = entry.identity;
+            return RET_SUCCESS;
+        }
+    }
     return ERR_TOKENID_NOT_EXIST;
 }
 

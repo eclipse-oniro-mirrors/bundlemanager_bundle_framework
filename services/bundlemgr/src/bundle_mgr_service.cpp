@@ -606,7 +606,9 @@ void BundleMgrService::RegisterService()
         registerToService_ = true;
         std::shared_ptr<void> lifetime = std::make_shared<bool>(true);
         std::atomic_store(&bootReconcileLifetime_, lifetime);
-        ScheduleBundleBootReconcile(dataMgr_, lifetime);
+        if (handler_ && handler_->IsBootReconcileReady()) {
+            ScheduleBundleBootReconcile(dataMgr_, lifetime);
+        }
         // Send register.ready when in cleanup mode (after AddSystemAbility succeeded).
         if (dataMgr_ != nullptr && dataMgr_->IsCleanupModeEnabled()) {
             BmsKeyEventMgr::ProcessRegisterReady();

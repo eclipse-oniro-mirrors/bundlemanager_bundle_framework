@@ -134,6 +134,9 @@ class BMSEventHandler {
 public:
     BMSEventHandler();
     ~BMSEventHandler();
+    bool IsBootReconcileReady() const { return reconcileCacheReadyAtBoot_; }
+    static std::vector<PreScanInfo> GetBootReconcilePreinstalledSources();
+    static bool IsPreInstallCompressed(const std::string &path);
     /**
      * @brief Get preInstall root dir list,
      *        which the catalog of production has higher priority.
@@ -725,7 +728,6 @@ private:
      * @param path Indicates the path.
      * @return Returns true if the configuration marks the entry as compressed.
      */
-    static bool IsPreInstallCompressed(const std::string &path);
 
     void AddTasks(const std::map<int32_t, std::vector<PreScanInfo>,
         std::greater<int32_t>> &taskMap, int32_t userId);
@@ -948,6 +950,7 @@ private:
     void ProcessMigrateUninstallBundleResource();
     void ProcessReconcileCacheForOTA();
     static void InnerProcessReconcileCacheForOTA();
+    void PrepareBootReconcile(BundleDataMgr &dataMgr);
     static bool GetBundleNameAndUserIdFromPath(const std::string &path, std::vector<int32_t> &userIds,
         std::string &bundleName);
     void LoadPreInstallWhiteList();
@@ -1007,6 +1010,7 @@ private:
     bool needRebootOta_ = false;
     // Used to notify bundle scan status
     bool needNotifyBundleScanStatus_ = false;
+    bool reconcileCacheReadyAtBoot_ = false;
 
     int64_t scanStartTime_ = 0;
 
