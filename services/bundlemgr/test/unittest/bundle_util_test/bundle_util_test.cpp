@@ -824,6 +824,60 @@ HWTEST_F(BundleUtilTest, PackageSizeLimit_001, TestSize.Level2)
 }
 
 /**
+ * @tc.number: InstallFilePathResult_001
+ * @tc.desc: Distinguish invalid paths from oversized files and directory entries.
+ */
+HWTEST_F(BundleUtilTest, InstallFilePathResult_001, TestSize.Level2)
+{
+    char dir[] = "/data/local/tmp/bms_install_path_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    ScopeGuard cleanupDir([&dir] { rmdir(dir); });
+    const std::string missing = std::string(dir) + "/missing.hap";
+    const std::string package = std::string(dir) + "/package.hap";
+    const std::string signature = std::string(dir) + "/package.sig";
+    std::vector<std::string> realPaths;
+    bool sizeExceeded = true;
+    auto check = [&realPaths, &sizeExceeded](const std::vector<std::string> &paths, bool valid, bool oversized) {
+        realPaths.clear();
+        EXPECT_EQ(BundleFileUtil::CheckInstallFilePaths(paths, realPaths, sizeExceeded), valid);
+        EXPECT_EQ(sizeExceeded, oversized);
+        std::vector<std::string> legacyPaths;
+        EXPECT_EQ(BundleFileUtil::CheckFilePath(paths, legacyPaths), valid);
+    };
+    check({missing}, false, false);
+
+    int fd = open(package.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanupFile([fd, &package, &signature] {
+        close(fd);
+        unlink(package.c_str());
+        unlink(signature.c_str());
+    });
+    const int64_t legacyLimit = BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT;
+    const int64_t limit = BundleFileUtil::GetMaxInstallPackageSize();
+    for (int64_t size : {int64_t{1}, legacyLimit, legacyLimit + 1, limit}) {
+        ASSERT_EQ(ftruncate(fd, size), 0);
+        check({package}, true, false);
+        ASSERT_EQ(realPaths.size(), 1);
+    }
+
+    ASSERT_EQ(ftruncate(fd, limit + 1), 0);
+    check({package}, false, true);
+    check({dir}, false, true);
+    check({package, missing}, false, true);
+    check({missing, package}, false, false);
+    EXPECT_TRUE(realPaths.empty());
+
+    ASSERT_EQ(rename(package.c_str(), signature.c_str()), 0);
+    ASSERT_EQ(ftruncate(fd, legacyLimit), 0);
+    check({signature}, true, false);
+    ASSERT_EQ(ftruncate(fd, legacyLimit + 1), 0);
+    check({signature}, false, true);
+    check({dir}, false, true);
+    EXPECT_TRUE(realPaths.empty());
+}
+
+/**
  * @tc.number: PreInstallPackageSize_001
  * @tc.name: Check the preinstalled HAP and HSP size limit
  * @tc.desc: Verify the inclusive 4 GiB boundary and preserve filtering during directory scans.

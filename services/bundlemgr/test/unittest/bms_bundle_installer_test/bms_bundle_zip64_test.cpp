@@ -541,17 +541,15 @@ HWTEST_F(BmsZip64Test, MalformedZip64ArchivesRejected, Function | SmallTest | Le
 /**
  * @tc.name: LargeEntryCountArchives
  * @tc.desc: Real archives with 1024, 655349 and 655350 entries open on the ZIP64 path, and a
- *           65534-entry ZIP32 archive opens without the ZIP64 entry limit.
+ *           ZIP32 archives with 65534 and 65535 entries open without a ZIP64 locator.
  */
 HWTEST_F(BmsZip64Test, LargeEntryCountArchives, Function | SmallTest | Level1)
 {
     constexpr uint32_t zip64EntryLimit = 655350;
     constexpr uint32_t smallEntryCount = 1024;
-    // 65535 in a ZIP32 end record marks a larger archive, so 65534 is its unambiguous maximum.
-    const uint32_t zip32EntryCount = ZIP_ENTRY_COUNT_SENTINEL - 1;
     const std::vector<std::pair<uint32_t, bool>> cases = {
         {smallEntryCount, true}, {zip64EntryLimit - 1, true}, {zip64EntryLimit, true},
-        {zip32EntryCount, false},
+        {ZIP_ENTRY_COUNT_SENTINEL - 1, false}, {ZIP_ENTRY_COUNT_SENTINEL, false},
     };
     for (const auto &entryCase : cases) {
         SCOPED_TRACE(std::to_string(entryCase.first) + (entryCase.second ? " zip64" : " zip32"));
@@ -560,6 +558,7 @@ HWTEST_F(BmsZip64Test, LargeEntryCountArchives, Function | SmallTest | Level1)
         ASSERT_TRUE(file.WriteAt(archiveData.data(), archiveData.size(), 0));
         ZipFile archive(file.Path());
         ASSERT_TRUE(archive.Open());
+        EXPECT_EQ(archive.hasZip64EndDirectory_, entryCase.second);
         EXPECT_TRUE(archive.HasEntry("e0"));
         EXPECT_TRUE(archive.HasEntry("e" + std::to_string(entryCase.first - 1)));
         EXPECT_FALSE(archive.HasEntry("e" + std::to_string(entryCase.first)));
@@ -567,6 +566,26 @@ HWTEST_F(BmsZip64Test, LargeEntryCountArchives, Function | SmallTest | Level1)
         ASSERT_TRUE(archive.ExtractFile("e0", output));
         EXPECT_EQ(output.str(), "hello");
     }
+}
+
+/**
+ * @tc.name: Zip64OffsetSentinelWithoutLocatorRejected
+ * @tc.desc: Reject a ZIP64 central directory offset sentinel without a locator.
+ */
+HWTEST_F(BmsZip64Test, Zip64OffsetSentinelWithoutLocatorRejected, Function | SmallTest | Level1)
+{
+    std::vector<unsigned char> localHeader;
+    AppendLocalHeader(localHeader);
+    std::vector<unsigned char> centralDirectory;
+    AppendCentralEntry(centralDirectory, SHARED_ENTRY_NAME, ZIP_VERSION_CLASSIC);
+    // Put the directory at the sentinel offset so it would be in bounds if read as a ZIP32 offset.
+    AppendEndRecord(centralDirectory, 1, centralDirectory.size(), ZIP32_FIELD_SENTINEL);
+
+    TempZip file;
+    ASSERT_TRUE(file.WriteAt(localHeader.data(), localHeader.size(), 0));
+    ASSERT_TRUE(file.WriteAt(centralDirectory.data(), centralDirectory.size(), ZIP32_FIELD_SENTINEL));
+    ZipFile archive(file.Path());
+    EXPECT_FALSE(archive.Open());
 }
 
 } // namespace OHOS::AppExecFwk

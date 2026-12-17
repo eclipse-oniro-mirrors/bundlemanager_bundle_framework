@@ -13,8 +13,14 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
+#include <fcntl.h>
 #include <fstream>
+#include <functional>
 #include <future>
+#include <unistd.h>
+#include <unordered_map>
+
 #include <gtest/gtest.h>
 #define private public
 #define protected public
@@ -27,10 +33,14 @@
 #include "app_log_wrapper.h"
 #include "appexecfwk_errors.h"
 #include "bundle_constants.h"
-#include "mock_status_receiver.h"
+#include "bundle_file_util.h"
+#include "bundle_stream_installer_host.h"
 #include "if_system_ability_manager.h"
+#include "installer_helper.h"
 #include "ipc_object_stub.h"
 #include "iservice_registry.h"
+#include "mock_status_receiver.h"
+#include "scope_guard.h"
 #include "system_ability_definition.h"
 
 using namespace testing::ext;
@@ -58,6 +68,60 @@ public:
     }
 private:
     std::vector<int32_t> replyInts_;
+};
+
+class MockStreamInstaller : public BundleStreamInstallerHost {
+public:
+    void SetInstallerId(uint32_t installerId) override
+    {
+        installerId_ = installerId;
+    }
+
+    uint32_t GetInstallerId() const override
+    {
+        return installerId_;
+    }
+
+    bool Install() override
+    {
+        installCalled = true;
+        return true;
+    }
+
+    bool installCalled = false;
+
+private:
+    uint32_t installerId_ = 0;
+};
+
+class MockStreamInstallerReplyStub : public IPCObjectStub {
+public:
+    MockStreamInstallerReplyStub() : IPCObjectStub(u""), streamInstaller(new MockStreamInstaller()) {}
+
+    int32_t OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override
+    {
+        switch (static_cast<BundleInstallerInterfaceCode>(code)) {
+            case BundleInstallerInterfaceCode::CREATE_STREAM_INSTALLER:
+                ++createCalls;
+                return reply.WriteBool(true) && reply.WriteUint32(streamId) &&
+                    reply.WriteRemoteObject(streamInstaller->AsObject()) ? ERR_OK : ERR_APPEXECFWK_IPC_REPLY_ERROR;
+            case BundleInstallerInterfaceCode::DESTORY_STREAM_INSTALLER:
+                if (data.ReadInterfaceToken() != IBundleInstaller::GetDescriptor()) {
+                    return ERR_APPEXECFWK_PARCEL_ERROR;
+                }
+                ++destroyCalls;
+                destroyedId = data.ReadUint32();
+                return ERR_OK;
+            default:
+                return IPCObjectStub::OnRemoteRequest(code, data, reply, option);
+        }
+    }
+
+    static constexpr uint32_t streamId = 7;
+    sptr<MockStreamInstaller> streamInstaller;
+    uint32_t createCalls = 0;
+    uint32_t destroyCalls = 0;
+    uint32_t destroyedId = 0;
 };
 
 class BmsBundleInstallerProxyTest : public testing::Test {
@@ -535,6 +599,48 @@ HWTEST_F(BmsBundleInstallerProxyTest, StreamInstall_0300, Function | MediumTest 
     const sptr<IStatusReceiver> statusReceiver = new (std::nothrow) MockStatusReceiver();;
     auto res = bundleInstallerProxy.StreamInstall(bundleFilePaths, installParam, statusReceiver);
     EXPECT_EQ(res, ERR_OK);
+}
+
+/**
+ * @tc.number: StreamInstall_0400
+ * @tc.name: Oversized main package returns the size error before creating a stream installer
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, StreamInstall_0400, Function | MediumTest | Level1)
+{
+    char path[] = "/data/local/tmp/bms_stream_XXXXXX.hap";
+    int fd = mkstemps(path, 4);
+    ASSERT_GE(fd, 0);
+    ScopeGuard cleanup([fd, &path] {
+        close(fd);
+        unlink(path);
+    });
+    ASSERT_EQ(ftruncate(fd, BundleFileUtil::GetMaxInstallPackageSize() + 1), 0);
+
+    sptr<MockStreamInstallerReplyStub> remote = new MockStreamInstallerReplyStub();
+    BundleInstallerProxy proxy(remote);
+    sptr<IStatusReceiver> receiver = new MockStatusReceiver();
+    EXPECT_EQ(proxy.StreamInstall({path}, InstallParam{}, receiver), ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    EXPECT_EQ(remote->createCalls, 0U);
+}
+
+/**
+ * @tc.number: StreamInstall_0500
+ * @tc.name: Oversized package status maps to the JS installation business error
+ */
+HWTEST_F(BmsBundleInstallerProxyTest, StreamInstall_0500, Function | MediumTest | Level1)
+{
+    std::unordered_map<int32_t, int32_t> proxyErrors;
+    InstallerHelper::CreateProxyErrCode(proxyErrors);
+    const auto status = proxyErrors.find(ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
+    ASSERT_NE(status, proxyErrors.end());
+    EXPECT_EQ(status->second, IStatusReceiver::ERR_INSTALL_INVALID_HAP_SIZE);
+
+    InstallResult result;
+    result.resultCode = status->second;
+    result.innerCode = ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+    InstallerHelper::ConvertInstallResult(result);
+    EXPECT_EQ(result.resultCode, ERROR_INSTALL_HAP_FILEPATH_INVALID);
+    EXPECT_EQ(result.innerCode, ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE);
 }
 
 /**

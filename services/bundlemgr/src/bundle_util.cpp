@@ -288,31 +288,48 @@ static ErrCode CheckAppPackageSizeBeforeExtract(unzFile zipFile, uint64_t entryC
 {
     const uint64_t packageLimit = static_cast<uint64_t>(GetPackageSizeLimit(mode));
     uint64_t packageSize = 0;
-    if (entryCount > 0 && unzGoToFirstFile(zipFile) != UNZ_OK) {
+    const int firstResult = entryCount > 0 ? unzGoToFirstFile(zipFile) : UNZ_OK;
+    if (firstResult != UNZ_OK) {
+        APP_LOGE("Failed to locate first APP entry, archive=%{private}s, unzip error=%{public}d",
+            zipFilePath.c_str(), firstResult);
         return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
     }
     for (uint64_t i = 0; i < entryCount; ++i) {
         char filename[ZIP_MAX_PATH] = {};
         unz_file_info64 fileInfo = {};
-        if (unzGetCurrentFileInfo64(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
-            UNZ_OK) {
+        const int result = unzGetCurrentFileInfo64(
+            zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0);
+        if (result != UNZ_OK) {
+            APP_LOGE("Failed to read APP entry %{public}" PRIu64 ", archive=%{private}s, unzip error=%{public}d",
+                i, zipFilePath.c_str(), result);
             return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
         }
         const bool isPackage = BundleUtil::CheckFileType(filename, ServiceConstants::INSTALL_FILE_SUFFIX) ||
             BundleUtil::CheckFileType(filename, ServiceConstants::HSP_FILE_SUFFIX);
         if (isPackage) {
             if (fileInfo.uncompressed_size > packageLimit - std::min(packageSize, packageLimit)) {
+                APP_LOGE("APP extraction size exceeds limit, archive=%{private}s, entry=%{private}s, "
+                    "entry bytes=%{public}" PRIu64 ", accumulated bytes=%{public}" PRIu64 ", limit=%{public}" PRIu64,
+                    zipFilePath.c_str(), filename, static_cast<uint64_t>(fileInfo.uncompressed_size),
+                    packageSize, packageLimit);
                 return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
             }
             packageSize += fileInfo.uncompressed_size;
         }
-        if ((i + 1) < entryCount && unzGoToNextFile(zipFile) != UNZ_OK) {
+        const int nextResult = (i + 1) < entryCount ? unzGoToNextFile(zipFile) : UNZ_OK;
+        if (nextResult != UNZ_OK) {
+            APP_LOGE("Failed to locate APP entry %{public}" PRIu64 ", archive=%{private}s, unzip error=%{public}d",
+                i + 1, zipFilePath.c_str(), nextResult);
             return ERR_APPEXECFWK_INSTALL_DECOMPRESS_APP_FAILED;
         }
     }
     const int64_t requiredSize = static_cast<int64_t>(packageSize) + HALF_GB;
-    return BundleUtil::CheckSystemFreeSize(outFilePath, requiredSize) ? ERR_OK :
-        ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    if (!BundleUtil::CheckSystemFreeSize(outFilePath, requiredSize)) {
+        APP_LOGE("APP extraction space check failed, archive=%{private}s, destination=%{private}s, "
+            "required bytes=%{public}" PRId64, zipFilePath.c_str(), outFilePath.c_str(), requiredSize);
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
+    return ERR_OK;
 }
 }
 
@@ -494,6 +511,8 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
         return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
     }
     if (fileInfo.st_size > fileSize) {
+        APP_LOGE("HAP size exceeds the limit for the current device type, size=%{public}" PRId64
+            " bytes, limit=%{public}" PRId64 " bytes", static_cast<int64_t>(fileInfo.st_size), fileSize);
         return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
     }
     return ERR_OK;

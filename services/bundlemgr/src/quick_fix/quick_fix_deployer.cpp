@@ -752,7 +752,8 @@ ErrCode QuickFixDeployer::ProcessBundleFilePaths(const std::vector<std::string> 
             return ERR_BUNDLEMANAGER_QUICK_FIX_PARAM_ERROR;
         }
     }
-    ErrCode ret = BundleUtil::CheckFilePath(bundleFilePaths, realFilePaths);
+    ErrCode ret = BundleUtil::CheckFilePath(
+        bundleFilePaths, realFilePaths, false, PackageCheckMode::LEGACY_INSTALL);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "ProcessBundleFilePaths CheckFilePath failed");
         return ERR_BUNDLEMANAGER_QUICK_FIX_PARAM_ERROR;
