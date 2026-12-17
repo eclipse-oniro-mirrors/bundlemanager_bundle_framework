@@ -83,7 +83,7 @@ void GetLauncherAbilityInfoComplete(napi_env env, napi_status status, void *data
         CommonFunc::ConvertLauncherAbilityInfos(env, asyncCallbackInfo->launcherAbilityInfos, result[ARGS_POS_ONE]);
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, GET_LAUNCHER_ABILITY_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_get_undefined(env, &result[ARGS_POS_ONE]);
     }
     CommonFunc::NapiReturnDeferred<GetLauncherAbilityCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
@@ -155,7 +155,7 @@ napi_value GetLauncherAbilityInfoSync(napi_env env, napi_callback_info info)
     if (launcherService == nullptr) {
         napi_value businessError = BusinessError::CreateCommonError(
             env, ERROR_BUNDLE_SERVICE_EXCEPTION, GET_LAUNCHER_ABILITY_INFO_SYNC,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -166,7 +166,8 @@ napi_value GetLauncherAbilityInfoSync(napi_env env, napi_callback_info info)
         APP_LOGE("GetLauncherAbilityInfoSync failed, bundleName is %{public}s, userId is %{public}d",
             bundleName.c_str(), userId);
         napi_value businessError = BusinessError::CreateCommonError(
-            env, ret, GET_LAUNCHER_ABILITY_INFO_SYNC, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            env, ret, GET_LAUNCHER_ABILITY_INFO_SYNC,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -214,7 +215,7 @@ void GetAllLauncherAbilityInfoComplete(napi_env env, napi_status status, void *d
         CommonFunc::ConvertLauncherAbilityInfos(env, asyncCallbackInfo->launcherAbilityInfos, result[ARGS_POS_ONE]);
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, GET_ALL_LAUNCHER_ABILITY_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_get_undefined(env, &result[ARGS_POS_ONE]);
     }
     CommonFunc::NapiReturnDeferred<GetAllLauncherAbilityCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
@@ -297,7 +298,7 @@ void GetShortcutInfoComplete(napi_env env, napi_status status, void *data)
         CommonFunc::ConvertShortCutInfos(env, asyncCallbackInfo->shortcutInfos, result[ARGS_POS_ONE]);
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, GET_SHORTCUT_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_get_undefined(env, &result[ARGS_POS_ONE]);
     }
     CommonFunc::NapiReturnDeferred<GetShortcutInfoCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
@@ -369,7 +370,7 @@ napi_value GetShortcutInfoSync(napi_env env, napi_callback_info info)
     if (launcherService == nullptr) {
         napi_value businessError = BusinessError::CreateCommonError(
             env, ERROR_BUNDLE_SERVICE_EXCEPTION, GET_SHORTCUT_INFO_SYNC,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -378,7 +379,7 @@ napi_value GetShortcutInfoSync(napi_env env, napi_callback_info info)
     if (ret != SUCCESS) {
         APP_LOGE("failed, ret %{public}d", ret);
         napi_value businessError = BusinessError::CreateCommonError(
-            env, ret, GET_SHORTCUT_INFO_SYNC, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            env, ret, GET_SHORTCUT_INFO_SYNC, Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -429,7 +430,7 @@ napi_value GetShortcutInfoByAppIndex(napi_env env, napi_callback_info info)
     if (launcherService == nullptr) {
         napi_value businessError = BusinessError::CreateCommonError(
             env, ERROR_BUNDLE_SERVICE_EXCEPTION, GET_SHORTCUT_INFO_SYNC,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }

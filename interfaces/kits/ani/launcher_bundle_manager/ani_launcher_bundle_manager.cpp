@@ -101,7 +101,8 @@ static ani_object AniGetShortcutInfo(ani_env *env,
     if (launcherService == nullptr) {
         APP_LOGE("launcherService is nullptr");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
-            isSync ? GET_SHORTCUT_INFO_SYNC : GET_SHORTCUT_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            isSync ? GET_SHORTCUT_INFO_SYNC : GET_SHORTCUT_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -110,7 +111,8 @@ static ani_object AniGetShortcutInfo(ani_env *env,
     if (ret != ERR_OK) {
         APP_LOGE("GetShortcutInfoV9 failed, ret %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
-            isSync ? GET_SHORTCUT_INFO_SYNC : GET_SHORTCUT_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            isSync ? GET_SHORTCUT_INFO_SYNC : GET_SHORTCUT_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     ani_object shortcutInfosObject =
@@ -139,7 +141,7 @@ static ani_object AniGetLauncherAbilityInfo(ani_env *env,
         APP_LOGE("launcherService is nullptr");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
             isSync ? GET_LAUNCHER_ABILITY_INFO_SYNC : GET_LAUNCHER_ABILITY_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -155,7 +157,7 @@ static ani_object AniGetLauncherAbilityInfo(ani_env *env,
             ret, bundleName.c_str(), aniUserId);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? GET_LAUNCHER_ABILITY_INFO_SYNC : GET_LAUNCHER_ABILITY_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -175,7 +177,8 @@ static ani_object AniGetAllLauncherAbilityInfo(ani_env *env, ani_int aniUserId)
     if (launcherService == nullptr) {
         APP_LOGE("launcherService is nullptr");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
-            GET_ALL_LAUNCHER_ABILITY_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_ALL_LAUNCHER_ABILITY_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -184,7 +187,8 @@ static ani_object AniGetAllLauncherAbilityInfo(ani_env *env, ani_int aniUserId)
     if (ret != ERR_OK) {
         APP_LOGE("GetAllLauncherAbility failed ret:%{public}d,userId:%{public}d", ret, aniUserId);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
-            GET_ALL_LAUNCHER_ABILITY_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_ALL_LAUNCHER_ABILITY_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 

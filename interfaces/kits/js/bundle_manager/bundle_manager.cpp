@@ -385,7 +385,8 @@ void GetApplicationInfoComplete(napi_env env, napi_status status, void *data)
         CommonFunc::ConvertApplicationInfo(env, result[ARGS_POS_ONE], asyncCallbackInfo->appInfo);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_APPLICATION_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_APPLICATION_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<ApplicationInfoCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -406,7 +407,8 @@ void GetApplicationInfosComplete(napi_env env, napi_status status, void *data)
         ProcessApplicationInfos(env, result[ARGS_POS_ONE], asyncCallbackInfo->appInfos);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_APPLICATION_INFOS, Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST);
+            GET_APPLICATION_INFOS,
+            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<ApplicationInfosCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -1195,7 +1197,8 @@ void GetAllPluginInfoComplete(napi_env env, napi_status status, void *data)
         ProcessPluginInfos(env, result[ARGS_POS_ONE], asyncCallbackInfo->pluginBundleInfos);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_ALL_PLUGIN_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_ALL_PLUGIN_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<PluginCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -1557,7 +1560,7 @@ void QueryExtensionInfosComplete(napi_env env, napi_status status, void *data)
         }
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            QUERY_EXTENSION_INFOS, BUNDLE_PERMISSIONS);
+            QUERY_EXTENSION_INFOS, BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<ExtensionCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -3174,7 +3177,7 @@ void GetLaunchWantForBundleComplete(napi_env env, napi_status status, void *data
         CommonFunc::ConvertWantInfo(env, result[1], asyncCallbackInfo->want);
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, GET_LAUNCH_WANT_FOR_BUNDLE,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 
     CommonFunc::NapiReturnDeferred<LaunchWantCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
@@ -4301,7 +4304,8 @@ void GetBundleInfosComplete(napi_env env, napi_status status, void *data)
         ProcessBundleInfos(env, result[ARGS_POS_ONE], asyncCallbackInfo->bundleInfos, asyncCallbackInfo->flags);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_BUNDLE_INFOS, Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST);
+            GET_BUNDLE_INFOS,
+            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<BundleInfosCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -5194,7 +5198,8 @@ void GetAppProvisionInfoComplete(napi_env env, napi_status status, void *data)
         CommonFunc::ConvertAppProvisionInfo(env, asyncCallbackInfo->appProvisionInfo, result[ARGS_POS_ONE]);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_APP_PROVISION_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_APP_PROVISION_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<AppProvisionInfoCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -5728,7 +5733,7 @@ napi_value GetJsonProfile(napi_env env, napi_callback_info info)
     if (ret != SUCCESS) {
         APP_LOGD("napi GetJsonProfile err:%{public}d -n %{public}s", ret, bundleName.c_str());
         napi_value businessError = BusinessError::CreateCommonError(
-            env, ret, GET_JSON_PROFILE, BUNDLE_PERMISSIONS);
+            env, ret, GET_JSON_PROFILE, BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -6309,7 +6314,8 @@ void GetAppCloneBundleInfoComplete(napi_env env, napi_status status, void *data)
             asyncCallbackInfo->bundleFlags);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_APP_CLONE_BUNDLE_INFO, Constants::PERMISSION_GET_BUNDLE_INFO);
+            GET_APP_CLONE_BUNDLE_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_BASE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<CloneAppBundleInfoCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -6401,7 +6407,8 @@ void GetAllAppCloneBundleInfoComplete(napi_env env, napi_status status, void *da
         CloneAppBundleInfos(env, result[ARGS_POS_ONE], asyncCallbackInfo->bundleInfos, asyncCallbackInfo->bundleFlags);
     } else {
         result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            GET_ALL_APP_CLONE_BUNDLE_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_ALL_APP_CLONE_BUNDLE_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<CloneAppBundleInfosCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
 }
@@ -7282,7 +7289,8 @@ void RecoverBackupBundleDataComplete(napi_env env, napi_status status, void *dat
         NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[0]));
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            RECOVER_BACKUP_BUNDLE_DATA, Constants::PERMISSION_RECOVER_BUNDLE);
+            RECOVER_BACKUP_BUNDLE_DATA,
+            Constants::PERMISSION_RECOVER_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<RecoverOrRemoveBackupBundleDataCallbackInfo>(
         env, asyncCallbackInfo, result, ARGS_SIZE_ONE);
@@ -7377,7 +7385,8 @@ void RemoveBackupBundleDataComplete(napi_env env, napi_status status, void *data
         NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[0]));
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
-            REMOVE_BACKUP_BUNDLE_DATA, Constants::PERMISSION_CLEAN_APPLICATION_DATA);
+            REMOVE_BACKUP_BUNDLE_DATA,
+            Constants::PERMISSION_CLEAN_APPLICATION_DATA_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<RecoverOrRemoveBackupBundleDataCallbackInfo>(
         env, asyncCallbackInfo, result, ARGS_SIZE_ONE);

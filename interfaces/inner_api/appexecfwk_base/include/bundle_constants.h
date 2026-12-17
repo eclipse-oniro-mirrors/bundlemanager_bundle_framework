@@ -151,6 +151,21 @@ constexpr const char* PERMISSION_CLI_MANAGE_WEB_SANDBOX =
 constexpr const char* PERMISSION_GET_INSTALLED_BUNDLE_LIST_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
     "ohos.permission.GET_INSTALLED_BUNDLE_LIST or "
     "(ohos.permission.GET_INSTALLED_BUNDLE_LIST and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_GET_BUNDLE_INFO_BASE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.GET_BUNDLE_INFO or "
+    "(ohos.permission.GET_BUNDLE_INFO and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_RECOVER_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.RECOVER_BUNDLE or "
+    "(ohos.permission.RECOVER_BUNDLE and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_CLEAN_APPLICATION_DATA_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.CLEAN_APPLICATION_DATA or "
+    "(ohos.permission.CLEAN_APPLICATION_DATA and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_UNINSTALL_CLONE_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.UNINSTALL_CLONE_BUNDLE or "
+    "(ohos.permission.UNINSTALL_CLONE_BUNDLE and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_INSTALL_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.INSTALL_BUNDLE or "
+    "(ohos.permission.INSTALL_BUNDLE and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 
 enum class AppType {
     SYSTEM_APP = 0,

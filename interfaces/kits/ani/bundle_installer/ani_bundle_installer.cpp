@@ -429,7 +429,8 @@ static void AniDestroyAppClone(ani_env* env, [[maybe_unused]] ani_object install
         destroyCloneParam.userId, aniAppIndex, destroyCloneParam));
     if (result != SUCCESS) {
         BusinessErrorAni::ThrowCommonError(env, result,
-            DESTROY_APP_CLONE, Constants::PERMISSION_UNINSTALL_CLONE_BUNDLE);
+            DESTROY_APP_CLONE,
+            Constants::PERMISSION_UNINSTALL_CLONE_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 
@@ -451,7 +452,8 @@ static void AniInstallPreexistingApp(ani_env* env, [[maybe_unused]] ani_object i
     result = CommonFunc::ConvertErrCode(result);
     if (result != SUCCESS) {
         BusinessErrorAni::ThrowInstallError(env, result, innerCode,
-            INSTALL_PREEXISTING_APP, Constants::PERMISSION_INSTALL_BUNDLE, false);
+            INSTALL_PREEXISTING_APP,
+            Constants::PERMISSION_INSTALL_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
     }
 }
 

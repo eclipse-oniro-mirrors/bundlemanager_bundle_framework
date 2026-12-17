@@ -82,6 +82,9 @@ constexpr const char* GET_BUNDLE_EXTENSION_POLICY_INFO = "GetBundleExtensionPoli
 constexpr const char* GET_APPLICATION_INFO_SYNC = "GetApplicationInfoSync";
 constexpr const char* BUNDLE_PERMISSIONS =
     "ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED";
+constexpr const char* BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED or "
+    "((ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED) and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 constexpr const char* GET_BUNDLE_INFO = "GetBundleInfo";
 constexpr const char* GET_APPLICATION_INFO = "GetApplicationInfo";
 constexpr const char* FLAGS = "flags";
@@ -280,6 +283,9 @@ constexpr const char* BUNDLENAME_APPINDEX_NOT_UNIQUE =
 constexpr const char* PERMISSION_DYNAMIC_SHORTCUT_INFO =
     "ohos.permission.MANAGE_SHORTCUTS or "
     "(ohos.permission.MANAGE_SHORTCUTS and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.MANAGE_SHORTCUTS or "
+    "(ohos.permission.MANAGE_SHORTCUTS and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 
 // free_install
 constexpr const char* RESOURCE_NAME_OF_IS_HAP_MODULE_REMOVABLE = "isHapModuleRemovable";
@@ -384,6 +390,9 @@ constexpr const char* SET_DISPOSED_RULES = "SetDisposedRules";
 constexpr const char* PERMISSION_SET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
     "ohos.permission.SET_DEFAULT_APPLICATION or "
     "(ohos.permission.SET_DEFAULT_APPLICATION and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+constexpr const char* PERMISSION_GET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
+    "ohos.permission.GET_DEFAULT_APPLICATION or "
+    "(ohos.permission.GET_DEFAULT_APPLICATION and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 const std::unordered_map<std::string, std::string> TYPE_MAPPING = {
     {"Web Browser", "BROWSER"},
     {"Image Gallery", "IMAGE"},

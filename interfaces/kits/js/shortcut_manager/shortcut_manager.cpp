@@ -66,7 +66,7 @@ void AddDesktopShortcutInfoComplete(napi_env env, napi_status status, void *data
         NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[ARGS_POS_ZERO]));
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, ADD_DESKTOP_SHORTCUT_INFO,
-            Constants::PERMISSION_MANAGER_SHORTCUT);
+            PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
     CommonFunc::NapiReturnDeferred<AddDesktopShortcutInfoCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_ONE);
 }
@@ -315,7 +315,7 @@ void GetAllDesktopShortcutInfoComplete(napi_env env, napi_status status, void *d
         CommonFunc::ConvertShortCutInfos(env, asyncCallbackInfo->shortcutInfos, result[ARGS_POS_ONE]);
     } else {
         result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err, GET_ALL_DESKTOP_SHORTCUT_INFO,
-            Constants::PERMISSION_MANAGER_SHORTCUT);
+            PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_get_undefined(env, &result[ARGS_POS_ONE]);
     }
     CommonFunc::NapiReturnDeferred<GetAllDesktopShortcutInfoCallbackInfo>(
