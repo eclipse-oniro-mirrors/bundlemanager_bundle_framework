@@ -3146,8 +3146,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0100, Function | MediumTest | Le
         sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
         ASSERT_NE(bundleMgrProxy, nullptr);
 
-        bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-        EXPECT_TRUE(queryResult);
+        ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+        EXPECT_EQ(queryResult, ERR_OK);
 
         EXPECT_EQ(hapModuleInfo.name, "com.third.hiworld.example.h1");
         EXPECT_EQ(hapModuleInfo.moduleName, "com.third.hiworld.example.h1");
@@ -3158,7 +3158,7 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0100, Function | MediumTest | Le
         std::string uninstallResult = commonTool.VectorToStr(resvec);
         EXPECT_EQ(uninstallResult, "Success") << "uninstall fail!";
 
-        if (!queryResult) {
+        if (queryResult != ERR_OK) {
             APP_LOGI("GetHapModuleInfo_0100 failed - cycle count: %{public}d", i);
             break;
         }
@@ -3197,8 +3197,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0200, Function | MediumTest | Le
         sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
         ASSERT_NE(bundleMgrProxy, nullptr);
 
-        bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-        EXPECT_TRUE(queryResult);
+        ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        EXPECT_EQ(queryResult, ERR_OK);
         EXPECT_EQ(hapModuleInfo.name, "com.third.hiworld.example.h1");
         EXPECT_EQ(hapModuleInfo.moduleName, "com.third.hiworld.example.h1");
         bool isSubStrExist = false;
@@ -3216,7 +3216,7 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0200, Function | MediumTest | Le
         Uninstall(appName, resvec);
         EXPECT_EQ(commonTool.VectorToStr(resvec), "Success") << "uninstall fail!";
 
-        if (!queryResult) {
+        if (queryResult != ERR_OK) {
             APP_LOGI("GetHapModuleInfo_0200 failed - cycle count: %{public}d", i);
             break;
         }
@@ -3257,8 +3257,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0300, Function | MediumTest | Le
         sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
         ASSERT_NE(bundleMgrProxy, nullptr);
 
-        bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-        EXPECT_TRUE(queryResult);
+        ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        EXPECT_EQ(queryResult, ERR_OK);
         EXPECT_EQ(hapModuleInfo.name, "com.third.hiworld.example.h1");
         EXPECT_EQ(hapModuleInfo.moduleName, "com.third.hiworld.example.h1");
         resvec.clear();
@@ -3267,7 +3267,7 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0300, Function | MediumTest | Le
         std::string uninstallResult = commonTool.VectorToStr(resvec);
         EXPECT_EQ(uninstallResult, "Success") << "uninstall fail!";
 
-        if (!queryResult) {
+        if (queryResult != ERR_OK) {
             APP_LOGI("GetHapModuleInfo_0300 failed - cycle count: %{public}d", i);
             break;
         }
@@ -3310,14 +3310,14 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0400, Function | MediumTest | Le
         sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
         ASSERT_NE(bundleMgrProxy, nullptr);
 
-        bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-        EXPECT_FALSE(queryResult);
+        ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        EXPECT_NE(queryResult, ERR_OK);
         resvec.clear();
         Uninstall(appName, resvec);
         std::string uninstallResult = commonTool.VectorToStr(resvec);
         EXPECT_EQ(uninstallResult, "Success") << "uninstall fail!";
 
-        if (queryResult) {
+        if (queryResult == ERR_OK) {
             APP_LOGI("GetHapModuleInfo_0400 failed - cycle count: %{public}d", i);
             break;
         }
@@ -3348,8 +3348,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0500, Function | MediumTest | Le
     sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
     ASSERT_NE(bundleMgrProxy, nullptr);
 
-    bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_FALSE(queryResult);
+    ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_NE(queryResult, ERR_OK);
 }
 
 /**
@@ -3380,15 +3380,15 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0600, Function | MediumTest | Le
         sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
         ASSERT_NE(bundleMgrProxy, nullptr);
 
-        bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-        EXPECT_FALSE(queryResult);
+        ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+        EXPECT_NE(queryResult, ERR_OK);
 
         resvec.clear();
         Uninstall(appName, resvec);
         std::string uninstallResult = commonTool.VectorToStr(resvec);
         EXPECT_EQ(uninstallResult, "Success") << "uninstall fail!";
 
-        if (queryResult) {
+        if (queryResult == ERR_OK) {
             APP_LOGI("GetHapModuleInfo_0600 failed - cycle count: %{public}d", i);
             break;
         }
@@ -3419,8 +3419,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0700, Function | MediumTest | Le
     sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
     ASSERT_NE(bundleMgrProxy, nullptr);
 
-    bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_FALSE(queryResult);
+    ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_NE(queryResult, ERR_OK);
 }
 
 /**
@@ -3438,14 +3438,14 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0800, Function | MediumTest | Le
     sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
     ASSERT_NE(bundleMgrProxy, nullptr);
 
-    bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_FALSE(queryResult);
+    ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
+    EXPECT_NE(queryResult, ERR_OK);
 
     abilityInfo.bundleName = "bundleName";
     abilityInfo.package = "";
 
     queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, hapModuleInfo);
-    EXPECT_FALSE(queryResult);
+    EXPECT_NE(queryResult, ERR_OK);
 }
 
 
@@ -3465,9 +3465,8 @@ HWTEST_F(ActsBmsKitSystemTest, GetHapModuleInfo_0900, Function | MediumTest | Le
     HapModuleInfo hapModuleInfo;
     sptr<BundleMgrProxy> bundleMgrProxy = GetBundleMgrProxy();
     ASSERT_NE(bundleMgrProxy, nullptr);
-
-    bool queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_FALSE(queryResult);
+    ErrCode queryResult = bundleMgrProxy->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_NE(queryResult, ERR_OK);
     std::cout << "END GetHapModuleInfo_0900" << std::endl;
 }
 

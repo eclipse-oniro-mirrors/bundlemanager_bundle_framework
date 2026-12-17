@@ -91,12 +91,12 @@ ErrCode BundleMgrClient::CreateBundleDataDirWithEl(int32_t userId, DataDirEl dir
     return impl_->CreateBundleDataDirWithEl(userId, dirEl);
 }
 
-bool BundleMgrClient::GetHapModuleInfo(const std::string &bundleName, const std::string &hapName,
+ErrCode BundleMgrClient::GetHapModuleInfo(const std::string &bundleName, const std::string &hapName,
     HapModuleInfo &hapModuleInfo)
 {
     if (impl_ == nullptr) {
         APP_LOGE("Bundle mgr client impl is nullptr");
-        return false;
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     return impl_->GetHapModuleInfo(bundleName, hapName, hapModuleInfo);
 }

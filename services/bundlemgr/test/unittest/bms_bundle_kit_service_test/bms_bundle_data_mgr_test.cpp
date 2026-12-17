@@ -2822,8 +2822,8 @@ HWTEST_F(BmsBundleDataMgrTest, GetHapModuleInfo_0100, Function | SmallTest | Lev
     innerBundleInfo.SetBundleStatus(InnerBundleInfo::BundleStatus::DISABLED);
     GetBundleDataMgr()->multiUserIdsSet_.insert(USERID);
     GetBundleDataMgr()->bundleInfos_.emplace(BUNDLE_NAME_TEST, innerBundleInfo);
-    bool res = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo, USERID);
-    EXPECT_EQ(res, false);
+    ErrCode res = GetBundleDataMgr()->GetHapModuleInfo(abilityInfo, hapModuleInfo, USERID);
+    EXPECT_EQ(res, ERR_BUNDLE_MANAGER_BUNDLE_DISABLED);
     GetBundleDataMgr()->multiUserIdsSet_.clear();
 }
 
@@ -2838,8 +2838,8 @@ HWTEST_F(BmsBundleDataMgrTest, GetHapModuleInfo_0200, Function | MediumTest | Le
     abilityInfo.bundleName = BUNDLE_NAME_TEST;
     abilityInfo.package = BUNDLE_NAME_TEST;
     HapModuleInfo hapModuleInfo;
-    bool ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
-    EXPECT_EQ(ret, false);
+    ErrCode ret = bundleMgrHostImpl_->GetHapModuleInfo(abilityInfo, USERID, hapModuleInfo);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**

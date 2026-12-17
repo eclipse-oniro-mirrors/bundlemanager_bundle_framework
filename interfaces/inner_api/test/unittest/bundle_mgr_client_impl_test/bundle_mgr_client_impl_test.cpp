@@ -146,7 +146,7 @@ HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_0300, Function | S
     std::string hapName = "entry";
     HapModuleInfo hapModuleInfo;
     auto ret = bundleMgrClientImpl->GetHapModuleInfo(bundleName, hapName, hapModuleInfo);
-    EXPECT_FALSE(ret);
+    EXPECT_NE(ret, ERR_OK);
 }
 
 /**
