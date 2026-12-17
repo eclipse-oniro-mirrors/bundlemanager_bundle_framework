@@ -809,6 +809,9 @@ ErrCode AppServiceFwkInstaller::ProcessNativeLibrary(
             newInfo.IsFakeDecompressionEnable() &&
             BundleUtil::IsSoSupportFakeDecompression(newInfo.GetBundleName(), newInfo.GetIsKeepAlive(),
                 bundlePath, hasBuildHash);
+        if (copyHapToInstallPath) {
+            needFakeDecompression = false;
+        }
         auto isSystemApp = newInfo.IsSystemApp();
         APP_LOGI_NOFUNC("ExtractServiceModuleFiles bundleName:%{public}s moduleName:%{public}s cpuAbi %{public}s "
             "needFakeDecompression:%{public}d", bundleName_.c_str(), moduleName.c_str(), cpuAbi_.c_str(),
