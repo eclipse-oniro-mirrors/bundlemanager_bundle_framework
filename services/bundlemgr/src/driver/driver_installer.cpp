@@ -15,10 +15,27 @@
 
 #include "driver_installer.h"
 
+#include <dlfcn.h>
+
+#include <mutex>
+
 #include "base_bundle_installer.h"
+#include "bundle_install_checker.h"
 #include "installd_client.h"
 #include "ipc/extract_param.h"
 #include "parameters.h"
+#include "appexecfwk_errors.h"
+
+extern "C" {
+typedef struct PrintDriverInfo {
+    const char *bundleName;
+    const char *appIdentifier;
+    const char *versionName;
+    uint32_t versionCode;
+    const char *const *permissions;
+    uint32_t permissionCount;
+} PrintDriverInfo;
+}
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -34,7 +51,79 @@ constexpr const char* TEMP_PREFIX = "temp_";
 constexpr const char* PARAM_EXTERNAL_DRIVER_INSTALL_ENABLE =
     "const.enterprise.external_device.post_install.driver.enable";
 constexpr const size_t MAX_FILE_NAME_LENGTH = 256;
+constexpr const char* PRINT_DRIVER_CHECK_SO_PATH = "/system/lib64/platformsdk/libprint_driver_install_check.z.so";
+constexpr const char* SYMBOL_PRINT_DRIVER_CHECK = "IsInstallAllowedByPrint";
+
+// Result values from print side: >= 0 means allowed (0: allow by acl, 1: allow by policy), < 0 means denied.
+using PrintDriverCheckFunc = int32_t (*)(const PrintDriverInfo *);
+
+void *OpenPrintDriverCheckHandle()
+{
+    void *handle = dlopen(PRINT_DRIVER_CHECK_SO_PATH, RTLD_NOW | RTLD_LOCAL);
+    if (handle == nullptr) {
+        APP_LOGE("dlopen %{public}s failed: %{public}s", PRINT_DRIVER_CHECK_SO_PATH, dlerror());
+        return nullptr;
+    }
+    return handle;
+}
+
+PrintDriverCheckFunc LoadPrintDriverCheckFunc(void *handle)
+{
+    if (handle == nullptr) {
+        return nullptr;
+    }
+    auto func = reinterpret_cast<PrintDriverCheckFunc>(dlsym(handle, SYMBOL_PRINT_DRIVER_CHECK));
+    if (func == nullptr) {
+        APP_LOGE("dlsym %{public}s failed: %{public}s", SYMBOL_PRINT_DRIVER_CHECK, dlerror());
+        return nullptr;
+    }
+    return func;
+}
 }  // namespace
+
+DriverInstaller::~DriverInstaller()
+{
+    if (printDriverCheckHandle_ != nullptr) {
+        dlclose(printDriverCheckHandle_);
+        printDriverCheckHandle_ = nullptr;
+    }
+}
+
+ErrCode DriverInstaller::CheckDriverInstallAllowedByPrint(const InnerBundleInfo &info) const
+{
+    if (printDriverCheckHandle_ == nullptr) {
+        printDriverCheckHandle_ = OpenPrintDriverCheckHandle();
+    }
+    auto checkFunc = LoadPrintDriverCheckFunc(printDriverCheckHandle_);
+    if (checkFunc == nullptr) {
+        APP_LOGW("print driver install check unavailable, bundle=%{public}s allowed by default",
+            info.GetBundleName().c_str());
+        return ERR_OK;
+    }
+
+    std::string bundleName = info.GetBundleName();
+    std::string versionName = info.GetVersionName();
+    std::string appIdentifier = info.GetAppIdentifier();
+    uint32_t versionCode = info.GetVersionCode();
+    std::vector<RequestPermission> requestPermissions = info.GetAllRequestPermissions();
+    std::vector<const char *> permissionPtrs;
+    permissionPtrs.reserve(requestPermissions.size());
+    for (const auto &permission : requestPermissions) {
+        permissionPtrs.emplace_back(permission.name.c_str());
+    }
+
+    PrintDriverInfo driverInfo = {
+        bundleName.c_str(), appIdentifier.c_str(), versionName.c_str(), versionCode, permissionPtrs.data(),
+        static_cast<uint32_t>(permissionPtrs.size())
+    };
+    int32_t result = checkFunc(&driverInfo);
+    if (result < 0) {
+        APP_LOGE("driver install check by print failed, bundle=%{public}s, result=%{public}d",
+            bundleName.c_str(), result);
+        return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
+    }
+    return ERR_OK;
+}
 
 ErrCode DriverInstaller::CopyAllDriverFile(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
     const InnerBundleInfo &oldInfo) const
@@ -82,6 +171,11 @@ ErrCode DriverInstaller::CopyDriverSoFile(const InnerBundleInfo &info, const std
     if (libsDirMap.empty() && rawfileDirMap.empty()) {
         APP_LOGD("no driver so file needs to be cpoied");
         return ERR_OK;
+    }
+
+    if (IsPrintOrScanDriver(info)) {
+        ErrCode checkResult = CheckDriverInstallAllowedByPrint(info);
+        CHECK_RESULT(checkResult, "driver install check by print failed due to error %{public}d");
     }
 
     if (!libsDirMap.empty()) {

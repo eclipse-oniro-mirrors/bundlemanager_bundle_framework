@@ -60,6 +60,13 @@ struct InstallCheckParam {
     bool isLargeInstall = false;
 };
 
+/**
+ * @brief Check whether a bundle is a print or scan driver application.
+ * @param bundleInfo Indicates the bundle info.
+ * @return Returns true if the bundle has a DRIVER extension ability with cups/sane metadata.
+ */
+bool IsPrintOrScanDriver(const InnerBundleInfo &bundleInfo);
+
 class BundleInstallChecker {
 public:
     bool CheckAndParseInstalledHaps(const std::vector<std::string> &realPaths, bool isPreInstallApp,

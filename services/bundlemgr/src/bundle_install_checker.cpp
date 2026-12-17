@@ -1785,6 +1785,25 @@ bool CheckDriverAttribute(const InnerBundleInfo &bundleInfo)
     return true;
 }
 
+bool IsPrintOrScanDriver(const InnerBundleInfo &bundleInfo)
+{
+    const std::vector<std::string> PRINT_AND_SCAN_DRIVER_PROPERTIES = {
+        "cupsFilter", "cupsBackend", "cupsPpd", "saneConfig", "saneBackend"
+    };
+    for (const auto &extensionInfo : bundleInfo.GetInnerExtensionInfos()) {
+        if (extensionInfo.second.type != ExtensionAbilityType::DRIVER) {
+            continue;
+        }
+        for (const auto &meta : extensionInfo.second.metadata) {
+            if (std::find(PRINT_AND_SCAN_DRIVER_PROPERTIES.cbegin(), PRINT_AND_SCAN_DRIVER_PROPERTIES.cend(),
+                meta.name) != PRINT_AND_SCAN_DRIVER_PROPERTIES.cend()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool BundleInstallChecker::CheckSaneDriverIsolation(const Security::Verify::HapVerifyResult &hapVerifyResult,
     const int32_t userId, const std::unordered_map<std::string, InnerBundleInfo> &newInfos)
 {
