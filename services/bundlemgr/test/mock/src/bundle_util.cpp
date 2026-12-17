@@ -184,7 +184,7 @@ std::string BundleUtil::CreateSharedBundleTempDir(uint32_t installerId, uint32_t
     return "";
 }
 
-int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset)
+int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset, bool exclusive)
 {
     return 0;
 }
@@ -564,7 +564,7 @@ std::string BundleUtil::CreateSharedBundleTempDir(uint32_t installerId, uint32_t
     return "";
 }
 
-int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset)
+int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset, bool exclusive)
 {
     return 0;
 }

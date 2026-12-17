@@ -1588,6 +1588,48 @@ HWTEST_F(BundleUtilTest, IsFileNameValid_1100, TestSize.Level2)
 }
 
 /**
+ * @tc.number: CreateFileDescriptor_Exclusive_0100
+ * @tc.name: test exclusive file creation.
+ * @tc.desc: verify existing files and symbolic links are rejected in exclusive mode.
+ */
+HWTEST_F(BundleUtilTest, CreateFileDescriptor_Exclusive_0100, TestSize.Level2)
+{
+    char dir[] = "/data/local/tmp/bms_bundle_util_fd_XXXXXX";
+    ASSERT_NE(mkdtemp(dir), nullptr);
+    const std::string filePath = std::string(dir) + "/output.so";
+    const std::string linkPath = std::string(dir) + "/link.so";
+    std::vector<int32_t> fds;
+    ScopeGuard cleanup([&] {
+        BundleUtil::CloseFileDescriptor(fds);
+        unlink(linkPath.c_str());
+        unlink(filePath.c_str());
+        rmdir(dir);
+    });
+
+    int32_t fd = BundleUtil::CreateFileDescriptor(filePath, 0, true);
+    ASSERT_GE(fd, 0);
+    fds.push_back(fd);
+    const std::string content = "original";
+    ASSERT_EQ(write(fd, content.data(), content.size()), static_cast<ssize_t>(content.size()));
+    BundleUtil::CloseFileDescriptor(fds);
+
+    fd = BundleUtil::CreateFileDescriptor(filePath, 0, true);
+    fds.push_back(fd);
+    EXPECT_LT(fd, 0);
+    ASSERT_EQ(symlink(filePath.c_str(), linkPath.c_str()), 0);
+    fd = BundleUtil::CreateFileDescriptor(linkPath, 0, true);
+    fds.push_back(fd);
+    EXPECT_LT(fd, 0);
+
+    fd = BundleUtil::CreateFileDescriptor(filePath, 0);
+    ASSERT_GE(fd, 0);
+    fds.push_back(fd);
+    std::string buffer(content.size(), '\0');
+    ASSERT_EQ(read(fd, buffer.data(), buffer.size()), static_cast<ssize_t>(buffer.size()));
+    EXPECT_EQ(buffer, content);
+}
+
+/**
  * @tc.number: CloseFileDescriptor_0100
  * @tc.name: test the CloseFileDescriptor.
  * @tc.desc: test CloseFileDescriptor closes fd 0 and positive fds, skips negative ones and clears the vector.
