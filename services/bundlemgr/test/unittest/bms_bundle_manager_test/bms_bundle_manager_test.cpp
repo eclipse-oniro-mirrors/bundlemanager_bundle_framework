@@ -3513,7 +3513,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0102, Function | MediumTest |
 /**
  * @tc.number: BundleBackupService_0300
  * @tc.name: test OnExtension restore with shortcut and cert elements
- * @tc.desc: 1.shortcut + wrapped cert + unknown element: the shortcut is restored, ERR_OK
+ * @tc.desc: 1.shortcut + invalid cert element + unknown element: the shortcut is restored, ERR_OK
  */
 HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest | Level1)
 {
@@ -3522,8 +3522,7 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
     ofs << "[{\"BUNDLE_NAME\":\"com.example.restore.test\",\"SHORTCUT_ID\":\"id1\"," <<
         "\"USER_ID\":100,\"APP_INDEX\":0," <<
         "\"SHORTCUT_INFO\":{\"bundleName\":\"com.example.restore.test\",\"id\":\"id1\"}}," <<
-        "{\"enterpriseResignCerts\":{\"userId\":100,\"certificateAlias\":\"a.cer\"," <<
-        "\"certificateContent\":\"QUJD\"}}," <<
+        "{\"enterpriseResignCerts\":\"not-an-object\"}," <<
         "{\"unknownElement\":\"forward-compat-drop\"}]";
     ofs.close();
     int32_t fd = open(tmpFile.c_str(), O_RDONLY);
