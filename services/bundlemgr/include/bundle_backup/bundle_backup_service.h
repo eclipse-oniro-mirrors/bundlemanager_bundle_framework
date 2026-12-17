@@ -34,6 +34,12 @@ public:
     ErrCode OnRestore(nlohmann::json &jsonObject);
 
 private:
+    // Restore a backup in the v2 object format. Do not modify this function any more.
+    ErrCode RestoreV2Object(nlohmann::json &jsonObject);
+    // Restore a backup in the array format: shortcut elements plus wrapped cert elements.
+    ErrCode RestoreBackupArray(nlohmann::json &jsonArray);
+    // Pick the cert elements out of a backup array and return the inner cert objects.
+    nlohmann::json FilterEnterpriseCertsJson(const nlohmann::json &jsonArray) const;
     // Cert segment of OnRestore: structure check, enterprise-device gate, cert
     // lock and current-user scoped restore.
     ErrCode RestoreEnterpriseCerts(const nlohmann::json &certs);

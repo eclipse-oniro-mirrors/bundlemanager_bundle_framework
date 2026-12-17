@@ -39,18 +39,17 @@ BundleBackupService::~BundleBackupService() {}
 
 ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
 {
+    // The backup file is a JSON array: the shortcut elements first, then one
+    // {"enterpriseResignCerts": {...}} element per cert.
     // Segments run independently under one snapshot; the first failure in
     // shortcut -> cert order is returned as-is (the caller only checks OK/fail).
     // On non-ERR_OK the caller writes no file and returns no fd, so no partial backup.
     ErrCode shortcutRet = ERR_OK;
-    jsonObject = nlohmann::json::object();
-    jsonObject[ServiceConstants::BACKUP_VERSION_KEY] = ServiceConstants::BACKUP_FORMAT_VERSION;
-    nlohmann::json shortcuts = nlohmann::json::array();
-    if (!shortcutStorage_->GetAllTableDataToJson(shortcuts)) {
+    jsonObject = nlohmann::json::array();
+    if (!shortcutStorage_->GetAllTableDataToJson(jsonObject)) {
         APP_LOGE("Failed to get shortcuts from storage");
         shortcutRet = ERR_APPEXECFWK_DB_GET_DATA_ERROR;
     }
-    jsonObject[ServiceConstants::BACKUP_SHORTCUTS_KEY] = shortcuts;
     // Mutual exclusion with EDM Add/Delete APIs (enterpriseCertMutex_) for an atomic snapshot.
     auto installer = DelayedSingleton<BundleMgrService>::GetInstance()->GetBundleInstaller();
     std::unique_lock<std::shared_mutex> certLock;
@@ -77,7 +76,12 @@ ErrCode BundleBackupService::OnBackup(nlohmann::json &jsonObject)
     if (certRet != ERR_OK) {
         APP_LOGE("Backup enterprise resign certs failed, err is %{public}d", certRet);
     }
-    jsonObject[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = certs;
+    // One element per cert, wrapped in the segment key.
+    for (const auto &cert : certs) {
+        nlohmann::json element = nlohmann::json::object();
+        element[ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY] = cert;
+        jsonObject.push_back(element);
+    }
     ErrCode backupRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
     APP_LOGI("OnBackup finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
         shortcutRet, certRet, backupRet);
@@ -90,14 +94,51 @@ ErrCode BundleBackupService::OnRestore(nlohmann::json &jsonObject)
         return ERR_APPEXECFWK_NULL_PTR;
     }
     if (jsonObject.is_array()) {
-        // legacy v1 format: shortcuts only
-        dataMgr_->FilterShortcutJson(jsonObject);
-        if (!shortcutStorage_->UpdateAllShortcuts(jsonObject)) {
-            APP_LOGE("Failed to clear shortcut table");
-            return ERR_APPEXECFWK_DB_UPDATE_ERROR;
-        }
-        return ERR_OK;
+        return RestoreBackupArray(jsonObject);
     }
+    return RestoreV2Object(jsonObject);
+}
+
+ErrCode BundleBackupService::RestoreBackupArray(nlohmann::json &jsonArray)
+{
+    // Pick the cert elements out first: FilterShortcutJson erases every element that is
+    // not a shortcut element.
+    nlohmann::json certs = FilterEnterpriseCertsJson(jsonArray);
+    dataMgr_->FilterShortcutJson(jsonArray);
+    ErrCode shortcutRet = ERR_OK;
+    if (!shortcutStorage_->UpdateAllShortcuts(jsonArray)) {
+        APP_LOGE("Failed to clear shortcut table");
+        shortcutRet = ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    // Segment-independent restore: a shortcut failure does not block the cert segment
+    // (certs are a hard dependency of enterprise app install). The first failure in
+    // shortcut -> cert order is returned as-is; the caller only checks OK/fail.
+    ErrCode certRet = certs.empty() ? ERR_OK : RestoreEnterpriseCerts(certs);
+    ErrCode restoreRet = shortcutRet != ERR_OK ? shortcutRet : certRet;
+    APP_LOGI("OnRestore finish, shortcut: %{public}d, cert: %{public}d, ret: %{public}d",
+        shortcutRet, certRet, restoreRet);
+    return restoreRet;
+}
+
+nlohmann::json BundleBackupService::FilterEnterpriseCertsJson(const nlohmann::json &jsonArray) const
+{
+    // Keep the elements that carry the segment key with an object as its value, in the
+    // same style as FilterShortcutJson, and return the inner cert objects.
+    nlohmann::json certs = nlohmann::json::array();
+    for (const auto &item : jsonArray) {
+        if (!item.is_object() || !item.contains(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY) ||
+            !item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY).is_object()) {
+            continue;
+        }
+        certs.push_back(item.at(ServiceConstants::BACKUP_ENTERPRISE_CERTS_KEY));
+    }
+    return certs;
+}
+
+ErrCode BundleBackupService::RestoreV2Object(nlohmann::json &jsonObject)
+{
+    // Restore a backup in the v2 object format ({"version", "shortcuts",
+    // "enterpriseResignCerts"}). Do not modify this function any more.
     if (!jsonObject.is_object() || !jsonObject.contains(ServiceConstants::BACKUP_VERSION_KEY) ||
         !jsonObject.at(ServiceConstants::BACKUP_VERSION_KEY).is_number_integer()) {
         APP_LOGE("Invalid backup json structure or unsupported version");
