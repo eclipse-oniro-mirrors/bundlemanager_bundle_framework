@@ -101,8 +101,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         certElement["enterpriseResignCerts"] = cert;
         backupArray.push_back(certElement);
     }
-    backupArray.push_back(
-        nlohmann::json {{"unknownElement", fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH)}});
+    backupArray.push_back(nlohmann::json {{"unknownElement", fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH)}});
     backupService->OnRestore(backupArray);
 
     // Test OnRestore with empty JSON object.

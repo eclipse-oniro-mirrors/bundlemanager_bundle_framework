@@ -3519,13 +3519,12 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0300, Function | MediumTest |
 {
     const std::string tmpFile = "/data/local/tmp/bms_backup_array_test.conf";
     std::ofstream ofs(tmpFile, std::ios::trunc);
-    ofs << "["
-        << "{\"BUNDLE_NAME\":\"com.example.restore.test\",\"SHORTCUT_ID\":\"id1\","
-        << "\"USER_ID\":100,\"APP_INDEX\":0,"
-        << "\"SHORTCUT_INFO\":{\"bundleName\":\"com.example.restore.test\",\"id\":\"id1\"}},"
-        << "{\"enterpriseResignCerts\":{\"userId\":100,\"certificateAlias\":\"a.cer\","
-        << "\"certificateContent\":\"QUJD\"}},"
-        << "{\"unknownElement\":\"forward-compat-drop\"}]";
+    ofs << "[{\"BUNDLE_NAME\":\"com.example.restore.test\",\"SHORTCUT_ID\":\"id1\"," <<
+        "\"USER_ID\":100,\"APP_INDEX\":0," <<
+        "\"SHORTCUT_INFO\":{\"bundleName\":\"com.example.restore.test\",\"id\":\"id1\"}}," <<
+        "{\"enterpriseResignCerts\":{\"userId\":100,\"certificateAlias\":\"a.cer\"," <<
+        "\"certificateContent\":\"QUJD\"}}," <<
+        "{\"unknownElement\":\"forward-compat-drop\"}]";
     ofs.close();
     int32_t fd = open(tmpFile.c_str(), O_RDONLY);
     ASSERT_GE(fd, 0);
