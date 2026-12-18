@@ -210,7 +210,7 @@ const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrService::GetConnectAbili
     return nullptr;
 }
 
-const std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistributedManager() const
+std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistributedManager()
 {
     return nullptr;
 }

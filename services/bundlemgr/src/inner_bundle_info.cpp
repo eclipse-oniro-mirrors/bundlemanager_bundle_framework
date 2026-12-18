@@ -78,8 +78,6 @@ constexpr const char* MODULE_REQ_CAPABILITIES = "reqCapabilities";
 constexpr const char* MODULE_DATA_DIR = "moduleDataDir";
 constexpr const char* MODULE_RES_PATH = "moduleResPath";
 constexpr const char* MODULE_HAP_PATH = "hapPath";
-constexpr const char* MODULE_ABILITY_KEYS = "abilityKeys";
-constexpr const char* MODULE_SKILL_KEYS = "skillKeys";
 constexpr const char* MODULE_FORMS = "formInfos";
 constexpr const char* MODULE_SHORTCUT = "shortcutInfos";
 constexpr const char* MODULE_COMMON_EVENT = "commonEvents";
@@ -108,8 +106,6 @@ constexpr const char* MODULE_SYSTEM_THEME = "systemTheme";
 constexpr const char* MODULE_META_DATA = "metadata";
 constexpr const char* MODULE_REQUEST_PERMISSIONS = "requestPermissions";
 constexpr const char* MODULE_DEFINE_PERMISSIONS = "definePermissions";
-constexpr const char* MODULE_EXTENSION_KEYS = "extensionKeys";
-constexpr const char* MODULE_EXTENSION_SKILL_KEYS = "extensionSkillKeys";
 constexpr const char* MODULE_IS_MODULE_JSON = "isModuleJson";
 constexpr const char* MODULE_IS_STAGE_BASED_MODEL = "isStageBasedModel";
 constexpr const char* BUNDLE_IS_NEW_VERSION = "isNewVersion";
@@ -672,8 +668,6 @@ void to_json(nlohmann::json &jsonObject, const InnerModuleInfo &info)
         {MODULE_IS_REMOVABLESET, info.isRemovableSet},
         {MODULE_UPGRADE_FLAG, info.upgradeFlag},
         {MODULE_REQ_CAPABILITIES, info.reqCapabilities},
-        {MODULE_ABILITY_KEYS, info.abilityKeys},
-        {MODULE_SKILL_KEYS, info.skillKeys},
         {MODULE_MAIN_ABILITY, info.mainAbility},
         {MODULE_ENTRY_ABILITY_KEY, info.entryAbilityKey},
         {MODULE_SRC_PATH, info.srcPath},
@@ -695,8 +689,6 @@ void to_json(nlohmann::json &jsonObject, const InnerModuleInfo &info)
         // moduleName left empty to match the legacy on-disk format
         {MODULE_REQUEST_PERMISSIONS, ToRequestPermissions(info.bundlePermissions)},
         {MODULE_DEFINE_PERMISSIONS, info.definePermissions},
-        {MODULE_EXTENSION_KEYS, info.extensionKeys},
-        {MODULE_EXTENSION_SKILL_KEYS, info.extensionSkillKeys},
         {MODULE_IS_MODULE_JSON, info.isModuleJson},
         {MODULE_IS_STAGE_BASED_MODEL, info.isStageBasedModel},
         {MODULE_DEPENDENCIES, info.dependencies},
@@ -994,22 +986,6 @@ void from_json(const nlohmann::json &jsonObject, InnerModuleInfo &info)
         false,
         parseResult,
         ArrayType::STRING);
-    GetValueIfFindKey<std::vector<std::string>>(jsonObject,
-        jsonObjectEnd,
-        MODULE_ABILITY_KEYS,
-        info.abilityKeys,
-        JsonType::ARRAY,
-        false,
-        parseResult,
-        ArrayType::STRING);
-    GetValueIfFindKey<std::vector<std::string>>(jsonObject,
-        jsonObjectEnd,
-        MODULE_SKILL_KEYS,
-        info.skillKeys,
-        JsonType::ARRAY,
-        false,
-        parseResult,
-        ArrayType::STRING);
     BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
         jsonObjectEnd,
         MODULE_PROCESS,
@@ -1131,22 +1107,6 @@ void from_json(const nlohmann::json &jsonObject, InnerModuleInfo &info)
         false,
         parseResult,
         ArrayType::OBJECT);
-    GetValueIfFindKey<std::vector<std::string>>(jsonObject,
-        jsonObjectEnd,
-        MODULE_EXTENSION_KEYS,
-        info.extensionKeys,
-        JsonType::ARRAY,
-        false,
-        parseResult,
-        ArrayType::STRING);
-    GetValueIfFindKey<std::vector<std::string>>(jsonObject,
-        jsonObjectEnd,
-        MODULE_EXTENSION_SKILL_KEYS,
-        info.extensionSkillKeys,
-        JsonType::ARRAY,
-        false,
-        parseResult,
-        ArrayType::STRING);
     BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
         jsonObjectEnd,
         MODULE_IS_MODULE_JSON,
@@ -3156,8 +3116,9 @@ void InnerBundleInfo::RemoveModuleInfo(const std::string &modulePackage)
         return;
     }
 
-    auto oldModuleInfo = it->second;
-    if (oldModuleInfo.isEntry) {
+    const bool isEntry = it->second.isEntry;
+    const std::string moduleName = it->second.moduleName.empty() ? modulePackage : it->second.moduleName;
+    if (isEntry) {
         baseBundleInfo_->mainEntry.clear();
         baseBundleInfo_->entryModuleName.clear();
     }
@@ -3180,25 +3141,26 @@ void InnerBundleInfo::RemoveModuleInfo(const std::string &modulePackage)
         }
     }
 
-    // delete old abilityInfos
-    for (auto abilityKey : oldModuleInfo.abilityKeys) {
-        auto abilityItem = baseAbilityInfos_.find(abilityKey);
-        if (abilityItem == baseAbilityInfos_.end()) {
+    // Delete abilities and associated forms in the current module.
+    for (auto iter = baseAbilityInfos_.begin(); iter != baseAbilityInfos_.end();) {
+        const auto& abilityInfo = iter->second;
+        const bool isNativeAppDetailAbility =
+            abilityInfo.isNativeAbility && abilityInfo.name == ServiceConstants::APP_DETAIL_ABILITY;
+        if (abilityInfo.package != modulePackage || isNativeAppDetailAbility) {
+            ++iter;
             continue;
         }
-
-        baseAbilityInfos_.erase(abilityItem);
-        formInfos_.erase(abilityKey);
+        formInfos_.erase(iter->first);
+        iter = baseAbilityInfos_.erase(iter);
     }
 
-    // delete old extensionInfos
-    for (auto extensionKey : oldModuleInfo.extensionKeys) {
-        auto extensionItem = baseExtensionInfos_.find(extensionKey);
-        if (extensionItem == baseExtensionInfos_.end()) {
+    // Delete extensions in the current module.
+    for (auto iter = baseExtensionInfos_.begin(); iter != baseExtensionInfos_.end();) {
+        if (iter->second.moduleName != moduleName) {
+            ++iter;
             continue;
         }
-
-        baseExtensionInfos_.erase(extensionItem);
+        iter = baseExtensionInfos_.erase(iter);
     }
 
     // update application debug

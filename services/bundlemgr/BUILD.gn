@@ -247,6 +247,10 @@ group("bms_target") {
     ":libbms_exception_wrapper",
     "spm_module_parser:spm_module_parser",
   ]
+
+  if (bundle_framework_free_install && bms_device_info_manager_part_enabled) {
+    deps += [ ":libbms_device_profile_wrapper" ]
+  }
 }
 
 ohos_shared_library("libbms_exception_wrapper") {
@@ -301,6 +305,50 @@ ohos_shared_library("libbms_exception_wrapper") {
 
   subsystem_name = "bundlemanager"
   part_name = "bundle_framework"
+}
+
+if (bundle_framework_free_install && bms_device_info_manager_part_enabled) {
+  ohos_shared_library("libbms_device_profile_wrapper") {
+    branch_protector_ret = "pac_ret"
+
+    sanitize = {
+      boundary_sanitize = true
+      cfi = true
+      cfi_cross_dso = true
+      debug = false
+      integer_overflow = true
+      ubsan = true
+    }
+
+    sources = [ "src/distributed_manager/device_profile_wrapper.cpp" ]
+
+    cflags = [
+      "-fvisibility=hidden",
+      "-fdata-sections",
+      "-ffunction-sections",
+      "-Os",
+      "-fstack-protector-strong",
+    ]
+
+    cflags_cc = [
+      "-fvisibility-inlines-hidden",
+    ]
+
+    ldflags = [ "-Wl,--gc-sections" ]
+
+    version_script = "libbms_device_profile_wrapper.map"
+
+    external_deps = [
+      "device_info_manager:distributed_device_profile_common",
+      "device_info_manager:distributed_device_profile_sdk",
+      "hilog:libhilog",
+      "ipc:ipc_core",
+      "samgr:samgr_proxy",
+    ]
+
+    subsystem_name = "bundlemanager"
+    part_name = "bundle_framework"
+  }
 }
 
 ohos_shared_library("libbms") {
@@ -585,10 +633,6 @@ ohos_shared_library("libbms") {
   }
 
   if (bms_device_info_manager_part_enabled) {
-    external_deps += [
-      "device_info_manager:distributed_device_profile_common",
-      "device_info_manager:distributed_device_profile_sdk",
-    ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
   }
 

@@ -15,6 +15,21 @@
 
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
 #include "distributed_device_profile_client.h"
+
+#ifdef BMS_DEVICE_INFO_MANAGER_ENABLE
+#include <cstring>
+
+extern "C" void* __real_dlopen(const char* file, int mode);
+
+extern "C" void* __wrap_dlopen(const char* file, int mode)
+{
+    if (file != nullptr && std::strcmp(file, "libbms_device_profile_wrapper.z.so") == 0) {
+        // Return the main executable handle so dlsym can find the wrapper linked into the test.
+        return __real_dlopen(nullptr, mode);
+    }
+    return __real_dlopen(file, mode);
+}
+#endif
 #endif
 
 namespace OHOS {

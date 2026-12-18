@@ -15,14 +15,14 @@
 
 #include "bundle_distributed_manager.h"
 
+#ifdef BMS_DEVICE_INFO_MANAGER_ENABLE
+#include <dlfcn.h>
+#endif
+
 #include "bundle_manager_callback.h"
 #include "bundle_memory_guard.h"
 #include "bundle_mgr_service.h"
 #include "syscap_interface.h"
-
-#ifdef BMS_DEVICE_INFO_MANAGER_ENABLE
-#include "distributed_device_profile_client.h"
-#endif // BMS_DEVICE_INFO_MANAGER_ENABLE
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -36,6 +36,44 @@ const std::u16string SERVICE_CENTER_TOKEN = u"abilitydispatcherhm.openapi.hapins
 // syscap
 constexpr const char* CHARACTER_OS_SYSCAP = "ossyscap";
 constexpr const char* CHARACTER_PRIVATE_SYSCAP = "privatesyscap";
+#ifdef BMS_DEVICE_INFO_MANAGER_ENABLE
+constexpr const char* DEVICE_PROFILE_WRAPPER_LIB = "libbms_device_profile_wrapper.z.so";
+constexpr const char* GET_DEVICE_PROFILE_OS_SYSCAP_FUNC = "BmsGetDeviceProfileOsSysCap";
+using GetOsSysCapFunc = int32_t (*)(const std::string&, std::string&);
+
+GetOsSysCapFunc GetDeviceProfileFunc()
+{
+    static std::mutex mutex;
+    static void* handle = nullptr;
+    static GetOsSysCapFunc getOsSysCapFunc = nullptr;
+
+    std::lock_guard<std::mutex> lock(mutex);
+    if (handle != nullptr && getOsSysCapFunc != nullptr) {
+        return getOsSysCapFunc;
+    }
+
+    void* newHandle = dlopen(DEVICE_PROFILE_WRAPPER_LIB, RTLD_NOW | RTLD_LOCAL);
+    if (newHandle == nullptr) {
+        APP_LOGE_NOFUNC("Failed to load %{public}s: %{public}s", DEVICE_PROFILE_WRAPPER_LIB, dlerror());
+        return nullptr;
+    }
+
+    (void)dlerror();
+    auto newFunc = reinterpret_cast<GetOsSysCapFunc>(dlsym(newHandle, GET_DEVICE_PROFILE_OS_SYSCAP_FUNC));
+    const char* error = dlerror();
+    if (error != nullptr || newFunc == nullptr) {
+        APP_LOGE_NOFUNC("Failed to get symbol %{public}s: %{public}s",
+            GET_DEVICE_PROFILE_OS_SYSCAP_FUNC, error == nullptr ? "unknown error" : error);
+        dlclose(newHandle);
+        return nullptr;
+    }
+
+    handle = newHandle;
+    getOsSysCapFunc = newFunc;
+    APP_LOGI_NOFUNC("Loaded %{public}s", DEVICE_PROFILE_WRAPPER_LIB);
+    return getOsSysCapFunc;
+}
+#endif
 }
 
 BundleDistributedManager::BundleDistributedManager()
@@ -69,14 +107,16 @@ bool BundleDistributedManager::ConvertTargetAbilityInfo(const Want &want, Target
 int32_t BundleDistributedManager::ComparePcIdString(const Want &want, const RpcIdResult &rpcIdResult)
 {
 #ifdef BMS_DEVICE_INFO_MANAGER_ENABLE
-    DistributedDeviceProfile::DeviceProfile profile;
-    int32_t result = DistributedDeviceProfile::DistributedDeviceProfileClient::GetInstance().GetDeviceProfile(
-        want.GetElement().GetDeviceID(), profile);
+    std::string jsonData;
+    auto getOsSysCapFunc = GetDeviceProfileFunc();
+    if (getOsSysCapFunc == nullptr) {
+        return ErrorCode::GET_DEVICE_PROFILE_FAILED;
+    }
+    int32_t result = getOsSysCapFunc(want.GetElement().GetDeviceID(), jsonData);
     if (result != 0) {
         APP_LOGE("GetDeviceProfile failed %{public}d", result);
         return ErrorCode::GET_DEVICE_PROFILE_FAILED;
     }
-    std::string jsonData = profile.GetOsSysCap();
     APP_LOGI("CharacteristicProfileJson:%{public}s", jsonData.c_str());
     nlohmann::json jsonObject = nlohmann::json::parse(jsonData, nullptr, false, true);
     if (jsonObject.is_discarded()) {

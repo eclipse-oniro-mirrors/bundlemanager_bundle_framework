@@ -159,13 +159,9 @@ struct InnerModuleInfo {
     // key:userId
     // value:isRemovable true or flase
     std::vector<std::string> reqCapabilities;
-    std::vector<std::string> abilityKeys;
-    std::vector<std::string> skillKeys;
     std::vector<std::string> deviceTypes;
     std::map<std::string, std::vector<std::string>> requiredDeviceFeatures;
     std::vector<std::string> librarySupportDirectory;
-    std::vector<std::string> extensionKeys;
-    std::vector<std::string> extensionSkillKeys;
     std::vector<std::string> nativeLibraryFileNames;
     std::vector<std::string> querySchemes;
     std::vector<std::string> preloads;

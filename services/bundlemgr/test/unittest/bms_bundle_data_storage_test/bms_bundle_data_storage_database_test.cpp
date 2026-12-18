@@ -3033,9 +3033,9 @@ HWTEST_F(BmsBundleDataStorageDatabaseTest, InnerBundleInfo_0700, Function | Smal
     CommonEventInfo commonEvent2;
     InnerExtensionInfo innerExtensionInfo;
     innerExtensionInfo.name = TEST_KEY;
+    innerExtensionInfo.moduleName = WRONG_MODULEPACKAGE;
     std::vector<Skill> skill;
-    innerModuleInfo.extensionKeys.emplace_back(TEST_KEY1);
-    innerModuleInfo.extensionSkillKeys.emplace_back(TEST_KEY2);
+    innerModuleInfo.moduleName = WRONG_MODULEPACKAGE;
     info.InsertExtensionInfo(TEST_KEY1, innerExtensionInfo);
     innerExtensionInfo.skills = skill;
     info.InsertExtensionInfo(TEST_KEY2, innerExtensionInfo);
@@ -7635,10 +7635,10 @@ HWTEST_F(BmsBundleDataStorageDatabaseTest, SkillsDedup_RemoveModule_0100, Functi
     InnerBundleInfo info;
     InnerModuleInfo moduleInfo;
     moduleInfo.modulePackage = TEST_PACK_AGE;
-    moduleInfo.abilityKeys.push_back(TEST_KEY);
     info.innerModuleInfos_.try_emplace(TEST_PACK_AGE, moduleInfo);
 
     InnerAbilityInfo abilityInfo;
+    abilityInfo.package = TEST_PACK_AGE;
     Skill skill;
     skill.actions = {"test.action"};
     abilityInfo.skills.push_back(skill);
@@ -7661,10 +7661,11 @@ HWTEST_F(BmsBundleDataStorageDatabaseTest, SkillsDedup_RemoveModule_0200, Functi
     InnerBundleInfo info;
     InnerModuleInfo moduleInfo;
     moduleInfo.modulePackage = TEST_PACK_AGE;
-    moduleInfo.extensionKeys.push_back(TEST_KEY);
+    moduleInfo.moduleName = TEST_PACK_AGE;
     info.innerModuleInfos_.try_emplace(TEST_PACK_AGE, moduleInfo);
 
     InnerExtensionInfo extInfo;
+    extInfo.moduleName = TEST_PACK_AGE;
     Skill skill;
     skill.actions = {"ext.action"};
     extInfo.skills.push_back(skill);
