@@ -3588,7 +3588,6 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0301, Function | MediumTest |
     EXPECT_EQ(replay.at(0).at("BUNDLE_NAME").get<std::string>(), "com.example.route.test");
 }
 
-#ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
 /**
  * @tc.number: BundleBackupService_0201
  * @tc.name: test restore of a v2 object backup without the defaultApps key
@@ -3610,7 +3609,6 @@ HWTEST_F(BmsBundleManagerTest, BundleBackupService_0201, Function | MediumTest |
     EXPECT_EQ(ret, ERR_OK);
     (void)remove(tmpFile.c_str());
 }
-#endif
 
 /**
  * @tc.number: GetApplicationLabelInfo_0003

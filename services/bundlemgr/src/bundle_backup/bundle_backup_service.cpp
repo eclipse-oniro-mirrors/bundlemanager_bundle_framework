@@ -326,11 +326,11 @@ ErrCode BundleBackupService::RestoreDefaultApps(int32_t activeUserId, const nloh
         for (const auto &infoItem : item.at(ServiceConstants::BACKUP_DEFAULT_APP_INFOS_KEY).items()) {
             Element element;
             if (!DefaultAppData::ParseElement(infoItem.value(), element)) {
-                APP_LOGW("skip default app element for type %{public}s", infoItem.key().c_str());
+                APP_LOGW("skip default app element for type %{private}s", infoItem.key().c_str());
                 continue;
             }
             if (!DefaultAppMgr::VerifyElementFormat(element)) {
-                APP_LOGW("skip invalid default app element for type %{public}s", infoItem.key().c_str());
+                APP_LOGW("skip invalid default app element for type %{private}s", infoItem.key().c_str());
                 continue;
             }
             infos[infoItem.key()] = element;
