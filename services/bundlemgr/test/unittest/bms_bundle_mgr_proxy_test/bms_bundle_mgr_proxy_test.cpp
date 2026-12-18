@@ -3161,7 +3161,7 @@ public:
  */
 HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0100, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     for (int32_t i = 0; i < 3; i++) {
         host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
     }
@@ -3184,7 +3184,7 @@ HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0100, Function | Medi
  */
 HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0200, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
         host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
     }
@@ -3205,7 +3205,7 @@ HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0200, Function | Medi
  */
 HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0300, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     host->queryRet = false;
     BundleMgrProxy bundleMgrProxy(host->AsObject());
     Want want;
@@ -3222,7 +3222,7 @@ HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0300, Function | Medi
  */
 HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0100, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     SharedBundleInfo sharedInfo;
     sharedInfo.name = "com.example.share_roundtrip";
     host->mockSharedBundles.push_back(sharedInfo);
@@ -3241,7 +3241,7 @@ HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0100, Function |
  */
 HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0200, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     BundleMgrProxy bundleMgrProxy(host->AsObject());
     std::vector<SharedBundleInfo> sharedBundles;
     EXPECT_EQ(bundleMgrProxy.GetAllSharedBundleInfo(sharedBundles), ERR_OK);
@@ -3256,7 +3256,7 @@ HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0200, Function |
  */
 HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0300, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     host->sharedRet = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
     BundleMgrProxy bundleMgrProxy(host->AsObject());
     std::vector<SharedBundleInfo> sharedBundles;
@@ -3272,7 +3272,7 @@ HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0300, Function |
  */
 HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0100, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
         host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
         host->mockExtensionInfos.push_back(MakeExtensionAbilityInfo(i));
@@ -3301,7 +3301,7 @@ HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0100, Function | Med
  */
 HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0200, Function | MediumTest | Level1)
 {
-    sptr<MockVectorRoundTripHost> host = new MockVectorRoundTripHost();
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
     host->implicitRet = false;
     BundleMgrProxy bundleMgrProxy(host->AsObject());
     Want want;

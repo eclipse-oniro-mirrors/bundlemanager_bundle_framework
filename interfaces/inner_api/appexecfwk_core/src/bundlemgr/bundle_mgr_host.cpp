@@ -3655,11 +3655,12 @@ ErrCode BundleMgrHost::HandleVerifySystemApi(MessageParcel &data, MessageParcel 
 template<typename T>
 bool BundleMgrHost::WriteParcelableVector(std::vector<T> &parcelableVector, MessageParcel &reply)
 {
-    // Reuse the large-data channel to avoid the 200K default parcel capacity limit:
-    // data is serialized into a temporary parcel first, then written via WriteRawData
-    // (or via ashmem when the serialized size exceeds MAX_IPC_REWDATA_SIZE).
-    // Note: the source vector is released after serialization, so the caller must not
-    // access it once this function returns.
+    // WARNING: the source vector is swapped out (released) by the delegate before the
+    // reply is written, so it is empty after this call returns, both on success and
+    // on failure. Callers must not read or retry with the vector afterwards. Keep the
+    // large-data channel to avoid the 200K default parcel capacity limit: data is
+    // serialized into a temporary parcel first, then written via WriteRawData (or via
+    // ashmem when the serialized size exceeds MAX_IPC_REWDATA_SIZE).
     return WriteVectorToParcelIntelligent(parcelableVector, reply);
 }
 
