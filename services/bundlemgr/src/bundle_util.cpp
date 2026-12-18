@@ -43,6 +43,7 @@
 #include "inner_bundle_clone_common.h"
 #include "installd_client.h"
 #include "ipc_skeleton.h"
+#include "json_depth_check.h"
 #include "mime_type_mgr.h"
 #include "parameter.h"
 #include "parameters.h"
@@ -1752,6 +1753,11 @@ bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t ma
         }
     }
     return true;
+}
+
+bool BundleUtil::IsJsonNestedWithinDepth(const std::string &profile, uint32_t maxDepth)
+{
+    return IsJsonDepthAllowed(profile, maxDepth);
 }
 
 bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)

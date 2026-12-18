@@ -193,8 +193,24 @@ bool BundleParser::ReadFileIntoJson(const std::string &filePath, nlohmann::json 
     }
 
     in.seekg(0, std::ios::beg);
-    jsonBuf = nlohmann::json::parse(in, nullptr, false, true);
+    std::string content(static_cast<size_t>(size), '\0');
+    in.read(content.data(), size);
+    std::streamsize readSize = in.gcount();
     in.close();
+    if (readSize != static_cast<std::streamsize>(size)) {
+        APP_LOGE_NOFUNC("read file %{public}s incomplete, expect %{public}lld bytes, actual %{public}lld bytes",
+            filePath.c_str(), static_cast<long long>(size), static_cast<long long>(readSize));
+        return false;
+    }
+    // the recursive-descent parser recurses per nesting level, so deeply
+    // nested input would overflow the stack before any DOM-level check
+    // could run
+    if (!BundleUtil::IsJsonNestedWithinDepth(content)) {
+        APP_LOGE_NOFUNC("bad profile file %{public}s: nesting depth exceeds %{public}u",
+            filePath.c_str(), BundleUtil::JSON_MAX_NESTING_DEPTH);
+        return false;
+    }
+    jsonBuf = nlohmann::json::parse(content, nullptr, false, true);
     if (jsonBuf.is_discarded()) {
         APP_LOGE_NOFUNC("bad profile file %{public}s ", filePath.c_str());
         return false;

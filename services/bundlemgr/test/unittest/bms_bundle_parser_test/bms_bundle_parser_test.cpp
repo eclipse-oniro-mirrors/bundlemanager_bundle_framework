@@ -16,6 +16,7 @@
 #define private public
 #define protected public
 
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -5109,6 +5110,31 @@ HWTEST_F(BmsBundleParserTest, BundleParser_3300, Function | MediumTest | Level1)
 }
 
 /**
+ * @tc.number: BundleParser_3400
+ * @tc.name: Test ReadFileIntoJson with over-deep nesting
+ * @tc.desc: a profile file nesting far beyond the depth limit must be rejected
+ *           before nlohmann::json::parse() runs, otherwise the recursive-descent
+ *           parser would overflow the stack
+ */
+HWTEST_F(BmsBundleParserTest, BundleParser_3400, Function | MediumTest | Level1)
+{
+    // 100000 nesting levels in only 200KB: far under any profile size limit
+    constexpr size_t hostileDepth = 100000;
+    std::string hostile(hostileDepth, '[');
+    hostile.append(hostileDepth, ']');
+    const std::string filePath = "/data/local/tmp/bms_depth_gate_test.json";
+    std::ofstream outFile(filePath, std::ofstream::trunc);
+    ASSERT_TRUE(outFile.is_open());
+    outFile << hostile;
+    outFile.close();
+
+    BundleParser bundleParser;
+    nlohmann::json jsonBuf;
+    EXPECT_FALSE(bundleParser.ReadFileIntoJson(filePath, jsonBuf));
+    std::remove(filePath.c_str());
+}
+
+/**
  * @tc.number: BundleParser_1700
  * @tc.name: Test ParseNoDisablingList
  * @tc.desc: test the interface of BundleParser
@@ -7432,6 +7458,78 @@ HWTEST_F(BmsBundleParserTest, TestParse_8300, Function | SmallTest | Level1)
     ASSERT_NE(hapModule, std::nullopt);
     EXPECT_TRUE(hapModule->preloads.empty());
     EXPECT_TRUE(hapModule->resizeable);
+}
+
+/**
+ * @tc.name: TestParse_8400
+ * @tc.desc: 1. system running normally
+ *           2. module.json nests arrays far beyond the depth limit: the raw-text
+ *              depth gate must reject it before nlohmann::json::parse() runs,
+ *              otherwise the recursive-descent parser would overflow the stack
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleParserTest, TestParse_8400, Function | SmallTest | Level1)
+{
+    // 100000 nesting levels in only 200KB: far under any profile size limit
+    constexpr size_t hostileDepth = 100000;
+    std::string hostile(hostileDepth, '[');
+    hostile.append(hostileDepth, ']');
+
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << hostile;
+
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_BAD_PROFILE);
+}
+
+/**
+ * @tc.name: TestParse_8500
+ * @tc.desc: 1. system running normally
+ *           2. config.json nests objects far beyond the depth limit: the
+ *              raw-text depth gate must reject it before the parser recurses
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleParserTest, TestParse_8500, Function | SmallTest | Level1)
+{
+    constexpr size_t hostileDepth = 100000;
+    std::string hostile(hostileDepth, '{');
+    hostile.append(hostileDepth, '}');
+
+    BundleProfile bundleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << hostile;
+
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = bundleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_BAD_PROFILE);
+}
+
+/**
+ * @tc.name: TestParse_8600
+ * @tc.desc: 1. system running normally
+ *           2. pack.info nests arrays far beyond the depth limit: the raw-text
+ *              depth gate must reject it before the parser recurses
+ * @tc.type: FUNC
+ */
+HWTEST_F(BmsBundleParserTest, TestParse_8600, Function | SmallTest | Level1)
+{
+    constexpr size_t hostileDepth = 100000;
+    std::string hostile(hostileDepth, '[');
+    hostile.append(hostileDepth, ']');
+
+    BundleProfile bundleProfile;
+    BundlePackInfo bundlePackInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << hostile;
+
+    ErrCode result = bundleProfile.TransformTo(profileFileBuffer, bundlePackInfo);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARSE_BAD_PROFILE);
 }
 
 /**

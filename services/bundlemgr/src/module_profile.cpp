@@ -22,6 +22,7 @@
 
 #include "app_log_tag_wrapper.h"
 #include "bundle_file_util.h"
+#include "bundle_util.h"
 #include "parameter.h"
 #include "parameters.h"
 
@@ -3501,7 +3502,15 @@ ErrCode ModuleProfile::TransformTo(
     InnerBundleInfo &innerBundleInfo) const
 {
     APP_LOGD("transform module.json stream to InnerBundleInfo");
-    nlohmann::json jsonObject = nlohmann::json::parse(source.str(), nullptr, false, true);
+    // module.json is untrusted content from the installing package: the
+    // recursive-descent parser recurses per nesting level, so deeply nested
+    // input would overflow the stack before any DOM-level check could run
+    std::string profile = source.str();
+    if (!BundleUtil::IsJsonNestedWithinDepth(profile)) {
+        APP_LOGE("bad profile: nesting depth exceeds %{public}u", BundleUtil::JSON_MAX_NESTING_DEPTH);
+        return ERR_APPEXECFWK_PARSE_BAD_PROFILE;
+    }
+    nlohmann::json jsonObject = nlohmann::json::parse(profile, nullptr, false, true);
     if (jsonObject.is_discarded()) {
         APP_LOGE("bad profile");
         return ERR_APPEXECFWK_PARSE_BAD_PROFILE;
