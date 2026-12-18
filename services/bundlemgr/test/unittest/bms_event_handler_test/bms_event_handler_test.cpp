@@ -5266,6 +5266,16 @@ HWTEST_F(BmsEventHandlerTest, FallbackSessionEnterpriseSignUserId_0100, Function
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
     ASSERT_NE(dataMgr, nullptr);
     dataMgr->bundleInfos_.clear();
+    // The migration below reads every uninstall record and bmsdb.db persists
+    // across runs: a record leaked by an earlier run (e.g. a kept "100_2"
+    // entry from the CleanDirty tests) merges as a RESERVED_DATA entry whose
+    // fallback session runs after user 101 and overwrites the sign-check
+    // userId pinned below. Purge all uninstall records first.
+    std::map<std::string, UninstallBundleInfo> staleUninstallRecords;
+    dataMgr->GetAllUninstallBundleInfo(staleUninstallRecords);
+    for (const auto &stale : staleUninstallRecords) {
+        dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(stale.first);
+    }
     InnerBundleInfo info;
     info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
     info.SetUserId(TEST_U100);
@@ -5921,6 +5931,9 @@ HWTEST_F(BmsEventHandlerTest, CleanDirtyUninstallData_PartialCloneReinstalled_01
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
     ASSERT_NE(dataMgr, nullptr);
     dataMgr->bundleInfos_.clear();
+    // bmsdb.db persists across runs: purge the record left by an earlier run,
+    // otherwise UpdateUninstallBundleInfo merges into stale entries.
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(BUNDLE_NAME);
     InnerBundleInfo info;
     info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
     InnerBundleUserInfo userInfo;
@@ -5955,7 +5968,11 @@ HWTEST_F(BmsEventHandlerTest, CleanDirtyUninstallData_PartialCloneReinstalled_01
     EXPECT_FALSE(uninstAfter.userInfos.find("100_1") != uninstAfter.userInfos.end());
     EXPECT_TRUE(uninstAfter.userInfos.find("100_2") != uninstAfter.userInfos.end());
     dataMgr->bundleInfos_.clear();
-    dataMgr->DeleteUninstallBundleInfo(BUNDLE_NAME, 100);
+    // "100"/"100_1" were already consumed by CleanDirtyUninstallData, so the
+    // userId-keyed delete is a no-op and would leak the kept "100_2" entry
+    // into bmsdb.db (it persists across runs and pollutes later migration
+    // tests). Remove the whole record at the storage level instead.
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(BUNDLE_NAME);
 }
 
 /**
@@ -5968,6 +5985,11 @@ HWTEST_F(BmsEventHandlerTest, CleanDirtyUninstallData_ParseFailure_0100, Functio
     auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
     ASSERT_NE(dataMgr, nullptr);
     dataMgr->bundleInfos_.clear();
+    // bmsdb.db persists across runs: this test's own "invalid" key is not
+    // deletable through the userId-keyed API, so a leaked record from an
+    // earlier run makes UpdateUninstallBundleInfo fail with "has been saved".
+    // Purge it before writing.
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(BUNDLE_NAME);
     InnerBundleInfo info;
     info.baseApplicationInfo_->bundleName = BUNDLE_NAME;
     InnerBundleUserInfo userInfo;
@@ -5989,7 +6011,9 @@ HWTEST_F(BmsEventHandlerTest, CleanDirtyUninstallData_ParseFailure_0100, Functio
     EXPECT_TRUE(dataMgr->GetUninstallBundleInfo(BUNDLE_NAME, uninstAfter));
     EXPECT_TRUE(uninstAfter.userInfos.find("invalid") != uninstAfter.userInfos.end());
     dataMgr->bundleInfos_.clear();
-    dataMgr->DeleteUninstallBundleInfo(BUNDLE_NAME, 100);
+    // The "invalid" key cannot be erased by any userId-keyed delete, so remove
+    // the whole record at the storage level to keep the run idempotent.
+    dataMgr->uninstallDataMgr_->DeleteUninstallBundleInfo(BUNDLE_NAME);
 }
 
 /**
