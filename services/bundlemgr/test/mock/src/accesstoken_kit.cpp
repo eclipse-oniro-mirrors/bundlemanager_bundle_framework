@@ -109,6 +109,26 @@ int32_t g_spmCheckHapPermissionInfoLastMode = -100;
 // VerifyPermission): the granted-request permission list the session policy
 // serves; default empty = the session grants nothing.
 std::vector<std::string> g_spmCachePolicyReqPermissions;
+// Result knob for GetCachePolicyBySessionId: non-zero simulates the failed
+// session-policy query (session gone / AT error) VerifyPermission must deny
+// with the registered code and never cache — the next gate still retries the
+// raw query.
+int32_t g_spmGetCachePolicyRet = 0;
+// Call counter: pins the session-scope query deduplication of VerifyPermission
+// (first query per bundleName caches, later gates reuse the cached answer).
+int32_t g_spmGetCachePolicyCallCount = 0;
+// Session-liveness modeling for GetCachePolicyBySessionId: when >= 0 the mock
+// answers only for this session id — any other id (including the deferred/
+// moved-from sentinel 0) fails like the real AT's ERR_SESSION_NOT_EXIST.
+// -1 keeps the legacy lenient mode (answer for any session id) so targets
+// that never populate the knob keep their existing expectations.
+int32_t g_spmGetCachePolicySessionId = -1;
+// Session-name modeling for GetCachePolicyBySessionId: when non-empty the
+// mock answers only for this bundleName — a mismatching name fails like the
+// real AT's ERR_PARAM_INVALID (a session matches exactly one bundle name, so
+// the dual-mode "other" name of a call site is denied and never cached).
+// Empty keeps the legacy any-name mode.
+std::string g_spmGetCachePolicyBundleName;
 int32_t g_spmPrepareHapIdentityRet = 0;
 // Call counter: tests assert the S2 reuse path never reaches PrepareHapIdentity.
 int32_t g_spmPrepareHapIdentityCallCount = 0;
@@ -204,6 +224,10 @@ void ResetSpmKitMockValuesForTest()
     g_spmCheckHapPermissionInfoCallCount = 0;
     g_spmCheckHapPermissionInfoLastMode = -100;
     g_spmCachePolicyReqPermissions.clear();
+    g_spmGetCachePolicyRet = 0;
+    g_spmGetCachePolicyCallCount = 0;
+    g_spmGetCachePolicySessionId = -1;
+    g_spmGetCachePolicyBundleName.clear();
     g_spmPrepareHapIdentityRet = 0;
     g_spmPrepareHapIdentityCallCount = 0;
     g_spmPrepareIdentityTokenId = 0;
@@ -920,6 +944,22 @@ int32_t AccessTokenKit::GetCachePolicyBySessionId(int32_t sessionId, const std::
     // Serves the mocked session policy: the granted-request permission list
     // InstallSession::VerifyPermission matches against. Default empty = the
     // session grants nothing (the deny path), matching the pre-knob stub.
+    // g_spmGetCachePolicyRet drives the failure path (session gone / query
+    // failed); the call counter pins the session-scope query deduplication.
+    // The liveness/name knobs opt a test into the real AT contract: a session
+    // id that does not exist fails with ERR_SESSION_NOT_EXIST, and a
+    // bundleName that does not match the session's single name fails with
+    // ERR_PARAM_INVALID — both denied and never cached by VerifyPermission.
+    ++g_spmGetCachePolicyCallCount;
+    if (g_spmGetCachePolicyRet != 0) {
+        return g_spmGetCachePolicyRet;
+    }
+    if (g_spmGetCachePolicySessionId >= 0 && sessionId != g_spmGetCachePolicySessionId) {
+        return AccessTokenError::ERR_SESSION_NOT_EXIST;
+    }
+    if (!g_spmGetCachePolicyBundleName.empty() && bundleName != g_spmGetCachePolicyBundleName) {
+        return AccessTokenError::ERR_PARAM_INVALID;
+    }
     bundlePolicyInfo.reqPermissions = g_spmCachePolicyReqPermissions;
     return 0;
 }

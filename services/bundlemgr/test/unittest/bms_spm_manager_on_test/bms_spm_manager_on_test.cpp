@@ -56,6 +56,10 @@ extern int32_t g_spmCheckHapPermissionInfoRet;
 extern int32_t g_spmCheckHapPermissionInfoCallCount;
 extern int32_t g_spmCheckHapPermissionInfoLastMode;
 extern std::vector<std::string> g_spmCachePolicyReqPermissions;
+extern int32_t g_spmGetCachePolicyRet;
+extern int32_t g_spmGetCachePolicyCallCount;
+extern int32_t g_spmGetCachePolicySessionId;
+extern std::string g_spmGetCachePolicyBundleName;
 extern int32_t g_spmPrepareHapIdentityRet;
 extern int32_t g_spmPrepareHapIdentityCallCount;
 extern uint64_t g_spmPrepareIdentityTokenId;
@@ -119,6 +123,10 @@ BundleSpmManager::InstallSession MakeActiveSession()
     OHOS::Security::AccessToken::g_spmPrepareIdentitySessionId = TEST_SESSION_ID;
     OHOS::Security::AccessToken::g_spmPrepareIdentityTokenId = TEST_IDENTITY_TOKENID;
     OHOS::Security::AccessToken::g_spmPrepareIdentityUid = TEST_IDENTITY_UID;
+    // Model the session liveness for the policy queries: the allocated session
+    // exists, anything else (the deferred/moved-from sentinel id 0 included)
+    // fails like the real AT's ERR_SESSION_NOT_EXIST.
+    OHOS::Security::AccessToken::g_spmGetCachePolicySessionId = TEST_SESSION_ID;
     auto session = BundleSpmManager::InstallSession::CreateDeferred();
     InnerBundleInfo info;
     BundleInfo bundleInfo;
@@ -488,15 +496,23 @@ HWTEST_F(BmsSpmManagerOnTest, CheckPermissionInfo_ErrorCodeMapping_0001, Functio
 /**
  * @tc.number: BmsSpmManagerOnTest.VerifyPermission_DeferredSession_0001
  * @tc.name: VerifyPermission on a deferred session queries the session policy
- * @tc.desc: Under SPM ON there is no deferred degradation anymore: a permission
- *           not in the (empty) session policy is denied with the registered
- *           ERR_BUNDLE_MANAGER_PERMISSION_DENIED code.
+ * @tc.desc: Under SPM ON there is no deferred degradation anymore: the
+ *           deferred session carries the no-session sentinel id, so the
+ *           policy query fails on the AT side (dead session) and the gate is
+ *           denied with the registered code — even with a granting policy
+ *           knob set, the answer never leaks through a session that does
+ *           not exist.
  */
 HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_DeferredSession_0001, Function | MediumTest | Level1)
 {
     auto session = BundleSpmManager::InstallSession::CreateDeferred();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    // Liveness model: only TEST_SESSION_ID exists; the deferred session
+    // queries with the sentinel id 0.
+    OHOS::Security::AccessToken::g_spmGetCachePolicySessionId = TEST_SESSION_ID;
     EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID),
         ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
 }
 
 /**
@@ -528,6 +544,173 @@ HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_ActiveSession_PolicyMiss_0002, Fu
     OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {"ohos.permission.OTHER"};
     EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID),
         ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0001
+ * @tc.name: VerifyPermission queries the session policy once per bundleName
+ * @tc.desc: The AT-side session policy is immutable after CheckHapPermissionInfo,
+ *           so the first successful GetCachePolicyBySessionId answer is cached
+ *           for the whole install: repeated gates over the same bundleName
+ *           (grant, miss and grant again — the multi-hap update loop shape)
+ *           resolve with ONE IPC.
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0001, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions =
+        {PERMISSION_NAME, "ohos.permission.OTHER"};
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    // A different permission of the same bundleName must miss the policy through
+    // the cached answer, not a second IPC.
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, "ohos.permission.UNGRANTED", TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 1);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0002
+ * @tc.name: VerifyPermission caches the session policy per bundleName
+ * @tc.desc: The AT side matches a session against exactly one bundle name:
+ *           the matching name's first successful answer is cached (one IPC),
+ *           while a mismatching name is denied on every gate and never cached
+ *           (each query re-asks). A moved session keeps the cache of the id
+ *           it still owns.
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0002, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    const std::string cloneName = BUNDLE_NAME + ".clone";
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    // Model the real AT single-name session contract: only BUNDLE_NAME matches
+    // this session (the dual-mode "other" name a call site may query with).
+    OHOS::Security::AccessToken::g_spmGetCachePolicyBundleName = BUNDLE_NAME;
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 1);
+
+    // A mismatching name fails on the AT side (ERR_PARAM_INVALID): denied and
+    // NOT cached — every gate re-asks and is denied again.
+    EXPECT_EQ(session.VerifyPermission(cloneName, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(session.VerifyPermission(cloneName, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 3);
+
+    // The move (CheckSignAndInitSession hands the session over by value) must
+    // carry the cache with the session id: the matching name stays cached,
+    // the mismatching name keeps re-asking.
+    BundleSpmManager::InstallSession moved(std::move(session));
+    EXPECT_EQ(moved.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(moved.VerifyPermission(cloneName, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 4);
+    OHOS::Security::AccessToken::g_spmGetCachePolicyBundleName.clear();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0003
+ * @tc.name: VerifyPermission does not cache a failed session policy query
+ * @tc.desc: A failed query (session gone / AT error) denies the gate but is
+ *           never cached — the next gate retries the raw query, so a later
+ *           success is served and then cached (2 failed + 1 successful IPC
+ *           for 4 gates).
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0003, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    OHOS::Security::AccessToken::g_spmGetCachePolicyRet = -1;
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 2);
+
+    OHOS::Security::AccessToken::g_spmGetCachePolicyRet = 0;
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 3);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0004
+ * @tc.name: Rollback drops the cached session policy answers
+ * @tc.desc: A successful Rollback closes the session on the AT side (the local
+ *           id resets to 0): the cached answers must drop with it — the
+ *           liveness model makes the next query fail like the real AT (dead
+ *           session), so a later gate is denied and actually re-asks.
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0004, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 1);
+
+    EXPECT_EQ(session.Rollback(), ERR_OK);
+    // The session is closed (the sentinel id 0 no longer matches the liveness
+    // model): denied, and actually re-asked — 2 IPCs in total, not a stale
+    // cached grant.
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID),
+        ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 2);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0005
+ * @tc.name: A failed Rollback still drops the cached session policy answers
+ * @tc.desc: Rollback drops the cache regardless of the FinishInstall outcome:
+ *           even when the close fails (the AT-side session state is then
+ *           ambiguous — it may already be closed), the next gate re-asks
+ *           instead of serving the cached grant; the session id itself stays
+ *           (only a successful close clears it).
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0005, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 1);
+
+    OHOS::Security::AccessToken::g_spmFinishInstallRet = -1;
+    EXPECT_NE(session.Rollback(), ERR_OK);
+    // The FinishInstall failure leaves the session state ambiguous: the cache
+    // must be gone either way — the re-ask goes through the still-alive
+    // liveness model (the id survived the failed close) and grants again,
+    // proving the answer came from a fresh query, not the cache.
+    EXPECT_TRUE(session.IsActive());
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 2);
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+}
+
+/**
+ * @tc.number: BmsSpmManagerOnTest.VerifyPermission_SessionPolicyCache_0006
+ * @tc.name: Commit drops the cached session policy answers
+ * @tc.desc: The commit ends the session on the AT side (FinishInstall removes
+ *           it): the cached answers die with it — a post-commit query re-asks
+ *           instead of serving the stale cached grant.
+ */
+HWTEST_F(BmsSpmManagerOnTest, VerifyPermission_SessionPolicyCache_0006, Function | MediumTest | Level1)
+{
+    auto session = MakeActiveSession();
+    OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions = {PERMISSION_NAME};
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 1);
+
+    EXPECT_EQ(session.Commit({}), ERR_OK);
+    // The cache must be gone with the commit: the liveness model keeps the
+    // session id queryable (FinishInstall does not close it in the mock), so
+    // the next gate's re-ask is observable as a second successful query
+    // (2 IPCs in total) instead of a stale cached grant.
+    EXPECT_EQ(session.VerifyPermission(BUNDLE_NAME, PERMISSION_NAME, TEST_USERID), ERR_OK);
+    EXPECT_EQ(OHOS::Security::AccessToken::g_spmGetCachePolicyCallCount, 2);
     OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
 }
 
@@ -564,7 +747,10 @@ HWTEST_F(BmsSpmManagerOnTest, VerifyDelayedAging_SessionPolicy_0001, Function | 
  * @tc.desc: The NPAPI extraction gate verifies against the session's cached
  *           policy: the permission granted -> the gate passes and the status
  *           reflects the installd outcome (never the NOT_APPLICABLE gate);
- *           absent -> STATUS_NOT_APPLICABLE.
+ *           absent -> STATUS_NOT_APPLICABLE. The deny phase runs on a FRESH
+ *           session: the session policy is immutable per session (the real AT
+ *           writes it once at CheckHapPermissionInfo), and the first answer of
+ *           one session is cached for its whole lifetime.
  */
 HWTEST_F(BmsSpmManagerOnTest, ExtractNPAPIPluginFiles_SessionPolicy_0001, Function | MediumTest | Level1)
 {
@@ -579,6 +765,7 @@ HWTEST_F(BmsSpmManagerOnTest, ExtractNPAPIPluginFiles_SessionPolicy_0001, Functi
     EXPECT_NE(installer.npapiPluginStatus_, BaseBundleInstaller::NpapiPluginStatus::STATUS_NOT_APPLICABLE);
 
     OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+    installer.spmSession_ = MakeActiveSession();
     installer.ExtractNPAPIPluginFiles("/data/test/entry.hap");
     EXPECT_EQ(installer.npapiPluginStatus_, BaseBundleInstaller::NpapiPluginStatus::STATUS_NOT_APPLICABLE);
 }
@@ -589,7 +776,10 @@ HWTEST_F(BmsSpmManagerOnTest, ExtractNPAPIPluginFiles_SessionPolicy_0001, Functi
  * @tc.desc: The storage quota gate verifies against the session's cached
  *           policy: the storage permission granted -> the provisioned
  *           storageSize applies; absent -> the quota stays at the caller's
- *           value.
+ *           value. The deny phase runs on a FRESH session: the session policy
+ *           is immutable per session (the real AT writes it once at
+ *           CheckHapPermissionInfo), and the first answer of one session is
+ *           cached for its whole lifetime.
  */
 HWTEST_F(BmsSpmManagerOnTest, ParseSizeFromProvision_SessionPolicy_0001, Function | MediumTest | Level1)
 {
@@ -607,6 +797,7 @@ HWTEST_F(BmsSpmManagerOnTest, ParseSizeFromProvision_SessionPolicy_0001, Functio
     EXPECT_EQ(sizeMb, 500);
 
     OHOS::Security::AccessToken::g_spmCachePolicyReqPermissions.clear();
+    installer.spmSession_ = MakeActiveSession();
     sizeMb = 100;
     installer.ParseSizeFromProvision(BUNDLE_NAME, TEST_IDENTITY_UID, sizeMb);
     EXPECT_EQ(sizeMb, 100);
