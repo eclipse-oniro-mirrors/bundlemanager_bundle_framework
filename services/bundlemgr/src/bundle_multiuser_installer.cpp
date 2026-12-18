@@ -32,6 +32,7 @@
 #include "installd_client.h"
 #include "ipc_skeleton.h"
 #include "perf_profile.h"
+#include "reconcile_cache_helper.h"
 #include "share_file_helper.h"
 #include "scope_guard.h"
 
@@ -119,6 +120,27 @@ ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleNam
     return result;
 }
 
+ErrCode BundleMultiUserInstaller::CheckInstallExistedEdmPolicy(
+    const InnerBundleInfo &info, int32_t userId, bool isEnterpriseType, bool isEdmCalling, bool hasInstallBundle)
+{
+    if (isEnterpriseType) {
+        if (isEdmCalling) {
+            return BaseBundleInstaller::InstallNormalAppControl(info.GetAppId(), info.GetAppIdentifier(), userId);
+        } else {
+            APP_LOGE("the origin application is enterprise, not allow to install here");
+            return ERR_APPEXECFWK_INSTALL_EXISTED_ENTERPRISE_BUNDLE_NOT_ALLOWED;
+        }
+    } else {
+        if (isEdmCalling && !hasInstallBundle) {
+            APP_LOGE("edm calling only allow enterprise distribution type, bundle: %{public}s type: %{public}s",
+                info.GetBundleName().c_str(), info.GetAppDistributionType().c_str());
+            return ERR_APPEXECFWK_PERMISSION_DENIED;
+        } else {
+            return ERR_OK;
+        }
+    }
+}
+
 ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundleName, const int32_t userId,
     bool isEdmCalling, bool hasInstallBundle)
 {
@@ -198,17 +220,10 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     const bool isEnterpriseType = appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE ||
                                   appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_NORMAL ||
                                   appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE_MDM;
-    if (isEnterpriseType) {
-        if (!isEdmCalling) {
-            APP_LOGE("the origin application is enterprise, not allow to install here");
-            return ERR_APPEXECFWK_INSTALL_EXISTED_ENTERPRISE_BUNDLE_NOT_ALLOWED;
-        }
-    } else {
-        if (isEdmCalling && !hasInstallBundle) {
-            APP_LOGE("edm calling only allow enterprise distribution type, bundle: %{public}s type: %{public}s",
-                bundleName.c_str(), appDistributionType_.c_str());
-            return ERR_APPEXECFWK_PERMISSION_DENIED;
-        }
+    const ErrCode policyResult =
+        CheckInstallExistedEdmPolicy(info, userId, isEnterpriseType, isEdmCalling, hasInstallBundle);
+    if (policyResult != ERR_OK) {
+        return policyResult;
     }
 
     if (!BundleInstallChecker::CheckSpaceIsolation(userId, info)) {
@@ -352,8 +367,24 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
             bundleName.c_str(), spmCommitRet);
         return ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED;
     }
+    // Reconcile cache (v10, ADR-13/INV-8): refresh the single shared cache
+    // record BEFORE the user record lands in the DB below. Adding a user
+    // leaves the bundle-level record content unchanged, so this is a
+    // same-name atomic replace of the one shared copy (v11). Best-effort
+    // (INV-3): a write failure only logs, never changes the install result.
+    // v13 (R-1): stage the new user into the in-flight info first — the
+    // record's user set is derived from this map, so the write must see the
+    // post-add state (the record mirrors the final DB state, the same
+    // contract as MarkInstallFinish's in-flight info).
+    info.AddInnerBundleUserInfo(newUserInfo);
+    ReconcileCacheHelper::CreateCache(info);
     result = dataMgr_->AddInnerBundleUserInfo(bundleName, newUserInfo);
     if (result != ERR_OK) {
+        // Reconcile cache (v10, R-15): drop the pre-written cache BEFORE the
+        // armed user-record rollback removes the new user's record at scope
+        // exit (delete-then-rollback, no rebuild; the record is a single
+        // shared copy, v11). Best-effort (INV-3).
+        ReconcileCacheHelper::RemoveCache(info);
         // The session is already committed but the DB write failed: the explicit
         // undo below owns the deletion — dismiss the guard so it does not issue
         // a second DeleteIdentity for the same (already deleted) identity.

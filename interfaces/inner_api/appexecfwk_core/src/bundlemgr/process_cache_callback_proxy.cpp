@@ -90,6 +90,39 @@ void ProcessCacheCallbackProxy::OnCleanAllBundleCacheFinished(int32_t result)
     }
 }
 
+void ProcessCacheCallbackProxy::OnCleanAllBundleCacheFinishedWithSize(int32_t result, uint64_t cleanedSize)
+{
+    APP_LOGI("process delete all bundle cache result: %{public}d, cleanedSize: %{public}" PRIu64, result, cleanedSize);
+    MessageParcel data;
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    if (!data.WriteInterfaceToken(ProcessCacheCallbackProxy::GetDescriptor())) {
+        APP_LOGE("fail to OnCleanAllBundleCacheFinishedWithSize due to write MessageParcel fail");
+        return;
+    }
+    if (!data.WriteInt32(result)) {
+        APP_LOGE("fail to call OnCleanAllBundleCacheFinishedWithSize, for write parcel result failed");
+        return;
+    }
+    if (!data.WriteUint64(cleanedSize)) {
+        APP_LOGE("fail to call OnCleanAllBundleCacheFinishedWithSize, for write parcel cleanedSize failed");
+        return;
+    }
+
+    sptr<IRemoteObject> remote = Remote();
+    if (remote == nullptr) {
+        APP_LOGE("fail to call OnCleanAllBundleCacheFinishedWithSize, for Remote() is nullptr");
+        return;
+    }
+
+    int32_t ret = remote->SendRequest(
+        static_cast<uint32_t>(ProcessCacheCallbackInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE),
+        data, reply, option);
+    if (ret != NO_ERROR) {
+        APP_LOGW("call OnCleanAllBundleCacheFinishedWithSize fail, for transact failed, error code: %{public}d", ret);
+    }
+}
+
 uint64_t ProcessCacheCallbackProxy::GetCacheStat()
 {
     return 0;

@@ -15,6 +15,8 @@
 
 #include "clean_cache_callback_host.h"
 
+#include <cinttypes>
+
 #include "app_log_wrapper.h"
 #include "bundle_framework_core_ipc_interface_code.h"
 #include "bundle_memory_guard.h"
@@ -24,12 +26,12 @@ namespace OHOS {
 namespace AppExecFwk {
 CleanCacheCallbackHost::CleanCacheCallbackHost()
 {
-    APP_LOGI("create clean cache callback host instance");
+    APP_LOGD("create clean cache callback host instance");
 }
 
 CleanCacheCallbackHost::~CleanCacheCallbackHost()
 {
-    APP_LOGI("destroyclean cache callback host instance");
+    APP_LOGD("destroy clean cache callback host instance");
 }
 
 int CleanCacheCallbackHost::OnRemoteRequest(
@@ -48,6 +50,12 @@ int CleanCacheCallbackHost::OnRemoteRequest(
         case static_cast<uint32_t>(CleanCacheCallbackInterfaceCode::ON_CLEAN_CACHE_CALLBACK): {
             bool succeed = data.ReadBool();
             OnCleanCacheFinished(succeed);
+            break;
+        }
+        case static_cast<uint32_t>(CleanCacheCallbackInterfaceCode::ON_CLEAN_CACHE_CALLBACK_WITH_SIZE): {
+            int32_t result = data.ReadInt32();
+            uint64_t cleanedSize = data.ReadUint64();
+            OnCleanCacheFinishedWithSize(result, cleanedSize);
             break;
         }
         default:

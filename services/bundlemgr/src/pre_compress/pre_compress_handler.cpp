@@ -344,7 +344,7 @@ bool PreCompressHandler::PrepareScanPaths(const std::string &scanPath, bool isCo
 {
     std::vector<std::string> scanPathVec { scanPath };
     ErrCode result = isCompressed ? PrepareCompressedPaths(scanPathVec, realPaths, tempDirs, sourceMap) :
-        BundleUtil::CheckFilePath(scanPathVec, realPaths);
+        BundleUtil::CheckFilePath(scanPathVec, realPaths, false, PackageCheckMode::PREINSTALL);
     if (result != ERR_OK) {
         LOG_NOFUNC_E(BMS_TAG_DEFAULT, "prepare scan path %{public}s failed %{public}d", scanPath.c_str(), result);
         return false;

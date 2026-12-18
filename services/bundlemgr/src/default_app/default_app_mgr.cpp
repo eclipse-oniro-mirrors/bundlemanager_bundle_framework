@@ -61,8 +61,10 @@ constexpr const char* WORD = "WORD";
 constexpr const char* EXCEL = "EXCEL";
 constexpr const char* PPT = "PPT";
 constexpr const char* EMAIL = "EMAIL";
+constexpr const char* TEXT = "TEXT";
+constexpr const char* ARCHIVE = "ARCHIVE";
 constexpr const char* APP_TYPES_KEY[] = {
-    IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT
+    IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, TEXT, ARCHIVE
 };
 const std::set<std::string> APP_TYPES_VALUE[] = {
     {"general.image"},
@@ -93,9 +95,24 @@ const std::set<std::string> APP_TYPES_VALUE[] = {
         "org.openxmlformats.presentationml.addin.macroenabled",
         "org.openxmlformats.presentationml.presentation.macroenabled",
         "org.openxmlformats.presentationml.slideshow.macroenabled",
-        "org.openxmlformats.presentationml.template.macroenabled"}
+        "org.openxmlformats.presentationml.template.macroenabled"},
+    {"general.plain-text",
+        "general.source-code",
+        "general.html",
+        "general.xml"},
+    {"general.zip-archive",
+        "general.tar-archive",
+        "general.bz2-archive",
+        "com.rarlab.rar-archive",
+        "org.7-zip.7-zip-archive",
+        "org.gnu.gnu-zip-archive"}
 };
-const std::set<std::string> supportAppTypes = {BROWSER, IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, EMAIL};
+static_assert(sizeof(APP_TYPES_KEY) / sizeof(APP_TYPES_KEY[0]) ==
+    sizeof(APP_TYPES_VALUE) / sizeof(APP_TYPES_VALUE[0]),
+    "APP_TYPES_KEY and APP_TYPES_VALUE must be aligned by index");
+const std::set<std::string> supportAppTypes = {
+    BROWSER, IMAGE, AUDIO, VIDEO, PDF, WORD, EXCEL, PPT, EMAIL, TEXT, ARCHIVE
+};
 }
 
 DefaultAppMgr& DefaultAppMgr::GetInstance()
@@ -120,6 +137,65 @@ void DefaultAppMgr::Init()
 {
     defaultAppDb_ = std::make_shared<DefaultAppRdb>();
     defaultAppDb_->RegisterDeathListener();
+}
+
+ErrCode DefaultAppMgr::GetDefaultApplicationBackupData(
+    int32_t userId, std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    if (!defaultAppDb_->GetDefaultApplicationInfos(userId, infos)) {
+        // A user without any persisted default app is a normal state, not a failure.
+        // Kept at DEBUG (the backup segment logs the single operational INFO) so a real
+        // RDB read error still leaves a trace without raising a false warning.
+        LOG_D(BMS_TAG_DEFAULT, "no default app data for userId:%{public}d", userId);
+        infos.clear();
+    }
+    return ERR_OK;
+}
+
+ErrCode DefaultAppMgr::SetDefaultApplicationRestoreData(
+    int32_t userId, const std::map<std::string, Element>& infos) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (defaultAppDb_ == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "defaultAppDb_ is null");
+        return ERR_APPEXECFWK_NULL_PTR;
+    }
+    // Merge semantics (restore to a backup snapshot): only the restored entries that pass the
+    // full IsElementValid check (installed bundle / matching skill / BROWSER permission) replace
+    // the current value of their type, with the restored value taking precedence. Types that are
+    // absent from the restore content are left untouched, so defaults added after the backup
+    // (e.g. a type introduced by a later system update) are never clobbered.
+    std::map<std::string, Element> validInfos;
+    for (const auto& item : infos) {
+        if (IsElementValid(userId, item.first, item.second) != ERR_OK) {
+            LOG_W(BMS_TAG_DEFAULT, "skip default app element not valid for type:%{public}s", item.first.c_str());
+            continue;
+        }
+        validInfos.emplace(item.first, item.second);
+    }
+    if (validInfos.empty()) {
+        // Nothing valid to restore for this user; keep the current defaults untouched.
+        LOG_W(BMS_TAG_DEFAULT, "no valid default app element to restore, skip writing for userId:%{public}d", userId);
+        return ERR_OK;
+    }
+    // Read the current slot and merge the validated restored entries over it; residual types
+    // stay as-is, then write the merged snapshot back in one update.
+    std::map<std::string, Element> mergedInfos;
+    (void)defaultAppDb_->GetDefaultApplicationInfos(userId, mergedInfos);
+    for (const auto& item : validInfos) {
+        mergedInfos[item.first] = item.second;
+    }
+    if (!defaultAppDb_->SetDefaultApplicationInfos(userId, mergedInfos)) {
+        LOG_E(BMS_TAG_DEFAULT, "restore default app data failed, userId:%{public}d", userId);
+        return ERR_APPEXECFWK_DB_UPDATE_ERROR;
+    }
+    LOG_I(BMS_TAG_DEFAULT, "restore default app data success, userId:%{public}d", userId);
+    return ERR_OK;
 }
 
 ErrCode DefaultAppMgr::IsDefaultApplication(int32_t userId, const std::string& type, bool& isDefaultApp) const
@@ -1000,7 +1076,8 @@ bool DefaultAppMgr::GetBrokerBundleInfo(const Element& element, BundleInfo& bund
     AbilityInfo abilityInfo;
     auto bmsExtensionClient = std::make_shared<BmsExtensionClient>();
     ErrCode ret = bmsExtensionClient->QueryAbilityInfo(
-        want, AbilityInfoFlag::GET_ABILITY_INFO_WITH_FUSION, Constants::START_USERID, abilityInfo, true);
+        want, static_cast<uint32_t>(AbilityInfoFlag::GET_ABILITY_INFO_WITH_FUSION) |
+        static_cast<uint32_t>(AbilityInfoFlag::GET_ABILITY_INFO_WITH_VM), Constants::START_USERID, abilityInfo, true);
     if (ret != ERR_OK) {
         LOG_W(BMS_TAG_DEFAULT, "query abilityInfo from broker failed");
         return false;

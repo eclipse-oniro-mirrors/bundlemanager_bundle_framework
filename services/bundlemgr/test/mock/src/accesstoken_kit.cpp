@@ -14,6 +14,7 @@
  */
 
 #include "accesstoken_kit.h"
+#include "access_token_error.h"
 
 #include <map>
 #include <set>
@@ -35,6 +36,9 @@ static constexpr int GRANT_STATUS = 100;
 constexpr const char* MOCK_DB_ERROR_PARAM = "persist.accesstoken.permission.dberror";
 // controllable per-permission results for VerifyAccessToken, empty by default (keeps original behavior)
 std::unordered_map<std::string, int> g_verifyAccessTokenResults;
+// registered permission -> opcode mappings for the TransferPermissionToOpcode
+// stub; permissions absent here are answered as unknown (transfer fails)
+std::unordered_map<std::string, uint32_t> g_permissionOpcodes;
 // runtime-controllable token type for GetTokenTypeFlag, defaults keep the
 // original compile-time behavior of each section
 #ifdef BUNDLE_PERMISSION_DEF_LIST
@@ -668,6 +672,40 @@ void ResetVerifyAccessTokenResultsForTest()
     g_verifyAccessTokenResults.clear();
 }
 
+bool AccessTokenKit::TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode)
+{
+    auto opcodeIter = g_permissionOpcodes.find(permissionName);
+    if (opcodeIter == g_permissionOpcodes.end()) {
+        return false;
+    }
+    permCode = opcodeIter->second;
+    return true;
+}
+
+// TransferOpcodeToPermission has no production caller in this component; the
+// stub is kept so the mock stays a faithful mirror of the real
+// accesstoken_kit.h API surface (test code may exercise either direction).
+bool AccessTokenKit::TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName)
+{
+    for (const auto &item : g_permissionOpcodes) {
+        if (item.second == permCode) {
+            permissionName = item.first;
+            return true;
+        }
+    }
+    return false;
+}
+
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode)
+{
+    g_permissionOpcodes[permissionName] = permCode;
+}
+
+void ResetPermissionOpcodesForTest()
+{
+    g_permissionOpcodes.clear();
+}
+
 // ---- SPM stubs: symbol-only with the default control values; the ON-mode
 // target drives them through the g_spm* control variables above. ----
 int32_t AccessTokenKit::CheckHapSignInfo(const BundleHapList& list, uint32_t flag, int32_t& sessionId,
@@ -716,6 +754,53 @@ int32_t AccessTokenKit::CheckHapPermissionInfo(int32_t sessionId, InstallTypeEnu
     ++g_spmCheckHapPermissionInfoCallCount;
     g_spmCheckHapPermissionInfoLastMode = static_cast<int32_t>(mode);
     return g_spmCheckHapPermissionInfoRet;
+}
+
+namespace {
+thread_local std::vector<HapTokenIdentity> bootIdentities;
+thread_local std::vector<int32_t> bootPathResults;
+thread_local std::vector<size_t> bootBatchSizes;
+thread_local int32_t bootListResult = ERR_SERVICE_ABNORMAL;
+thread_local int32_t bootQueries = 0;
+}
+
+void SetBootReconcileResponses(int32_t listResult, const std::vector<HapTokenIdentity>& identities,
+    const std::vector<int32_t>& pathResults)
+{
+    bootListResult = listResult;
+    bootIdentities = identities;
+    bootPathResults = pathResults;
+    bootBatchSizes.clear();
+    bootQueries = 0;
+}
+
+std::vector<size_t> GetBootReconcileBatchSizes()
+{
+    return bootBatchSizes;
+}
+
+int32_t GetBootReconcileQueryCount()
+{
+    return bootQueries;
+}
+
+int32_t AccessTokenKit::GetHapTokenIdentityList(std::vector<HapTokenIdentity>& infos)
+{
+    ++bootQueries;
+    infos = bootIdentities;
+    return bootListResult;
+}
+
+int32_t AccessTokenKit::ReconcileHapPathInfoList(const std::vector<HapReconcileInfo>& infos)
+{
+    auto index = bootBatchSizes.size();
+    bootBatchSizes.emplace_back(infos.size());
+    return index < bootPathResults.size() ? bootPathResults[index] : RET_SUCCESS;
+}
+
+int32_t AccessTokenKit::GetHapIdentity(const HapBaseInfo& info, Identity& identity)
+{
+    return ERR_TOKENID_NOT_EXIST;
 }
 
 int32_t AccessTokenKit::PrepareHapIdentity(int32_t& sessionId, const HapBaseInfo& info,

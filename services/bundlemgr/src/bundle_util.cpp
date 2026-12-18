@@ -23,11 +23,14 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <stack>
 #include <sys/sendfile.h>
 #include <sys/statfs.h>
+#include <utility>
 #include <vector>
 
 #include "app_log_tag_wrapper.h"
+#include "bundle_file_util.h"
 #include "bundle_service_constants.h"
 #include "contrib/minizip/unzip.h"
 #ifdef CONFIG_POLOCY_ENABLE
@@ -62,11 +65,80 @@ const std::string::size_type EXPECT_SPLIT_SIZE = 2;
 constexpr int64_t HALF_GB = 1024 * 1024 * 512; // 0.5GB
 constexpr int8_t SPACE_NEED_DOUBLE = 2;
 static std::string g_deviceUdid;
+// lower-bound size contribution of each construct in a json dump() output, used
+// by the customData pre-check: brackets, separators, quotes and scalar placeholders
+constexpr uint64_t DUMP_BRACKETS_SIZE = 2;       // '['...']' / '{'...'}'
+constexpr uint64_t DUMP_SEPARATOR_SIZE = 1;      // ',' between elements
+constexpr uint64_t DUMP_QUOTES_SIZE = 2;         // '"'...'"'
+constexpr uint64_t DUMP_KEY_DECORATION_SIZE = 3; // '"' + key + '"' + ':'
+constexpr uint64_t DUMP_MIN_SCALAR_SIZE = 1;     // number/bool/null placeholder
+
+// Pushes every child of a container node onto the pending-nodes stack and adds
+// the container's own lower-bound dump contribution to minDumpSize. Returns
+// false when the lower bound already exceeds maxLength (the exact check would
+// reject as well).
+bool ProcessContainerNode(const nlohmann::json &node, uint32_t depth, uint64_t &minDumpSize,
+    uint64_t maxLength, std::stack<std::pair<const nlohmann::json *, uint32_t>> &nodes)
+{
+    minDumpSize += DUMP_BRACKETS_SIZE; // '['...']' / '{'...'}'
+    bool firstChild = true;
+    for (auto it = node.begin(); it != node.end(); ++it, firstChild = false) {
+        if (!firstChild) {
+            minDumpSize += DUMP_SEPARATOR_SIZE; // ',' between elements
+        }
+        if (node.is_object()) {
+            minDumpSize += it.key().size() + DUMP_KEY_DECORATION_SIZE; // '"' + key + '"' + ':'
+        }
+        nodes.push(std::make_pair(&(*it), depth + 1));
+        if (minDumpSize > maxLength) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Iteratively checks the nesting depth and the lower bound of the serialized
+// size. Must stay non-recursive (explicit stack): json DOM copy/dump/destroy
+// are all recursive, so the check itself may not add another recursion over
+// hostile input. Returns true only when depth is within maxDepth and the
+// serialized form cannot exceed maxLength.
+bool IsJsonWithinDepthAndSizeLimit(const nlohmann::json &json, uint32_t maxDepth, uint64_t maxLength)
+{
+    // node under inspection + its nesting depth (root = 1)
+    std::stack<std::pair<const nlohmann::json *, uint32_t>> nodes;
+    nodes.push(std::make_pair(&json, 1));
+    // lower bound of the dump() output: never larger than the real serialized
+    // size, so exceeding maxLength here proves the exact check would reject too
+    uint64_t minDumpSize = 0;
+    while (!nodes.empty()) {
+        const nlohmann::json *node = nodes.top().first;
+        uint32_t depth = nodes.top().second;
+        nodes.pop();
+        if (depth > maxDepth) {
+            return false;
+        }
+        if (node->is_object() || node->is_array()) {
+            if (!ProcessContainerNode(*node, depth, minDumpSize, maxLength, nodes)) {
+                return false;
+            }
+            continue;
+        }
+        if (node->is_string()) {
+            minDumpSize += node->get_ref<const std::string &>().size() + DUMP_QUOTES_SIZE; // quotes
+        } else {
+            minDumpSize += DUMP_MIN_SCALAR_SIZE; // number/bool/null dump to at least one character
+        }
+        if (minDumpSize > maxLength) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // hmdfs and sharefs config
 constexpr const char* BUNDLE_ID_FILE = "appid";
 // single max hap size
-constexpr int64_t ONE_GB = 1024 * 1024 * 1024;
-constexpr int64_t MAX_HAP_SIZE = ONE_GB * 4;  // 4GB
+constexpr int64_t MAX_HAP_SIZE = BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT;
 constexpr const char* PROC_FILE_PATH = "/sys/fs/hmfs/userdata/orphan_nodes_info";
 constexpr double MAX_INSTALL_NEED_FDUSED_RATE = 0.8;
 constexpr int8_t ORPHAN_DATA_SIZE = 2;
@@ -104,6 +176,15 @@ constexpr const char CHECK_SO_ENCRYPTED_FUNCTION_NAME[] = "_ZN4OHOS8Security10Co
 constexpr const char *DEVICE_TYPE_PARAM = "const.product.devicetype";
 constexpr const char *DEVICE_TYPE_DEFAULT = "default";
 #endif
+
+int64_t GetPackageSizeLimit(PackageCheckMode mode)
+{
+    if (mode == PackageCheckMode::PREINSTALL || mode == PackageCheckMode::LEGACY_INSTALL) {
+        return MAX_HAP_SIZE;
+    }
+    const int64_t installLimit = BundleFileUtil::GetMaxInstallPackageSize();
+    return mode == PackageCheckMode::ARCHIVE_QUERY && installLimit > MAX_HAP_SIZE ? INT64_MAX : installLimit;
+}
 
 std::string GetRenameInstallPrefixTag(const std::string &filePath)
 {
@@ -205,7 +286,7 @@ static bool ExtractFileFromZip(const unzFile &zipFile, const std::string &outFil
 
 std::mutex BundleUtil::g_mutex;
 
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     ErrCode ret = CheckFileName(bundlePath);
     if (ret != ERR_OK) {
@@ -227,15 +308,18 @@ ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &re
         APP_LOGE("not access the bundle file path: %{public}s, errno:%{public}d", realPath.c_str(), errno);
         return ERR_APPEXECFWK_INSTALL_ACCESS_FILE_FAILED;
     }
-    ret = CheckFileSize(realPath, MAX_HAP_SIZE);
+    const bool isPackage = CheckFileType(bundlePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+        CheckFileType(bundlePath, ServiceConstants::HSP_FILE_SUFFIX);
+    const int64_t maxSize = isPackage ? GetPackageSizeLimit(mode) : MAX_HAP_SIZE;
+    ret = CheckFileSize(realPath, maxSize);
     if (ret != ERR_OK) {
-        APP_LOGE("file size larger than max hap size Max size is: %{public}" PRId64, MAX_HAP_SIZE);
+        APP_LOGE("file size larger than max hap size Max size is: %{public}" PRId64, maxSize);
         return ret;
     }
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &realPath)
+ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &realPath, PackageCheckMode mode)
 {
     ErrCode ret = CheckFileName(appPath);
     if (ret != ERR_OK) {
@@ -254,15 +338,17 @@ ErrCode BundleUtil::CheckAppFilePath(const std::string &appPath, std::string &re
         APP_LOGE("not access the app file path: %{public}s, errno:%{public}d", realPath.c_str(), errno);
         return ERR_APPEXECFWK_INSTALL_ACCESS_FILE_FAILED;
     }
-    ret = CheckFileSize(realPath, MAX_HAP_SIZE);
+    const int64_t maxSize = GetPackageSizeLimit(mode);
+    ret = CheckFileSize(realPath, maxSize);
     if (ret != ERR_OK) {
-        APP_LOGE("app file size larger than max app size Max size is: %{public}" PRId64, MAX_HAP_SIZE);
+        APP_LOGE("app file size check failed, limit: %{public}" PRId64, maxSize);
         return ret;
     }
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized, PackageCheckMode mode)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     // there are three cases for bundlePaths:
@@ -282,12 +368,13 @@ ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, s
         if (stat(bundlePath.c_str(), &s) == 0) {
             std::string realPath = "";
             // it is a direction
-            if ((s.st_mode & S_IFDIR) && ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths)) != ERR_OK)) {
+            if ((s.st_mode & S_IFDIR) &&
+                ((ret = GetHapFilesFromBundlePath(bundlePath, realPaths, rejectOversized, mode)) != ERR_OK)) {
                 APP_LOGE("GetHapFilesFromBundlePath failed with bundlePath:%{public}s", bundlePaths.front().c_str());
                 return ret;
             }
             // it is a file
-            if ((s.st_mode & S_IFREG) && (ret = CheckFilePath(bundlePaths.front(), realPath)) == ERR_OK) {
+            if ((s.st_mode & S_IFREG) && (ret = CheckFilePath(bundlePaths.front(), realPath, mode)) == ERR_OK) {
                 realPaths.emplace_back(realPath);
             }
             return ret;
@@ -298,7 +385,7 @@ ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, s
     } else {
         for (const std::string& bundlePath : bundlePaths) {
             std::string realPath = "";
-            ret = CheckFilePath(bundlePath, realPath);
+            ret = CheckFilePath(bundlePath, realPath, mode);
             if (ret != ERR_OK) {
                 return ret;
             }
@@ -382,22 +469,83 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
 
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
-    struct statfs diskInfo = { 0 };
-    if (statfs(diskPath.c_str(), &diskInfo) != 0) {
-        APP_LOGE("call statfs error:%{public}d", errno);
+    int64_t packageSize = 0;
+    if (GetInstallPackageSize(bundlePath, packageSize) != ERR_OK || packageSize > INT64_MAX - HALF_GB) {
         return false;
     }
-    int64_t freeSize = static_cast<int64_t>(diskInfo.f_bavail * diskInfo.f_bsize);
-    APP_LOGD("left free size in the disk path is %{public}" PRId64, freeSize);
+    const int64_t requiredSize = IsLargeInstallPackage(packageSize) ? packageSize + HALF_GB :
+        std::max(packageSize * SPACE_NEED_DOUBLE, HALF_GB);
+    return CheckSystemFreeSize(diskPath, requiredSize);
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    if (packageSize < 0 || packageSize > INT64_MAX - HALF_GB) {
+        return false;
+    }
+    return CheckSystemFreeSize(ServiceConstants::APP_INSTALL_PATH, packageSize + HALF_GB);
+}
+
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
     struct stat fileInfo = { 0 };
     if (stat(bundlePath.c_str(), &fileInfo) != 0) {
         APP_LOGE("call stat error:%{public}d", errno);
-        return false;
+        return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
     }
-    if (std::max(fileInfo.st_size * SPACE_NEED_DOUBLE, HALF_GB) > freeSize) {
-        return false;
+    packageSize = fileInfo.st_size;
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    const int64_t limit = BundleFileUtil::GetMaxInstallPackageSize();
+    if (totalSize < 0 || totalSize > limit) {
+        return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
     }
-    return true;
+    for (const auto &path : bundlePaths) {
+        if (!EndWith(path, ServiceConstants::INSTALL_FILE_SUFFIX) &&
+            !EndWith(path, ServiceConstants::HSP_FILE_SUFFIX)) {
+            continue;
+        }
+        int64_t packageSize = 0;
+        ErrCode result = GetInstallPackageSize(path, packageSize);
+        if (result != ERR_OK) {
+            return result;
+        }
+        if (packageSize < 0 || packageSize > limit - totalSize) {
+            APP_LOGE("install package total exceeds limit: %{public}" PRId64, limit);
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+        totalSize += packageSize;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    int64_t totalSize = 0;
+    for (const auto &path : bundlePaths) {
+        if (path.empty()) {
+            continue;
+        }
+        int64_t packageSize = 0;
+        ErrCode result = GetInstallPackageSize(path, packageSize);
+        if (result != ERR_OK) {
+            return result;
+        }
+        if (packageSize < 0 || packageSize > MAX_HAP_SIZE - totalSize) {
+            APP_LOGE("App instance package total exceeds 4 GiB");
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+        totalSize += packageSize;
+    }
+    return ERR_OK;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return packageSize > MAX_HAP_SIZE;
 }
 
 bool BundleUtil::CheckSystemFreeSize(const std::string &path, int64_t size)
@@ -423,7 +571,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     APP_LOGD("GetHapFilesFromBundlePath with path is %{public}s", currentBundlePath.c_str());
     if (currentBundlePath.empty()) {
@@ -448,7 +596,14 @@ ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePa
         }
         const std::string hapFilePath = bundlePath + entry->d_name;
         std::string realPath = "";
-        if (CheckFilePath(hapFilePath, realPath) != ERR_OK) {
+        ErrCode result = CheckFilePath(hapFilePath, realPath, mode);
+        if (rejectOversized && result == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE &&
+            (CheckFileType(hapFilePath, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            CheckFileType(hapFilePath, ServiceConstants::HSP_FILE_SUFFIX))) {
+            closedir(dir);
+            return result;
+        }
+        if (result != ERR_OK) {
             APP_LOGE("find invalid hap path %{public}s", hapFilePath.c_str());
             continue;
         }
@@ -912,6 +1067,16 @@ bool BundleUtil::CopyFileFast(const std::string &sourcePath, const std::string &
         return false;
     }
 
+    // the fast-path dest open below is O_NOFOLLOW: hold the same rule for the
+    // stream fallback (CopyFile) reachable on every fast-path failure, whose
+    // ofstream would truncate and write through a symlink dest (e.g. a
+    // leftover dedup so link)
+    struct stat destStat = {};
+    if (lstat(destPath.c_str(), &destStat) == 0 && S_ISLNK(destStat.st_mode)) {
+        APP_LOGE("destPath is a symlink, refuse to follow");
+        return false;
+    }
+
     int32_t sourceFd = open(sourcePath.c_str(), O_RDONLY | O_UNCACHE);
     if (sourceFd < 0) {
         APP_LOGE("sourcePath open failed, errno : %{public}d", errno);
@@ -930,25 +1095,39 @@ bool BundleUtil::CopyFileFast(const std::string &sourcePath, const std::string &
         return CopyFile(sourcePath, destPath);
     }
 
+    // O_NOFOLLOW: a symlink destination must never be followed and truncated
+    // (dedup so links point to the read-only system partition, untouchable)
     int32_t destFd = open(
-        destPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_UNCACHE, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+        destPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_UNCACHE,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
     if (destFd == -1) {
-        APP_LOGE("destPath open failed, errno : %{public}d", errno);
+        // save errno first: the log write and the fd close below may clobber it
+        int32_t savedErrno = errno;
+        if (savedErrno == ELOOP) {
+            // ELOOP: destPath is a symlink and the O_NOFOLLOW open was refused
+            APP_LOGE("destPath open failed, errno : %{public}d, destPath is a symlink, refuse to follow",
+                savedErrno);
+        } else {
+            APP_LOGE("destPath open failed, errno : %{public}d", savedErrno);
+        }
         fdsan_close_with_tag(sourceFd, BMS_FDSAN_TEMP_TAG);
+        if (savedErrno == ELOOP) {
+            return false;
+        }
         return CopyFile(sourcePath, destPath);
     }
     fdsan_exchange_owner_tag(destFd, 0, BMS_FDSAN_TEMP_TAG);
 
     size_t buffer = 524288; // 0.5M
-    size_t transferCount = 0;
+    uint64_t transferCount = 0;
     ssize_t singleTransfer = 0;
     while ((singleTransfer = sendfile(destFd, sourceFd, nullptr, buffer)) > 0) {
-        transferCount += static_cast<size_t>(singleTransfer);
+        transferCount += static_cast<uint64_t>(singleTransfer);
     }
 
-    if (singleTransfer == -1 || transferCount != static_cast<size_t>(sourceStat.st_size)) {
-        APP_LOGE("sendfile failed, errno : %{public}d, send count : %{public}zu , file size : %{public}zu",
-            errno, transferCount, static_cast<size_t>(sourceStat.st_size));
+    if (singleTransfer == -1 || transferCount != static_cast<uint64_t>(sourceStat.st_size)) {
+        APP_LOGE("sendfile failed, errno: %{public}d, send count: %{public}" PRIu64 ", file size: %{public}" PRIu64,
+            errno, transferCount, static_cast<uint64_t>(sourceStat.st_size));
         fdsan_close_with_tag(sourceFd, BMS_FDSAN_TEMP_TAG);
         fdsan_close_with_tag(destFd, BMS_FDSAN_TEMP_TAG);
         return CopyFile(sourcePath, destPath);
@@ -1137,6 +1316,26 @@ std::string BundleUtil::CopyFileToSecurityDir(const std::string &filePath, const
         }
     }
     return destination;
+}
+
+std::string BundleUtil::GetUserBundleCodePath(int32_t userId, const std::string &bundleName)
+{
+    // Canonical user-isolate layout: /data/app/el1/bundle/public/<userId>/<bundleName>.
+    // Segment sanity only: bundle-name legality is enforced upstream by profile validation
+    // (CheckBundleNameIsValid), and user-isolate records never use prefixed effective names
+    // (dual-mode variants stay in the shared layer). userId must be positive:
+    // DEFAULT_USERID(0) is outside the isolate domain and always keeps the shared
+    // layout (FR-24 0-user exemption) - no "public/0/<name>" path is ever buildable.
+    // The empty return marks an invalid join so callers never operate on a
+    // half-built path.
+    if (userId <= 0 || bundleName.empty() || bundleName == "." || bundleName == ".." ||
+        bundleName.find(ServiceConstants::PATH_SEPARATOR) != std::string::npos) {
+        APP_LOGE("invalid segments for user bundle code path, userId: %{public}d bundleName:%{public}s",
+            userId, bundleName.c_str());
+        return "";
+    }
+    return std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        std::to_string(userId) + ServiceConstants::PATH_SEPARATOR + bundleName;
 }
 
 std::string BundleUtil::GetAppInstallPrefix(const std::string &filePath, bool rename)
@@ -1468,11 +1667,56 @@ std::unordered_map<std::string, std::string> BundleUtil::ParseMapFromJson(const 
     return result;
 }
 
+bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
+{
+    // the root itself sits at depth 1
+    if (maxDepth == 0) {
+        return false;
+    }
+    if (!json.is_object() && !json.is_array()) {
+        return true;
+    }
+    // one frame per open container (depth + cursor): the explicit stack stays
+    // bounded by the nesting depth instead of the total node count, so
+    // wide-but-flat hostile input cannot grow it unboundedly
+    struct DepthFrame {
+        uint32_t depth;
+        nlohmann::json::const_iterator it;
+        nlohmann::json::const_iterator end;
+    };
+    std::stack<DepthFrame> frames;
+    frames.push({1, json.begin(), json.end()});
+    while (!frames.empty()) {
+        DepthFrame &frame = frames.top();
+        if (frame.it == frame.end) {
+            frames.pop();
+            continue;
+        }
+        const nlohmann::json &child = *frame.it;
+        ++frame.it;
+        // every child sits one level below its parent, even a scalar leaf
+        if (frame.depth + 1 > maxDepth) {
+            return false;
+        }
+        if (child.is_object() || child.is_array()) {
+            frames.push({frame.depth + 1, child.begin(), child.end()});
+        }
+    }
+    return true;
+}
+
+bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
+{
+    if (!IsJsonWithinDepthAndSizeLimit(json, JSON_MAX_NESTING_DEPTH, maxLength)) {
+        return false;
+    }
+    return json.dump().size() <= maxLength;
+}
+
 void BundleUtil::SetBit(const uint8_t pos, uint8_t &num)
 {
     num |= (1U << pos);
 }
-
 void BundleUtil::ResetBit(const uint8_t pos, uint8_t &num)
 {
     num &= ~(1U << pos);
@@ -1565,8 +1809,48 @@ std::vector<std::string> BundleUtil::FileTypeNormalize(const std::string &fileTy
 #endif
 }
 
+static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::string &outFilePath,
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode,
+    ErrCode *sizeError)
+{
+    const int64_t packageLimit = GetPackageSizeLimit(mode);
+    const uint64_t maxChildSize = static_cast<uint64_t>(packageLimit);
+    for (uint64_t i = 0; i < entryCount; i++) {
+        char filename[ZIP_MAX_PATH] = {};
+        unz_file_info64 fileInfo = {};
+        if (unzGetCurrentFileInfo64(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
+            UNZ_OK) {
+            APP_LOGE("Failed to get file info");
+            return false;
+        }
+
+        const bool isPackage = BundleUtil::CheckFileType(filename, ServiceConstants::INSTALL_FILE_SUFFIX) ||
+            BundleUtil::CheckFileType(filename, ServiceConstants::HSP_FILE_SUFFIX);
+        if (isPackage && fileInfo.uncompressed_size > maxChildSize) {
+            APP_LOGE("APP child package size exceeds limit");
+            if (sizeError != nullptr) {
+                *sizeError = ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+            }
+            return false;
+        }
+
+        if (!ExtractFileFromZip(zipFile, outFilePath, filename, filePaths, filterSuffixes)) {
+            return false;
+        }
+
+        if ((i + 1) < entryCount) {
+            if (unzGoToNextFile(zipFile) != UNZ_OK) {
+                APP_LOGE("Failed to go to next file");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::string &outFilePath,
-    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes)
+    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode,
+    ErrCode *sizeError)
 {
     mode_t rootMode = 0777;
     struct stat st;
@@ -1577,7 +1861,7 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         }
     }
 
-    unzFile zipFile = unzOpen(zipFilePath.c_str());
+    unzFile zipFile = unzOpen64(zipFilePath.c_str());
     if (!zipFile) {
         APP_LOGE("Failed to open zip file: %{public}s", zipFilePath.c_str());
         return false;
@@ -1587,37 +1871,14 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         unzClose(zipFile);
     });
 
-    unz_global_info globalInfo = {};
-    if (unzGetGlobalInfo(zipFile, &globalInfo) != UNZ_OK) {
+    unz_global_info64 globalInfo = {};
+    if (unzGetGlobalInfo64(zipFile, &globalInfo) != UNZ_OK) {
         APP_LOGE("Failed to get global info from zip file: %{public}s", zipFilePath.c_str());
         return false;
     }
 
-    bool result = true;
-    for (uLong i = 0; i < globalInfo.number_entry; i++) {
-        char filename[ZIP_MAX_PATH] = {};
-        unz_file_info fileInfo = {};
-        if (unzGetCurrentFileInfo(zipFile, &fileInfo, filename, sizeof(filename) - 1, nullptr, 0, nullptr, 0) !=
-            UNZ_OK) {
-            APP_LOGE("Failed to get file info");
-            result = false;
-            break;
-        }
-
-        if (!ExtractFileFromZip(zipFile, outFilePath, filename, filePaths, filterSuffixes)) {
-            result = false;
-            break;
-        }
-
-        if ((i + 1) < globalInfo.number_entry) {
-            if (unzGoToNextFile(zipFile) != UNZ_OK) {
-                APP_LOGE("Failed to go to next file");
-                result = false;
-                break;
-            }
-        }
-    }
-    return result;
+    return ExtractAppEntries(zipFile, globalInfo.number_entry, outFilePath, filePaths, filterSuffixes, mode,
+        sizeError);
 }
 
 ErrCode BundleUtil::GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias)
@@ -1730,8 +1991,10 @@ bool BundleUtil::IsVmEnabled()
 {
     bool isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
     bool isEnableFusion = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_FUSION, false);
-    APP_LOGD("Get system parameter isEnableHmos: %{public}d, isEnableFusion: %{public}d", isEnableHmos, isEnableFusion);
-    if (isEnableHmos || isEnableFusion) {
+    bool isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    APP_LOGD("Get system parameter isEnableHmos: %{public}d, isEnableFusion: %{public}d, isEnableVm: %{public}d",
+        isEnableHmos, isEnableFusion, isEnableVm);
+    if (isEnableHmos || isEnableFusion || isEnableVm) {
         return true;
     }
     return false;

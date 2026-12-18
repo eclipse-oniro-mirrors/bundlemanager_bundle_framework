@@ -151,7 +151,9 @@ ErrCode BmsExtensionDataMgr::QueryAbilityInfos(const Want &want, int32_t userId,
             LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
             return ERR_APPEXECFWK_NULL_PTR;
         }
-        return bundleMgrExtPtr->QueryAbilityInfos(want, userId, abilityInfos);
+        ErrCode ret = bundleMgrExtPtr->QueryAbilityInfos(want, userId, abilityInfos);
+        APP_LOGI_NOFUNC("EXT QueryAbilityInfos size:%{public}zu ret:%{public}d", abilityInfos.size(), ret);
+        return ret;
     }
     LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
     return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
@@ -167,7 +169,25 @@ ErrCode BmsExtensionDataMgr::QueryAbilityInfosWithFlag(const Want &want, int32_t
             LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
             return ERR_APPEXECFWK_NULL_PTR;
         }
-        return bundleMgrExtPtr->QueryAbilityInfosWithFlag(want, flags, userId, abilityInfos, isNewVersion);
+        ErrCode ret = bundleMgrExtPtr->QueryAbilityInfosWithFlag(want, flags, userId, abilityInfos, isNewVersion);
+        APP_LOGI_NOFUNC("EXT QueryAbilityInfosWithFlag size:%{public}zu ret:%{public}d", abilityInfos.size(), ret);
+        return ret;
+    }
+    LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
+    return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;
+}
+
+ErrCode BmsExtensionDataMgr::QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+    std::vector<ExtensionAbilityInfo> &extensionInfos)
+{
+    if ((Init() == ERR_OK) && handler_) {
+        auto bundleMgrExtPtr =
+            BundleMgrExtRegister::GetInstance().GetBundleMgrExt(bmsExtension_.bmsExtensionBundleMgr.extensionName);
+        if (bundleMgrExtPtr == nullptr) {
+            LOG_W(BMS_TAG_QUERY, "bundleMgrExtPtr is nullptr");
+            return ERR_APPEXECFWK_NULL_PTR;
+        }
+        return bundleMgrExtPtr->QueryExtensionAbilityInfos(want, flags, userId, extensionInfos);
     }
     LOG_W(BMS_TAG_QUERY, "access bms-extension failed");
     return ERR_BUNDLE_MANAGER_INSTALL_FAILED_BUNDLE_EXTENSION_NOT_EXISTED;

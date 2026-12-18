@@ -236,6 +236,8 @@ public:
      * @return
      */
     void ToJson(nlohmann::json &jsonObject) const;
+    static bool ReplacePersistedIdentity(nlohmann::json &record, const InnerBundleUserInfo &expected,
+        const InnerBundleUserInfo &replacement);
     /**
      * @brief Transform the json object to InnerBundleInfo object.
      * @param jsonObject Indicates the obtained json object.
@@ -2450,6 +2452,8 @@ public:
     void UpdateExtensionSandboxInfo(const std::vector<std::string> &typeList);
     std::vector<std::string> GetAllExtensionDirsInSpecifiedModule(const std::string &moduleName) const;
     std::vector<std::string> GetAllExtensionDirs() const;
+    ErrCode GetExtensionSandboxDataDir(const std::string &extensionName,
+        const std::string &sandboxDataDir, std::string &dir) const;
     void UpdateExtensionDataGroupInfo(const std::string &key, const std::vector<std::string> &dataGroupIds);
     void SetAppDistributionType(const std::string &appDistributionType);
 
@@ -2655,6 +2659,14 @@ public:
     {
         return isCompressedPreload_;
     }
+    void SetRecordUserId(int32_t recordUserId)
+    {
+        recordUserId_ = recordUserId;
+    }
+    int32_t GetRecordUserId() const
+    {
+        return recordUserId_;
+    }
     bool isAbilityNameExist(const std::string &moduleName, const std::string &abilityName) const;
     bool GetPluginBundleInfoByName(
         const int32_t userId, const std::string pluginBundleName, PluginBundleInfo &pluginBundleInfo) const;
@@ -2710,6 +2722,10 @@ private:
 
     // Dual-mode: true if installed as secondary-mode different-package app (DB key + dir prefixed).
     bool isDualModeCloneApp_ = false;
+
+    // User-isolate: owner user of this record; INVALID_USERID means a shared-layer record
+    // (states of all installing users aggregated in innerBundleUserInfos_).
+    int32_t recordUserId_ = Constants::INVALID_USERID;
 
     bool isCompressedPreload_ = false;
     BundleStatus bundleStatus_ = BundleStatus::ENABLED;

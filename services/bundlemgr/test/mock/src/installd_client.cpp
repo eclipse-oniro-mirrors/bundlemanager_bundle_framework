@@ -32,13 +32,126 @@ int32_t g_clearSessionProvisionCacheRet = 0;
 int32_t g_migrateBundleDirsOwnerCallCount = 0;
 // Failure injection knob for the RefreshBundleDirsAfterUidChange best-effort branch.
 int32_t g_migrateBundleDirsOwnerRet = 0;
+// LinkDedupedSo knobs: call count, captured params, IPC ret, injected musl code.
+// Internal linkage: another mock used by other suites defines the same knob
+// names; test files arm them via the *ForTest accessors below, never extern.
+static int32_t g_linkDedupedSoCallCount = 0;
+static int32_t g_linkDedupedSoIpcRet = ERR_OK;
+static uint32_t g_linkDedupedSoResultCode = 0;
+// Shared-HSP save chain stub knob (MoveSharedHspToCodeDir + VerifyCodeSignatureForHap):
+// an unsigned fixture cannot pass the signature step, so normal-flow tests stub both
+int32_t g_sharedHspSaveStubRet = -1;
 bool g_mockCleanBundleDataDirResult = true;
+// ParseReconcileCache knobs (query transfer): call recording plus result/param
+// injection, so the BundleMgrHostImpl transfer tests can assert without a real
+// installd service. Internal linkage for the same reason as the LinkDedupedSo knobs
+// above (the installd-host mock keeps its own reconcile-cache call log); tests arm
+// them via the *ForTest accessors below, never extern. v12: the retired isExist
+// out-param leaves the no-record state to the NOT_EXIST result code.
+static int32_t g_parseReconcileCacheCallCount = 0;
+static std::string g_lastParseReconcileCacheBundleName;
+static ErrCode g_parseReconcileCacheRet = ERR_OK;
+static ReconcileCacheParam g_parseReconcileCacheParam;
+// v13: batch query knobs — call recording plus result-list injection (the
+// per-file skip logic lives in the real installd walk, never this client
+// boundary). Internal linkage like the single-query knobs above; tests arm
+// them via the *ForTest accessors, never extern.
+static int32_t g_queryAllReconcileCacheCallCount = 0;
+static ErrCode g_queryAllReconcileCacheRet = ERR_OK;
+static std::vector<ReconcileCacheParam> g_queryAllReconcileCacheResult;
+
+void ResetParseReconcileCacheStateForTest()
+{
+    g_parseReconcileCacheCallCount = 0;
+    g_lastParseReconcileCacheBundleName.clear();
+    g_parseReconcileCacheRet = ERR_OK;
+    g_parseReconcileCacheParam = ReconcileCacheParam();
+    g_queryAllReconcileCacheCallCount = 0;
+    g_queryAllReconcileCacheRet = ERR_OK;
+    g_queryAllReconcileCacheResult.clear();
+}
+
+int32_t GetParseReconcileCacheCallCountForTest()
+{
+    return g_parseReconcileCacheCallCount;
+}
+
+bool GetLastParseReconcileCacheParamForTest(std::string &bundleName)
+{
+    if (g_parseReconcileCacheCallCount == 0) {
+        return false;
+    }
+    bundleName = g_lastParseReconcileCacheBundleName;
+    return true;
+}
+
+void SetParseReconcileCacheResultForTest(ErrCode ret, const ReconcileCacheParam &param)
+{
+    g_parseReconcileCacheRet = ret;
+    g_parseReconcileCacheParam = param;
+}
+
+// WriteReconcileCache knobs (create/remove): call recording plus the
+// captured params and the passthrough IPC ret. The app-service-fwk suite links
+// the REAL installd host impl, whose UID gate rejects in the host environment,
+// so its VM-14 assertions observe this client boundary. Internal linkage for
+// the same reason as the ParseReconcileCache knobs above; tests arm them via
+// the *ForTest accessors below, never extern.
+static int32_t g_createReconcileCacheCallCount = 0;
+static ErrCode g_lastCreateReconcileCacheRet = ERR_OK;
+static ReconcileCacheParam g_lastCreateReconcileCacheParam;
+static int32_t g_removeReconcileCacheCallCount = 0;
+static ErrCode g_lastRemoveReconcileCacheRet = ERR_OK;
+static std::string g_lastRemoveReconcileCacheBundleName;
+
+void ResetWriteReconcileCacheStateForTest()
+{
+    g_createReconcileCacheCallCount = 0;
+    g_lastCreateReconcileCacheRet = ERR_OK;
+    g_lastCreateReconcileCacheParam = ReconcileCacheParam();
+    g_removeReconcileCacheCallCount = 0;
+    g_lastRemoveReconcileCacheRet = ERR_OK;
+    g_lastRemoveReconcileCacheBundleName.clear();
+}
+
+int32_t GetCreateReconcileCacheCallCountForTest()
+{
+    return g_createReconcileCacheCallCount;
+}
+
+bool GetLastCreateReconcileCacheParamForTest(ReconcileCacheParam &param, ErrCode &ret)
+{
+    if (g_createReconcileCacheCallCount == 0) {
+        return false;
+    }
+    param = g_lastCreateReconcileCacheParam;
+    ret = g_lastCreateReconcileCacheRet;
+    return true;
+}
+
+int32_t GetRemoveReconcileCacheCallCountForTest()
+{
+    return g_removeReconcileCacheCallCount;
+}
+
+bool GetLastRemoveReconcileCacheParamForTest(std::string &bundleName, ErrCode &ret)
+{
+    if (g_removeReconcileCacheCallCount == 0) {
+        return false;
+    }
+    bundleName = g_lastRemoveReconcileCacheBundleName;
+    ret = g_lastRemoveReconcileCacheRet;
+    return true;
+}
 
 namespace {
 // Capture knob for every IsExistDir query of the current test (pass-coverage
 // assertions, e.g. proving the dedicated other-mode rebuild pass queried a
 // variant's dir). Test cases reset it before driving the flow under test.
 std::vector<std::string> g_isExistDirPaths;
+// Applies only to the path configured by the current test.
+thread_local std::string g_bootReconcileDataDir;
+thread_local int32_t g_bootReconcileDataDirUid = 0;
 }
 
 // Test-only helpers for the IsExistDir query captures; declare them in test files.
@@ -55,13 +168,29 @@ std::vector<std::string> GetIsExistDirPathsForTest()
 namespace {
 bool g_processBinFilesCalled = false;
 VerifyBinParam g_lastVerifyBinParam;
+bool g_processBundleInstallNativeCalled = false;
+InstallHnpParam g_lastInstallHnpParam;
 CreateDirParam g_lastMigrateBundleDirsOwnerParam;
+std::string g_lastLinkDedupedSoBundleName;
+std::string g_lastLinkDedupedSoLibraryPath;
+std::string g_lastLinkDedupedSoSha256;
 }
 
 void ResetProcessBinFilesParamForTest()
 {
     g_processBinFilesCalled = false;
     g_lastVerifyBinParam = VerifyBinParam();
+    g_processBundleInstallNativeCalled = false;
+    g_lastInstallHnpParam = InstallHnpParam();
+}
+
+bool GetProcessBundleInstallNativeParamForTest(InstallHnpParam &installHnpParam)
+{
+    if (!g_processBundleInstallNativeCalled) {
+        return false;
+    }
+    installHnpParam = g_lastInstallHnpParam;
+    return true;
 }
 
 void ResetClearSessionProvisionCacheCountForTest()
@@ -82,6 +211,12 @@ void ResetMigrateBundleDirsOwnerStateForTest()
     g_lastMigrateBundleDirsOwnerParam = CreateDirParam();
 }
 
+void SetBootReconcileDataDirForTest(const std::string &path, int32_t uid)
+{
+    g_bootReconcileDataDir = path;
+    g_bootReconcileDataDirUid = uid;
+}
+
 int32_t GetMigrateBundleDirsOwnerCallCountForTest()
 {
     return g_migrateBundleDirsOwnerCallCount;
@@ -94,6 +229,52 @@ bool GetLastMigrateBundleDirsOwnerParamForTest(CreateDirParam &createDirParam)
     }
     createDirParam = g_lastMigrateBundleDirsOwnerParam;
     return true;
+}
+
+void ResetLinkDedupedSoStateForTest()
+{
+    g_linkDedupedSoCallCount = 0;
+    g_linkDedupedSoIpcRet = ERR_OK;
+    g_linkDedupedSoResultCode = 0;
+    g_lastLinkDedupedSoBundleName.clear();
+    g_lastLinkDedupedSoLibraryPath.clear();
+    g_lastLinkDedupedSoSha256.clear();
+}
+
+int32_t GetLinkDedupedSoCallCountForTest()
+{
+    return g_linkDedupedSoCallCount;
+}
+
+bool GetLastLinkDedupedSoParamForTest(std::string &bundleName, std::string &libraryPath, std::string &sha256)
+{
+    if (g_linkDedupedSoCallCount == 0) {
+        return false;
+    }
+    bundleName = g_lastLinkDedupedSoBundleName;
+    libraryPath = g_lastLinkDedupedSoLibraryPath;
+    sha256 = g_lastLinkDedupedSoSha256;
+    return true;
+}
+
+void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet)
+{
+    g_linkDedupedSoIpcRet = ipcRet;
+}
+
+void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode)
+{
+    g_linkDedupedSoResultCode = resultCode;
+}
+
+void SetSharedHspSaveStubRetForTest(int32_t stubRet)
+{
+    g_sharedHspSaveStubRet = stubRet;
+}
+
+void ResetSharedHspSaveStubForTest()
+{
+    g_sharedHspSaveStubRet = -1;
 }
 
 bool GetProcessBinFilesParamForTest(VerifyBinParam &verifyBinParam)
@@ -312,6 +493,8 @@ ErrCode InstalldClient::ExtractHnpFilesByScene(const ExtractHnpFilesParam &extra
 
 ErrCode InstalldClient::ProcessBundleInstallNative(const InstallHnpParam &installHnpParam)
 {
+    g_processBundleInstallNativeCalled = true;
+    g_lastInstallHnpParam = installHnpParam;
     return CallService(&IInstalld::ProcessBundleInstallNative, installHnpParam);
 }
 
@@ -431,13 +614,15 @@ ErrCode InstalldClient::CleanBundleDirs(const std::vector<std::string> &dirs, bo
 }
 
 
-ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, const int32_t userId, const int32_t appIndex)
 {
     if (g_remainingSuccessfulCalls <= 0) {
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
     g_remainingSuccessfulCalls = g_remainingSuccessfulCalls - 1;
-    return CallService(&IInstalld::GetBundleInodeCount, uid, inodeCount);
+    return CallService(&IInstalld::GetBundleInodeCount, uid, inodeCount,
+        bundleName, userId, appIndex);
 }
 
 ErrCode InstalldClient::CleanBundleDataDirByName(
@@ -453,35 +638,36 @@ ErrCode InstalldClient::CleanBundleDataDirByName(
 
 ErrCode InstalldClient::GetBundleStats(const std::string &bundleName, const int32_t userId,
     std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids, const int32_t appIndex,
-    const uint32_t statFlag, const std::vector<std::string> &moduleNameList)
+    const uint32_t statFlag, const std::vector<std::string> &moduleNameList, int64_t *inodeCount)
 {
     if (bundleName.empty()) {
         APP_LOGE("bundleName is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
     return CallService(&IInstalld::GetBundleStats, bundleName, userId, bundleStats,
-        uids, appIndex, statFlag, moduleNameList);
+        uids, appIndex, statFlag, moduleNameList, inodeCount);
 }
 
 ErrCode InstalldClient::BatchGetBundleStats(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats)
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId)
 {
     if (bundleNames.empty() || uidMap.empty()) {
         APP_LOGE("bundleNames or uidMap is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
-    return CallService(&IInstalld::BatchGetBundleStats, bundleNames, uidMap, bundleStats);
+    return CallService(&IInstalld::BatchGetBundleStats, bundleNames, uidMap, bundleStats, userId);
 }
 
-ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats,
+    const std::vector<int32_t> &uids, const std::vector<std::string> &bundleNames, const int32_t userId)
 {
     if (uids.empty()) {
         APP_LOGE("uids is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
-    return CallService(&IInstalld::GetAllBundleStats, bundleStats, uids);
+    return CallService(&IInstalld::GetAllBundleStats, bundleStats, uids, bundleNames, userId);
 }
 
 ErrCode InstalldClient::SetDirApl(const std::string &dir, const std::string &bundleName, const std::string &apl,
@@ -719,6 +905,11 @@ ErrCode InstalldClient::GetFileStat(const std::string &file, BundleDirScene scen
         APP_LOGE("params are invalid");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
+    if (file == g_bootReconcileDataDir && scene == BundleDirScene::GET_USER_DATA_FILE_STAT) {
+        fileStat.isDir = true;
+        fileStat.uid = g_bootReconcileDataDirUid;
+        return ERR_OK;
+    }
 
     return CallService(&IInstalld::GetFileStat, file, scene, fileStat);
 }
@@ -874,6 +1065,10 @@ ErrCode InstalldClient::ExtractEncryptedSoFiles(const std::string &hapPath, cons
 
 ErrCode InstalldClient::VerifyCodeSignatureForHap(const CodeSignatureParam &codeSignatureParam)
 {
+    // stub knob: see g_sharedHspSaveStubRet (normal-flow shared install tests)
+    if (g_sharedHspSaveStubRet >= 0) {
+        return g_sharedHspSaveStubRet;
+    }
     if (codeSignatureParam.modulePath.empty()) {
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
@@ -1042,6 +1237,10 @@ ErrCode InstalldClient::MovePluginHspToCodeDir(const std::string &hostBundleName
 ErrCode InstalldClient::MoveSharedHspToCodeDir(const std::string &bundleName, const std::string &moduleName,
     const std::string &sourceHspPath, uint32_t versionCode)
 {
+    // stub knob: see g_sharedHspSaveStubRet (normal-flow shared install tests)
+    if (g_sharedHspSaveStubRet >= 0) {
+        return g_sharedHspSaveStubRet;
+    }
     if (bundleName.empty() || moduleName.empty() || sourceHspPath.empty()) {
         APP_LOGE("params are invalid");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
@@ -1235,7 +1434,21 @@ ErrCode InstalldClient::MigrateBundleDirsOwner(const CreateDirParam &createDirPa
 {
     g_migrateBundleDirsOwnerCallCount++;
     g_lastMigrateBundleDirsOwnerParam = createDirParam;
+    if (!g_bootReconcileDataDir.empty() && g_migrateBundleDirsOwnerRet == ERR_OK) {
+        g_bootReconcileDataDirUid = createDirParam.uid;
+    }
     return g_migrateBundleDirsOwnerRet;
+}
+
+ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256, uint32_t &resultCode)
+{
+    g_linkDedupedSoCallCount++;
+    g_lastLinkDedupedSoBundleName = bundleName;
+    g_lastLinkDedupedSoLibraryPath = libraryPath;
+    g_lastLinkDedupedSoSha256 = sha256;
+    resultCode = g_linkDedupedSoResultCode;
+    return g_linkDedupedSoIpcRet;
 }
 
 void InstalldClient::OnLoadSystemAbilityFail() {}
@@ -1253,6 +1466,85 @@ ErrCode InstalldClient::CopyAbcFile(const std::string &bundleName, int32_t userI
 ErrCode InstalldClient::BundleInstallFinished(const std::string &bundleName)
 {
     return CallService(&IInstalld::BundleInstallFinished, bundleName);
+}
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    ErrCode ret = CallService(&IInstalld::CreateReconcileCache, param);
+    // Record the write attempt at this client boundary (result included): the
+    // host impl may reject it, but "the pipeline asked for a cache write with
+    // these params" is the fact the VM-14 assertions check.
+    ++g_createReconcileCacheCallCount;
+    g_lastCreateReconcileCacheParam = param;
+    g_lastCreateReconcileCacheRet = ret;
+    return ret;
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    ErrCode ret = CallService(&IInstalld::RemoveReconcileCache, bundleName);
+    ++g_removeReconcileCacheCallCount;
+    g_lastRemoveReconcileCacheBundleName = bundleName;
+    g_lastRemoveReconcileCacheRet = ret;
+    return ret;
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    // Test double form: record the transfer call and inject the armed result so the
+    // BundleMgrHostImpl query tests stay independent of the real installd service.
+    // v12: the armed ret IS the wire state — ERR_OK delivers the record param,
+    // NOT_EXIST stands for the no-record state, anything else is a failure.
+    ++g_parseReconcileCacheCallCount;
+    g_lastParseReconcileCacheBundleName = bundleName;
+    if (g_parseReconcileCacheRet != ERR_OK) {
+        return g_parseReconcileCacheRet;
+    }
+    param = g_parseReconcileCacheParam;
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // Test double form (v13): record the transfer call and inject the armed
+    // list — ERR_OK delivers the records, anything else is the walk-level
+    // failure. The skip-on-parse-failure semantics live installd-side.
+    ++g_queryAllReconcileCacheCallCount;
+    if (g_queryAllReconcileCacheRet != ERR_OK) {
+        return g_queryAllReconcileCacheRet;
+    }
+    params = g_queryAllReconcileCacheResult;
+    return ERR_OK;
+}
+
+int32_t GetQueryAllReconcileCacheCallCountForTest()
+{
+    return g_queryAllReconcileCacheCallCount;
+}
+
+void SetQueryAllReconcileCacheResultForTest(ErrCode ret, const std::vector<ReconcileCacheParam> &params)
+{
+    g_queryAllReconcileCacheRet = ret;
+    g_queryAllReconcileCacheResult = params;
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: forward through the real proxy chain so the lifecycle
+    // true-IPC observation holds (walk -> client -> proxy -> host -> mock
+    // host impl records the batch) — mirroring the single-record forwarding
+    // form; the per-record fan-out lives installd-side.
+    return CallService(&IInstalld::BatchCreateReconcileCache, params, std::ref(failedCount));
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

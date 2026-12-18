@@ -96,6 +96,28 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     installer.DeleteUninstallCloneBundleInfo(bundleName, userId, appIndex);
     Security::AccessToken::AccessTokenIDEx accessTokenIdEx;
     installer.RecoverHapToken(userId, 1, accessTokenIdEx, info, "");
+
+    // Cover remaining methods declared in the header but not yet exercised.
+    // InstallCloneApp with a non-empty parameters map exercises the 4-argument
+    // overload (parameters path) which the earlier 3-argument calls skip.
+    std::map<std::string, std::string> parameters;
+    parameters[fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH)] =
+        fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    installer.InstallCloneApp(randomBundleName, Constants::START_USERID, appIndex, parameters);
+    installer.InstallCloneApp(emptyBundleName, randomUserId, randomAppIndex, parameters);
+
+    // DeleteUninstalledCloneData: declared private, uncovered until now.
+    installer.DeleteUninstalledCloneData(randomBundleName, randomUserId, randomAppIndex);
+    installer.DeleteUninstalledCloneData(emptyBundleName, Constants::START_USERID, appIndex);
+
+    // ProcessBundleShareFiles: declared private, uncovered until now.
+    uint32_t tokenId = fdp.ConsumeIntegral<uint32_t>();
+    installer.ProcessBundleShareFiles(info, randomBundleName, randomUserId, tokenId);
+    installer.ProcessBundleShareFiles(info, emptyBundleName, Constants::START_USERID, tokenId);
+
+    // HandleAppClonePreferenceOnUninstall: declared private, uncovered until now.
+    installer.HandleAppClonePreferenceOnUninstall(randomBundleName, randomUserId, randomAppIndex);
+    installer.HandleAppClonePreferenceOnUninstall(emptyBundleName, Constants::START_USERID, appIndex);
     return true;
 }
 }

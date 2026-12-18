@@ -868,6 +868,21 @@ public:
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
+    /**
+     * @brief Clears cache data of a specified application and returns the cleaned size.
+     * @param bundleName Indicates the bundle name of the application whose cache data is to be cleared.
+     * @param cleanCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @param userId description the user id.
+     * @param appIndex Indicates the app index.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanBundleCacheFilesWithSize(
+        const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
+        int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
     virtual ErrCode CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCallback> cleanCacheCallback)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
@@ -1578,6 +1593,16 @@ public:
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
 
+    /**
+     * @brief Clears cache data of all applications and returns the cleaned size.
+     * @param processCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> processCacheCallback)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
     virtual sptr<IExtendResourceManager> GetExtendResourceManager()
     {
         return nullptr;
@@ -1911,6 +1936,20 @@ public:
     }
 
     virtual ErrCode CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    /**
+     * @brief Create the data directories of a specified application.
+     * @param bundleName Indicates the bundle name of the application.
+     * @param userId Indicates a concrete user ID (negative ids are not
+     *                supported); the directories are created only for this user.
+     * @param appIndex Indicates the app index, 0 for normal app, > 0 for clone app.
+     * @return Returns ERR_OK if the data directories created successfully; returns error code otherwise.
+     */
+    virtual ErrCode CreateBundleDataDirByBundleName(
+        const std::string &bundleName, int32_t userId, int32_t appIndex)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
@@ -2441,6 +2480,24 @@ public:
 
     virtual ErrCode GetAlternateModuleState(const std::string &bundleName, const std::string &moduleName,
         int64_t versionCode, bool &enabled)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+
+    /**
+     * @brief Obtains the calling application's extension sandbox directory name for the current foreground user.
+     *
+     * The bundle name and app index are resolved from the calling UID in the current mode.
+     * Only the caller's own instance installed for the current foreground user can be queried.
+     * It returns the directory name only for an
+     * INPUTMETHOD extension that requires an independent sandbox; it does not return an absolute path.
+     * @param extensionName Indicates the extension ability name.
+     * @param dir Indicates the obtained directory name, not an absolute path. It is cleared when this
+     * method returns an error.
+     * @return Returns ERR_OK on success; returns ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST if
+     * no matching extension sandbox directory exists; returns an error code otherwise.
+     */
+    virtual ErrCode GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }

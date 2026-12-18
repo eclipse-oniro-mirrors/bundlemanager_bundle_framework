@@ -83,6 +83,10 @@ struct InstallParam : public Parcelable {
     // even though NeedDualModeHandle(policy) would be true. Mutually exclusive with
     // forceCrossModeOTAInstall; in-process only, not marshalled over IPC.
     bool forceCrossModeOTAInstall = false;
+    // Escape reinstall of an already installed application by bundleName (InstallExistedBundleByBundleName).
+    // In-process only, not marshalled over IPC. Used to adapt dual-mode/install flow for replacing an
+    // existing target instance without re-deriving cross-mode counterpart routing.
+    bool isEscapeReinstall = false;
     // allow patch app downgrade install
     bool allowPatchDowngrade = false;
     bool isCheckDebugApp = false;
@@ -141,6 +145,7 @@ private:
 public:
     static constexpr const char* RENAME_INSTALL_KEY = "ohos.bms.param.renameInstall";
     static constexpr const char* ENTERPRISE_FOR_ALL_USER_KEY = "ohos.bms.param.enterpriseForAllUser";
+    static constexpr const char* USER_ISOLATE_INSTALL_KEY = "ohos.bms.param.bundleUserIsolate";
     static constexpr const char* PARAMETERS_VALUE_TRUE = "true";
 
     bool GetForceExecuted() const
@@ -212,6 +217,16 @@ public:
             parameters.at(ENTERPRISE_FOR_ALL_USER_KEY) == PARAMETERS_VALUE_TRUE;
     }
 
+    // Whether this install request carries the user-isolate intent marker
+    // (parameters[USER_ISOLATE_INSTALL_KEY] == "true"). A value convention on the existing
+    // parameters map - the map is already marshalled over IPC and exposed by the JS/ANI
+    // install options - so there is no signature, protocol or public API change.
+    bool IsUserIsolateInstall() const
+    {
+        return parameters.find(USER_ISOLATE_INSTALL_KEY) != parameters.end() &&
+            parameters.at(USER_ISOLATE_INSTALL_KEY) == PARAMETERS_VALUE_TRUE;
+    }
+
     int32_t GetNotarizationCredentialStatus() const
     {
         auto it = parameters.find(Constants::NOTARIZATION_CREDENTIAL_STATUS_KEY);
@@ -266,6 +281,9 @@ public:
         enableState = (it->second == PARAMETERS_VALUE_TRUE);
         return true;
     }
+
+    // Set by the stream installer after checking the extracted APP. Internal to the service.
+    bool isLargeAppInstall = false;
 
 private:
     bool CheckPermission() const;

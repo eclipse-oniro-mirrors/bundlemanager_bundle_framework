@@ -291,7 +291,7 @@ ErrCode IndependentSkillsInstaller::CheckAndParseFiles(
 
     std::vector<std::string> checkedHspPaths;
     // check hsp paths
-    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths);
+    ErrCode result = BundleUtil::CheckFilePath(hspPaths, checkedHspPaths, true, PackageCheckMode::LEGACY_INSTALL);
     CHECK_SKILLS_RESULT(result, "Hsp file check failed %{public}d");
 
     // check file type

@@ -32,6 +32,13 @@ public:
      */
     virtual void OnCleanCacheFinished(bool succeeded) override;
 
+    /**
+     * @brief Called when clean cache files progress finished through the proxy object.
+     * @param result Indicates the result code of the clean cache files progress.
+     * @param cleanedSize Indicates the size of the cleaned cache files.
+     */
+    virtual void OnCleanCacheFinishedWithSize(int32_t result, uint64_t cleanedSize) override;
+
 private:
     static inline BrokerDelegator<CleanCacheCallbackProxy> delegator_;
 };

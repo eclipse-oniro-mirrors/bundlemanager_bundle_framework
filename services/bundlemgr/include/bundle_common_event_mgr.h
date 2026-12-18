@@ -86,6 +86,7 @@ struct NotifyBundleEvents {
     std::string abilityName = "";
     std::string appId;
     std::string appIdentifier;
+    std::vector<std::string> oldAppIds;
     std::string appDistributionType;
     std::string sandboxCreatorBundleName;
     std::string developerId;

@@ -33,8 +33,6 @@ ohos_fuzztest("BMSUninstallBundleResourceRdbFuzzTest") {
     "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
     "${services_path}/bundlemgr/src/installd/installd_service.cpp",
     "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp",
-    "${services_path}/bundlemgr/src/bundle_resource/uninstall_bundle_resource_rdb.cpp",
-    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_param.cpp",
   ]
 
   sources += bundle_install_sources
@@ -67,7 +65,6 @@ ohos_fuzztest("BMSUninstallBundleResourceRdbFuzzTest") {
     "hilog:libhilog",
     "hitrace:hitrace_meter",
     "init:libbegetutil",
-    "i18n:intl_util",
     "jsoncpp:jsoncpp",
     "safwk:system_ability_fwk",
     "samgr:samgr_proxy",
@@ -138,6 +135,14 @@ ohos_fuzztest("BMSUninstallBundleResourceRdbFuzzTest") {
   if (global_resmgr_enable) {
     defines += [ "GLOBAL_RESMGR_ENABLE" ]
     external_deps += [ "resource_management:global_resmgr" ]
+  }
+  if (global_i18n_enable) {
+    defines += [ "GLOBAL_I18_ENABLE" ]
+    external_deps += [ "i18n:intl_util" ]
+  }
+  if (bundle_framework_bundle_resource) {
+    defines += [ "BUNDLE_FRAMEWORK_BUNDLE_RESOURCE" ]
+    sources += bundle_resource
   }
   if (hicollie_enable) {
     external_deps += [ "hicollie:libhicollie" ]

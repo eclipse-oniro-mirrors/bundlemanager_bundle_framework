@@ -65,6 +65,7 @@
 #include "inner_bundle_clone_common.h"
 #include "inner_patch_info.h"
 #include "installd_client.h"
+#include "reconcile_cache_helper.h"
 #include "install_exception_mgr.h"
 #include "memory/memory_compactor.h"
 #include "module_json_updater.h"
@@ -131,7 +132,7 @@ const std::vector<std::string> FINGERPRINTS = {
     "const.comp.hl.product_base_version.real"
 };
 constexpr const char* OTA_FLAG = "otaFlag";
-constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshed";
+constexpr const char* STOCK_CATEGORY_REFRESHED = "dualModeStockCategoryRefreshedV2";
 // pre bundle profile
 constexpr const char* DEFAULT_PRE_BUNDLE_ROOT_DIR = "/system";
 constexpr const char* MODULE_UPDATE_PRODUCT_SUFFIX = "/etc/app/module_update";
@@ -174,6 +175,7 @@ constexpr const char* OTA_SHARED_HSP_TASK = "OTA_SHARED_HSP_TASK";
 constexpr const char* OTA_PREINSTALL_BUNDLE_TASK = "OTA_PREINSTALL_BUNDLE_TASK";
 constexpr const char* OTA_PATCH_BUNDLE_TASK = "OTA_PATCH_BUNDLE_TASK";
 constexpr int64_t SCAN_TIMEOUT_MS = 5 * 60 * 1000;
+constexpr const char* DUAL_BUNDLE_PREFIX = "+clone-10000";
 
 std::set<PreScanInfo> installList_;
 std::set<PreScanInfo> onDemandInstallList_;
@@ -541,6 +543,10 @@ void BMSEventHandler::MarkRebuildStart()
     if (!bmsPara->SaveBmsParam(ServiceConstants::DB_REBUILD_MARK,
         ServiceConstants::DB_REBUILD_MARK_DOING)) {
         LOG_E(BMS_TAG_DEFAULT, "save db rebuild mark failed");
+        // SaveBmsParam does not expose the rdb error code, the generic sql error
+        // stands in as the proxy so the failed mark write stays countable
+        EventReport::SendDbErrorEvent(ServiceConstants::BUNDLE_RDB_NAME,
+            static_cast<int32_t>(DB_OPERATION_TYPE::INSERT), NativeRdb::E_SQLITE_ERROR);
     }
 }
 
@@ -608,6 +614,10 @@ void BMSEventHandler::BundleBootStartEvent()
     UpdateOtaFlag(OTAFlag::MIGRATE_UNINSTALL_BUNDLE_RESOURCE);
     UpdateOtaFlag(OTAFlag::MIGRATE_SKILL_DIR);
     UpdateOtaFlag(OTAFlag::UPDATE_NATIVE_CHILD_PROCESS_PRELOAD_SO_LIST);
+    // First boot (NO_INSTALLED_DATA) has built the full cache set through the
+    // real install pipeline: mark the one-shot OTA rebuild as done so the
+    // next OTA upgrade skips the redundant stock rebuild.
+    UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
     PerfProfile::GetInstance().Dump();
 }
 
@@ -634,6 +644,11 @@ void BMSEventHandler::BundleRebootStartEvent()
         ModuleJsonUpdater::UpdateModuleJsonAsync();
         ProcessDeleteResourceSlaveDb();
         ProcessMigrateUninstallBundleResource();
+        // Rebuild the bundle-level reconcile cache for every installed bundle
+        // after the OTA state settles: idempotent, failures never block the
+        // boot (v16: runs inline — the rebuild and the flag write complete
+        // before this branch returns, so no update hook can race them).
+        ProcessReconcileCacheForOTA();
     } else {
         if (BundleSpmManager::IsEnabled() && !IsAccessTokenMigrationFinished()) {
             LOG_I(BMS_TAG_DEFAULT, "Non-OTA reboot: ensure atm migration finished before SPM operations");
@@ -2641,7 +2656,7 @@ bool BMSEventHandler::NeedProcessOtaNewPreloadInstall(const std::string &bundleN
         std::vector<std::string> filePaths;
         ErrCode checkRet = IsPreInstallCompressed(scanPath) ?
             PreCompressHandler::GetCompressedArchivesFromBundlePath(scanPath, filePaths) :
-            BundleUtil::CheckFilePath({scanPath}, filePaths);
+            BundleUtil::CheckFilePath({scanPath}, filePaths, false, PackageCheckMode::PREINSTALL);
         if (checkRet != ERR_OK || filePaths.empty()) {
             LOG_NOFUNC_W(BMS_TAG_DEFAULT, "obtain real path failed : %{public}s", bundleName.c_str());
             return false;
@@ -3252,7 +3267,7 @@ std::vector<std::string> BMSEventHandler::ObtainRealPath(const std::vector<std::
         std::vector<std::string> realHapPaths;
         for (const auto &path : filePaths) {
             std::vector<std::string> hapFilePathVec = {path};
-            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths);
+            (void)BundleUtil::CheckFilePath(hapFilePathVec, realHapPaths, false, PackageCheckMode::PREINSTALL);
         }
         filePaths = realHapPaths.empty() ? filePaths : realHapPaths;
     }
@@ -4343,6 +4358,9 @@ void BMSEventHandler::ProcessRebootBundleUninstall()
             if (!bundlePaths.empty() && bundlePaths.front().find(ServiceConstants::DATA_PRELOAD_APP) == 0) {
                 continue;
             }
+            if (bundleName.find(DUAL_BUNDLE_PREFIX) == 0) {
+                continue;
+            }
             LOG_I(BMS_TAG_DEFAULT, "ProcessRebootBundleUninstall OTA uninstall app(%{public}s)", bundleName.c_str());
             InnerBundleInfo innerBundleInfo;
             bool isFactoryCompressed = dataMgr->FetchInnerBundleInfo(bundleName, innerBundleInfo) &&
@@ -4952,7 +4970,8 @@ bool BMSEventHandler::CheckAndParseHapFiles(
 {
     std::vector<std::string> hapFilePathVec { hapFilePath };
     std::vector<std::string> realPaths;
-    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths);
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    auto ret = BundleUtil::CheckFilePath(hapFilePathVec, realPaths, false, mode);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "File path %{public}s invalid", hapFilePath.c_str());
         return false;
@@ -5580,6 +5599,7 @@ void BMSEventHandler::PatchSystemHspInstall(const std::string &path, bool isOta)
         if ((versionCode <= hasInstalledInfo.GetVersionCode()) && IsHspPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s downgrade",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         }
         InstallParam installParam;
@@ -5630,6 +5650,7 @@ void BMSEventHandler::PatchSharedHspInstall(const std::string &path)
         if ((versionCode <= hasInstalledInfo.GetVersionCode()) && IsHspPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s downgrade",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         }
         InstallParam installParam;
@@ -5684,6 +5705,7 @@ void BMSEventHandler::PatchSystemBundleInstall(const std::string &path, bool isO
         if ((hapVersionCode <= hasInstalledInfo.versionCode) && IsHapPathExist(hasInstalledInfo)) {
             LOG_W(BMS_TAG_DEFAULT, "bundleName: %{public}s: hapVersionCode is less than old hap versionCode",
                 bundleName.c_str());
+            SendBundleUpdateFailedEvent(hasInstalledInfo, ERR_APPEXECFWK_OTA_INSTALL_VERSION_DOWNGRADE, true);
             continue;
         } else if (hapVersionCode <= hasInstalledInfo.versionCode) {
             EventReport::SendTriggerFallbackEvent(HighRiskOperationType::PATCH_INSTALL_MISSING_HAP, bundleName,
@@ -5932,6 +5954,12 @@ void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo)
 
 void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode)
 {
+    SendBundleUpdateFailedEvent(bundleInfo, errorCode, false);
+}
+
+void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, const int32_t errorCode,
+    bool isPatch)
+{
     LOG_I(BMS_TAG_DEFAULT, "SendBundleUpdateFailedEvent start, bundleName:%{public}s", bundleInfo.name.c_str());
     EventInfo eventInfo;
     eventInfo.userId = Constants::ANY_USERID;
@@ -5939,12 +5967,30 @@ void BMSEventHandler::SendBundleUpdateFailedEvent(const BundleInfo &bundleInfo, 
     eventInfo.versionCode = bundleInfo.versionCode;
     eventInfo.errCode = errorCode;
     eventInfo.isPreInstallApp = bundleInfo.isPreInstallApp;
+    eventInfo.isPatch = isPatch;
     eventInfo.callingUid = IPCSkeleton::GetCallingUid();
+    // Dual-mode fields: CURRENT_MODE (-1 on non-dual-mode devices) plus DEVICE_MODE_DISTRIBUTION_POLICY
+    // and APP_INDEX (DUAL_MODE_CLONE_APP_INDEX=10000 for the secondary clone variant) distinguish the
+    // same-name-different-package app's primary/secondary package body in the UPDATE exception event.
+    eventInfo.currentMode = DualModeHelper::IsDualModeDevice() ? DualModeHelper::GetSysMode() : -1;
+    eventInfo.deviceModeDistributionPolicy = static_cast<int32_t>(bundleInfo.deviceModeDistributionPolicy);
+    eventInfo.appIndex = bundleInfo.applicationInfo.appIndex;
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr != nullptr) {
         dataMgr->GetOdidByBundleName(bundleInfo.name, eventInfo.odid);
     }
     EventReport::SendBundleSystemEvent(BundleEventType::UPDATE, eventInfo);
+}
+
+void BMSEventHandler::SendBundleUpdateFailedEvent(const InnerBundleInfo &innerBundleInfo, const int32_t errorCode,
+    bool isPatch)
+{
+    BundleInfo bundleInfo = innerBundleInfo.GetBaseBundleInfo();
+    // GetBaseBundleInfo does not populate the dual-mode clone appIndex; resolve it from the
+    // InnerBundleInfo so the secondary clone variant is reported with DUAL_MODE_CLONE_APP_INDEX.
+    bundleInfo.applicationInfo.appIndex = innerBundleInfo.IsDualModeCloneApp()
+        ? ServiceConstants::DUAL_MODE_CLONE_APP_INDEX : Constants::INITIAL_APP_INDEX;
+    SendBundleUpdateFailedEvent(bundleInfo, errorCode, isPatch);
 }
 
 void BMSEventHandler::UpdatePreinstallDB(
@@ -7017,6 +7063,105 @@ void BMSEventHandler::ProcessMigrateUninstallBundleResource()
     }
 }
 
+void BMSEventHandler::ProcessReconcileCacheForOTA()
+{
+    // One-shot per device: once the first post-OTA rebuild completes the flag
+    // is set and later upgrades skip the walk entirely — from then on the
+    // install/update/uninstall hooks keep every record fresh.
+    bool isHandled = false;
+    (void)CheckOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE, isHandled);
+    if (isHandled) {
+        APP_LOGI_NOFUNC("reconcile cache rebuild already done, skip");
+        return;
+    }
+
+    // v16: run inline on the calling boot-event thread (no detached worker).
+    // The v15 batch transfer (one IPC + installd's FFRT fan-out) keeps the
+    // wall time bounded, and finishing before the OTA boot branch returns
+    // closes the async window in which a post-OTA update hook could write a
+    // fresh record that this walk's stale snapshot would later overwrite —
+    // the installd-side striped locks guarantee per-file atomicity, not
+    // cross-writer ordering. The walk only touches static entry points, so
+    // no lifetime is carried across the call.
+    InnerProcessReconcileCacheForOTA();
+    // Set the flag once the walk completes (per-pair failures included):
+    // stragglers are repaired by that bundle's own install/update hooks.
+    (void)UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
+}
+
+void BMSEventHandler::InnerProcessReconcileCacheForOTA()
+{
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records start");
+    auto dataMgr = GetDataMgrFromService();
+    if (dataMgr == nullptr) {
+        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
+        return;
+    }
+    // Full enumeration over the settled post-OTA state: one record per
+    // bundle (v11: a single shared copy under the public directory — the
+    // record content is bundle-level and identical for every user, so no
+    // user-dimension derivation, cross-user types included). Idempotent: a
+    // same-name atomic replace, so a retried pass (flag not yet set) is
+    // harmless; per-bundle failures never block the walk.
+    int32_t total = 0;
+    int32_t failed = 0;
+    // v15 batch: records are collected across both maps and handed to
+    // installd in one transfer (per-bundle failures were one IPC each
+    // before — the batch call collapses the transfer count to one and the
+    // fan-out runs installd-side).
+    std::vector<ReconcileCacheParam> params;
+    // Loop body shared by both maps: same-name occupants of bundleInfos_ and
+    // tempBundleInfos_ are independent variants (primary app vs its
+    // +clone-10000+ clone), each record rebuilding its own cache file through
+    // its own clone flag — no key-based dedup.
+    auto collectRecords = [&total, &failed, &params](const std::map<std::string, InnerBundleInfo> &infos) {
+        for (const auto &infoPair : infos) {
+            const InnerBundleInfo &info = infoPair.second;
+            ReconcileCacheParam param;
+            if (!ReconcileCacheHelper::BuildParam(info, param)) {
+                ++failed;
+                APP_LOGW_NOFUNC("build reconcile cache param failed, bundleName: %{public}s",
+                    info.GetBundleName().c_str());
+                continue;
+            }
+            ++total;
+            params.push_back(param);
+        }
+    };
+    collectRecords(dataMgr->GetAllInnerBundleInfos());
+    // Dual-mode: the other mode's different-package apps live hidden in
+    // tempBundleInfos_ (classified at boot) and, when upgrading from a
+    // version without the cache mechanism, carry no historical write point —
+    // the walk covers them too. Gated the same way as the classification
+    // itself: tempBundleInfos_ is never populated on non-dual-mode devices.
+    if (DualModeHelper::IsDualModeDevice()) {
+        collectRecords(dataMgr->GetAllTempInnerBundleInfos());
+    }
+    if (params.empty()) {
+        // Nothing settled to rebuild (or every BuildParam failed): skip the
+        // batch transfer entirely — an empty list is a legal no-op either way.
+        APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+            total, failed);
+        return;
+    }
+    int32_t batchFailed = 0;
+    ErrCode ret = InstalldClient::GetInstance()->BatchCreateReconcileCache(params, batchFailed);
+    if (ret != ERR_OK) {
+        // Transfer-level failure: the whole batch went unprocessed — count
+        // every record as failed (the OTA flag is still set below, so each
+        // bundle's own install/update hooks repair its straggler record).
+        failed += static_cast<int32_t>(params.size());
+        APP_LOGW_NOFUNC("batch create reconcile cache failed, errCode=%{public}d, records: "
+            "%{public}zu", ret, params.size());
+    } else {
+        // Per-record failures never blocked the batch (best-effort): only
+        // the failed share is counted back.
+        failed += batchFailed;
+    }
+    APP_LOGI_NOFUNC("reconcile cache rebuilt for OTA, records: %{public}d, failed: %{public}d",
+        total, failed);
+}
+
 DualModePackageInfo BMSEventHandler::ParseDualModePackageInfo(
     const std::string &bundleName,
     const std::string &scanPathIter,
@@ -7086,11 +7231,10 @@ void BMSEventHandler::HandleDualModeNewInstall(
     if (!pkgInfo.isDiffPackage) {
         if (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
             pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY) {
-            // MAIN_ONLY/SUB_ONLY package: matching the current mode installs directly; otherwise cross-mode.
-            bool matchCurrentMode =
-                (pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && !isCurrentSecondary) ||
-                (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && isCurrentSecondary);
-            if (matchCurrentMode) {
+            // MAIN_ONLY/SUB_ONLY package: the current mode's persisted policy set decides (the
+            // same source as the boot policy-driven classification). The set displays this
+            // policy type -> install directly into bundleInfos_; otherwise cross-mode (hidden).
+            if (DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
                 dualModePolicyForNewMap[bundleName] = pkgInfo.policy;
                 needInstallSysMap[bundleName] = std::make_pair(std::vector<std::string>{scanPathIter}, removable);
                 LOG_I(BMS_TAG_DEFAULT, "dual-mode new install (single-mode, current mode): %{public}s",
@@ -7160,8 +7304,8 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
     // a) same-name-different-package (policies 4/6/8): the other mode's package needs an update with the
     //    opposite-side haps; when that side is not installed (legacy devices upgraded from a build without
     //    the dual-mode mechanism), re-install it unless the user uninstalled it;
-    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the policy does not match the
-    //    current mode, the hidden side also needs a cross-mode update;
+    // b) MAIN_ONLY/SUB_ONLY apps of the same-name-same-package kind: when the current mode's persisted
+    //    policy set does not display the policy type, the hidden side also needs a cross-mode update;
     // c) IDENTICAL same-name-same-package (3/5/7): one package serves both modes, no counterpart exists,
     //    the current-mode flow handles it; skipped here.
     const bool isDiffPackage = pkgInfo.isDiffPackage;
@@ -7172,11 +7316,10 @@ void BMSEventHandler::ProcessDualModeCrossUpdateIfNeeded(
         return;
     }
     const bool singleModeMismatch =
-        isSingleMode &&
-        ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-         (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary));
+        isSingleMode && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy);
     if (isSingleMode && !singleModeMismatch) {
-        // MAIN_ONLY/SUB_ONLY matching the current mode: normal current-mode update, no cross task.
+        // MAIN_ONLY/SUB_ONLY displayed by the current mode's policy set: normal current-mode
+        // update, no cross task.
         return;
     }
     // Cross-mode task haps: the opposite-side list for different-package; for a mismatched single-mode
@@ -7327,13 +7470,13 @@ bool BMSEventHandler::IsSkipNormalOtaFlow(const DualModePackageInfo &pkgInfo)
     if (!DualModeHelper::IsDualModeDevice()) {
         return false;
     }
-    bool isCurrentSecondary = DualModeHelper::IsSecondaryMode();
-    // MAIN_ONLY in secondary mode / SUB_ONLY in primary mode: the current-mode flow does nothing
-    // (their cross-mode install/update is decided separately in HandleDualModeNewInstall /
-    // ProcessDualModeCrossUpdateIfNeeded).
-    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY && isCurrentSecondary) ||
-        (pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY && !isCurrentSecondary)) {
-        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not for current mode");
+    // MAIN_ONLY/SUB_ONLY not displayed by the current mode's persisted policy set: the
+    // current-mode flow does nothing (their cross-mode install/update is decided separately
+    // in HandleDualModeNewInstall / ProcessDualModeCrossUpdateIfNeeded).
+    if ((pkgInfo.policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        pkgInfo.policy == DeviceModeDistributionPolicy::SUB_ONLY)
+        && !DualModeHelper::IsPolicyVisibleInCurrentMode(pkgInfo.policy)) {
+        LOG_D(BMS_TAG_DEFAULT, "skip normal ota flow, single-mode app not displayed in current mode");
         return true;
     }
     return false;

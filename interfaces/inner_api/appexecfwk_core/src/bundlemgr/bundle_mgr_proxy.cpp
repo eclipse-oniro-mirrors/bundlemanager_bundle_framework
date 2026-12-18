@@ -2169,6 +2169,52 @@ ErrCode BundleMgrProxy::CleanBundleCacheFiles(
     return reply.ReadInt32();
 }
 
+ErrCode BundleMgrProxy::CleanBundleCacheFilesWithSize(
+    const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback, int32_t userId,
+    int32_t appIndex)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    APP_LOGD("begin to CleanBundleCacheFilesWithSize of %{public}s, userId:%{public}d, appIndex:%{public}d",
+        bundleName.c_str(), userId, appIndex);
+    if (bundleName.empty()) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to bundleName empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    if (cleanCacheCallback == nullptr) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to write InterfaceToken fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(bundleName)) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to write bundleName fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteRemoteObject(cleanCacheCallback->AsObject())) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize, for write parcel failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to write userId fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(appIndex)) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize due to write appIndex fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE, data, reply)) {
+        APP_LOGE("fail to CleanBundleCacheFilesWithSize from server");
+        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
+    }
+    return reply.ReadInt32();
+}
+
 ErrCode BundleMgrProxy::CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCallback> cleanCacheCallback)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -5734,6 +5780,43 @@ ErrCode BundleMgrProxy::CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirE
     return reply.ReadInt32();
 }
 
+ErrCode BundleMgrProxy::CreateBundleDataDirByBundleName(
+    const std::string &bundleName, int32_t userId, int32_t appIndex)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    LOG_D(BMS_TAG_QUERY, "CreateBundleDataDirByBundleName Called. "
+        "bundleName: %{public}s, userId: %{public}d, appIndex: %{public}d",
+        bundleName.c_str(), userId, appIndex);
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_QUERY, "Invalid param, bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        LOG_E(BMS_TAG_QUERY, "Write interfaceToken failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteString(bundleName)) {
+        LOG_E(BMS_TAG_QUERY, "Write bundleName failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(userId)) {
+        LOG_E(BMS_TAG_QUERY, "Write userId failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteInt32(appIndex)) {
+        LOG_E(BMS_TAG_QUERY, "Write appIndex failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME, data, reply)) {
+        LOG_E(BMS_TAG_QUERY, "Call failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return reply.ReadInt32();
+}
+
 ErrCode BundleMgrProxy::MigrateData(const std::vector<std::string> &sourcePaths, const std::string &destinationPath)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -6137,16 +6220,25 @@ template<typename T>
 ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
     MessageParcel &reply, std::vector<T> &parcelableInfos)
 {
-    size_t dataSize = static_cast<size_t>(reply.ReadInt32());
+    int32_t rawDataSize = reply.ReadInt32();
+    if (rawDataSize < 0) {
+        APP_LOGE("Invalid data size %{public}d", rawDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    size_t dataSize = static_cast<size_t>(rawDataSize);
     if (dataSize == 0) {
         APP_LOGW("Parcel no data");
         return ERR_OK;
+    }
+    if (dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("Data size too large %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
 
     void *buffer = nullptr;
     if (dataSize > MAX_IPC_REWDATA_SIZE) {
         APP_LOGI("dataSize is too large, use ashmem");
-        if (GetParcelInfoFromAshMem(reply, buffer) != ERR_OK) {
+        if (GetParcelInfoFromAshMem(reply, dataSize, buffer) != ERR_OK) {
             APP_LOGE("read data from ashmem fail, length %{public}zu", dataSize);
             return ERR_APPEXECFWK_PARCEL_ERROR;
         }
@@ -6159,6 +6251,10 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     MessageParcel tempParcel;
     if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
+        // ParseFrom failed means the buffer ownership is NOT transferred to tempParcel,
+        // free it here to avoid memory leak
+        free(buffer);
+        buffer = nullptr;
         APP_LOGE("Fail to ParseFrom");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
@@ -6176,6 +6272,19 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
 
     return ERR_OK;
 }
+
+// Explicit instantiation for BundleInfo: required because unit tests in a separate
+// translation unit call InnerGetVectorFromParcelIntelligent<BundleInfo> directly.
+// The BundleStorageStats and StringParcelable instantiations are likewise explicitly
+// instantiated so that the unit tests (a separate translation unit) can drive every
+// instantiation's branches directly. This is a testability-only change; runtime
+// behavior is unchanged.
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleInfo>(
+    MessageParcel &reply, std::vector<BundleInfo> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleStorageStats>(
+    MessageParcel &reply, std::vector<BundleStorageStats> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<StringParcelable>(
+    MessageParcel &reply, std::vector<StringParcelable> &parcelableInfos);
 
 bool BundleMgrProxy::SendTransactCmd(BundleMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply)
 {
@@ -7625,6 +7734,37 @@ ErrCode BundleMgrProxy::CleanAllBundleCache(const sptr<IProcessCacheCallback> pr
     return ERR_OK;
 }
 
+ErrCode BundleMgrProxy::CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> processCacheCallback)
+{
+    APP_LOGI("CleanAllBundleCacheWithSize start");
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("fail to CleanAllBundleCacheWithSize due to params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor())) {
+        APP_LOGE("failed to CleanAllBundleCacheWithSize due to write MessageParcel fail");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (!data.WriteRemoteObject(processCacheCallback->AsObject())) {
+        APP_LOGE("fail to CleanAllBundleCacheWithSize, for write parcel failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE, data, reply)) {
+        APP_LOGE("fail to CleanAllBundleCacheWithSize from server");
+        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
+    }
+    ErrCode res = reply.ReadInt32();
+    if (res != ERR_OK) {
+        APP_LOGE("fail to CleanAllBundleCacheWithSize from reply: %{public}d", res);
+        return res;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrProxy::SetAppDistributionTypes(std::set<AppDistributionTypeEnum> &appDistributionTypeEnums)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -7759,6 +7899,35 @@ ErrCode BundleMgrProxy::GetAllBundleDirs(int32_t userId, std::vector<BundleDir> 
         BundleMgrInterfaceCode::GET_ALL_BUNDLE_DIRS, data, bundleDirs);
 }
 
+ErrCode BundleMgrProxy::GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    dir.clear();
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(GetDescriptor()) || !data.WriteString(extensionName)) {
+        APP_LOGE("Write extension sandbox dir query failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    MessageParcel reply;
+    if (!SendTransactCmd(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR, data, reply)) {
+        APP_LOGE("Fail to get extension sandbox dir from server");
+        return ERR_BUNDLE_MANAGER_IPC_TRANSACTION;
+    }
+    int32_t ret = ERR_OK;
+    if (!reply.ReadInt32(ret)) {
+        APP_LOGE("Read extension sandbox dir result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    if (!reply.ReadString(dir) || dir.empty()) {
+        APP_LOGE("Read extension sandbox dir failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrProxy::RegisterPluginEventCallback(const sptr<IBundleEventCallback> pluginEventCallback)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -7815,8 +7984,12 @@ ErrCode BundleMgrProxy::UnregisterPluginEventCallback(const sptr<IBundleEventCal
     return reply.ReadInt32();
 }
 
-ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&data)
+ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data)
 {
+    if (dataSize == 0 || dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("failed due to wrong data size: %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
     sptr<Ashmem> ashMem = reply.ReadAshmem();
     if (ashMem == nullptr) {
         APP_LOGE("Ashmem is nullptr");
@@ -7828,8 +8001,13 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t ashMemSize = ashMem->GetAshmemSize();
-    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM)) {
-        APP_LOGE("failed due to wrong size: %{public}d", ashMemSize);
+    // Forward compatibility: the server is allowed to allocate an ashmem larger than dataSize
+    // (for example, a page-aligned or capacity-rounded allocation). Only require
+    // ashMemSize >= dataSize and copy exactly dataSize bytes; an ashmem smaller than dataSize
+    // is rejected to prevent an out-of-bounds read.
+    if ((ashMemSize <= 0) || ashMemSize > static_cast<int32_t>(MAX_PARCEL_CAPACITY_OF_ASHMEM) ||
+        static_cast<size_t>(ashMemSize) < dataSize) {
+        APP_LOGE("failed due to wrong size: %{public}d, expect at least %{public}zu", ashMemSize, dataSize);
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     int32_t offset = 0;
@@ -7838,12 +8016,12 @@ ErrCode BundleMgrProxy::GetParcelInfoFromAshMem(MessageParcel &reply, void *&dat
         APP_LOGE("ashDataPtr is nullptr");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    data = malloc(ashMemSize);
+    data = malloc(dataSize);
     if (data == nullptr) {
         APP_LOGE("failed due to malloc data failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
-    if (memcpy_s(data, ashMemSize, ashDataPtr, ashMemSize) != EOK) {
+    if (memcpy_s(data, dataSize, ashDataPtr, dataSize) != EOK) {
         free(data);
         data = nullptr;
         APP_LOGE("failed due to memcpy_s failed");

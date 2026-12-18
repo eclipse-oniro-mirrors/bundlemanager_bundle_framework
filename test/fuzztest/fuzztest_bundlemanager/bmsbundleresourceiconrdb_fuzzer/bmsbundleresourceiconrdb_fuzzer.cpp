@@ -90,6 +90,26 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     rdb.SetIsOnlineTheme(userId, isOnlineTheme);
     rdb.InnerProcessResourceIconInfos(launcherAbilityResourceInfo, IconResourceType::DYNAMIC_ICON, userId,
         launcherAbilityResourceInfos);
+    // Exercise the ALTERNATE_ICON enum value (previously unused) across the type-aware
+    // public methods so the type != UNKNOWN predicate path runs with type = ALTERNATE_ICON.
+    rdb.AddResourceIconInfo(userId, IconResourceType::ALTERNATE_ICON, info);
+    rdb.AddResourceIconInfos(userId, IconResourceType::ALTERNATE_ICON, resourceInfos);
+    rdb.DeleteResourceIconInfo(bundleName, userId, appIndex, IconResourceType::ALTERNATE_ICON);
+    rdb.DeleteResourceIconInfos(bundleName, userId, IconResourceType::ALTERNATE_ICON);
+    rdb.DeleteResourceIconInfos(bundleName, IconResourceType::ALTERNATE_ICON);
+    rdb.GetAllResourceIconName(userId, resourceNames, IconResourceType::ALTERNATE_ICON);
+    rdb.GetResourceIconInfos(bundleName, userId, appIndex, resourceFlag, launcherAbilityResourceInfos,
+        IconResourceType::ALTERNATE_ICON);
+    // Exercise the duplicate-entry replace branch in InnerProcessResourceIconInfos (the
+    // existing-entry erase-and-repush path): pre-seed the vector with a matching entry so
+    // the find_if match succeeds. ALTERNATE_ICON targets the (DYNAMIC|ALTERNATE && !online)
+    // branch and THEME_ICON targets the (THEME && online) branch; together they reach the
+    // replace logic regardless of the fuzzed isOnlineTheme value.
+    launcherAbilityResourceInfos.push_back(launcherAbilityResourceInfo);
+    rdb.InnerProcessResourceIconInfos(launcherAbilityResourceInfo, IconResourceType::ALTERNATE_ICON, userId,
+        launcherAbilityResourceInfos);
+    rdb.InnerProcessResourceIconInfos(launcherAbilityResourceInfo, IconResourceType::THEME_ICON, userId,
+        launcherAbilityResourceInfos);
     return true;
 }
 }

@@ -875,7 +875,7 @@ void CompressExcute(napi_env env, AsyncZipCallbackInfo *asyncZipCallbackInfo)
 
 napi_value CompressFile(napi_env env, napi_callback_info info)
 {
-    APP_LOGD("napi begin CompressFile");
+    APP_LOGI_NOFUNC("ZlibDiag CompressFile enter");
     NapiArg args(env, info);
     if (!args.Init(ARGS_SIZE_THREE, ARGS_SIZE_FOUR)) {
         APP_LOGE("init args failed");
@@ -916,7 +916,7 @@ napi_value CompressFile(napi_env env, napi_callback_info info)
     }
     CompressExcute(env, asyncZipCallbackInfo);
     callbackPtr.release();
-    APP_LOGD("napi end CompressFile");
+    APP_LOGI_NOFUNC("ZlibDiag end CompressFile");
     return promise;
 }
 
@@ -942,7 +942,7 @@ void DecompressExcute(napi_env env, AsyncZipCallbackInfo *asyncZipCallbackInfo)
 
 napi_value DecompressFile(napi_env env, napi_callback_info info)
 {
-    APP_LOGD("napi begin DecompressFile");
+    APP_LOGI_NOFUNC("ZlibDiag DecompressFile enter");
     NapiArg args(env, info);
     if (!args.Init(ARGS_SIZE_TWO, ARGS_SIZE_FOUR)) {
         BusinessError::ThrowError(env, ERROR_PARAM_CHECK_ERROR, WRONG_PARAM);
@@ -981,6 +981,7 @@ napi_value DecompressFile(napi_env env, napi_callback_info info)
     }
     DecompressExcute(env, asyncZipCallbackInfo);
     callbackPtr.release();
+    APP_LOGI_NOFUNC("ZlibDiag end DecompressFile");
     return promise;
 }
 

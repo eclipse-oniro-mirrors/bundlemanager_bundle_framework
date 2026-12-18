@@ -21,6 +21,7 @@
 #include "bundle_mgr_proxy.h"
 #include "clean_cache_callback.h"
 #include "common_func.h"
+#include "process_cache_callback_host.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -45,6 +46,10 @@ public:
     static ErrCode InnerGetPermissionDef(const std::string& permissionName, PermissionDef& permissionDef);
     static ErrCode InnerCleanBundleCacheCallback(
         const std::string &bundleName, int32_t appIndex, const OHOS::sptr<CleanCacheCallback> cleanCacheCallback);
+    static ErrCode InnerCleanBundleCacheWithSizeCallback(const std::string &bundleName, int32_t appIndex,
+        const OHOS::sptr<CleanCacheCallback> cleanCacheCallback, uint64_t &cleanedSize);
+    static ErrCode InnerCleanAllBundleCacheWithSizeCallback(
+        const OHOS::sptr<ProcessCacheCallbackHost> processCacheCallback, uint64_t &cleanedSize);
     static ErrCode InnerGetAppProvisionInfo(
         const std::string& bundleName, int32_t userId, AppProvisionInfo& appProvisionInfo);
     static ErrCode InnerGetAllAppProvisionInfo(const int32_t userId, std::vector<AppProvisionInfo>& appProvisionInfos);

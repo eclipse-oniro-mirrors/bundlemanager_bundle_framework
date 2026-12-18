@@ -652,6 +652,79 @@ napi_value CleanAllBundleCache(napi_env env, napi_callback_info info)
     return promise;
 }
 
+void CleanAllBundleCacheWithSizeExec(napi_env env, void *data)
+{
+    CleanAllBundleCacheWithSizeCallbackInfo *asyncCallbackInfo =
+        reinterpret_cast<CleanAllBundleCacheWithSizeCallbackInfo *>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return;
+    }
+
+    asyncCallbackInfo->cacheCallback = OHOS::sptr(new (std::nothrow) ProcessCacheCallbackHost());
+    if (asyncCallbackInfo->cacheCallback == nullptr) {
+        APP_LOGE("cacheCallback is null");
+        asyncCallbackInfo->err = ERROR_BUNDLE_SERVICE_EXCEPTION;
+        return;
+    }
+
+    uint64_t cleanedSize = 0;
+    asyncCallbackInfo->err = BundleManagerHelper::InnerCleanAllBundleCacheWithSizeCallback(
+        asyncCallbackInfo->cacheCallback, cleanedSize);
+    APP_LOGI("CleanAllBundleCacheWithSize call, result is %{public}d", asyncCallbackInfo->err);
+    if (asyncCallbackInfo->err == NO_ERROR) {
+        asyncCallbackInfo->cleanedSize = cleanedSize;
+    }
+    APP_LOGI("CleanAllBundleCacheWithSize exec end");
+}
+
+void CleanAllBundleCacheWithSizeComplete(napi_env env, napi_status status, void *data)
+{
+    CleanAllBundleCacheWithSizeCallbackInfo *asyncCallbackInfo =
+        reinterpret_cast<CleanAllBundleCacheWithSizeCallbackInfo *>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return;
+    }
+    std::unique_ptr<CleanAllBundleCacheWithSizeCallbackInfo> callbackPtr{ asyncCallbackInfo };
+    napi_value result[ARGS_SIZE_TWO] = { 0 };
+    if (asyncCallbackInfo->err == NO_ERROR) {
+        NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[0]));
+        uint64_t cleanedSize = asyncCallbackInfo->cleanedSize;
+        if (cleanedSize > uint64_t(INT64_MAX)) {
+            APP_LOGW("value out of range for int64");
+            cleanedSize = uint64_t(INT64_MAX);
+        }
+        NAPI_CALL_RETURN_VOID(
+            env, napi_create_int64(env, static_cast<int64_t>(cleanedSize), &result[ARGS_POS_ONE]));
+    } else {
+        APP_LOGE("asyncCallbackInfo errCode: %{public}d", asyncCallbackInfo->err);
+        result[0] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
+            CLEAN_ALL_BUNDLE_CACHE_AND_GET_SIZE, Constants::PERMISSION_REMOVECACHEFILE);
+    }
+    CommonFunc::NapiReturnDeferred<CleanAllBundleCacheWithSizeCallbackInfo>(
+        env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
+}
+
+napi_value CleanAllBundleCacheWithSize(napi_env env, napi_callback_info info)
+{
+    APP_LOGD("begin to CleanAllBundleCacheWithSize");
+
+    CleanAllBundleCacheWithSizeCallbackInfo *asyncCallbackInfo =
+        new (std::nothrow) CleanAllBundleCacheWithSizeCallbackInfo(env);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return nullptr;
+    }
+    std::unique_ptr<CleanAllBundleCacheWithSizeCallbackInfo> callbackPtr{ asyncCallbackInfo };
+    auto promise = CommonFunc::AsyncCallNativeMethod<CleanAllBundleCacheWithSizeCallbackInfo>(
+        env, asyncCallbackInfo, CLEAN_ALL_BUNDLE_CACHE_AND_GET_SIZE, CleanAllBundleCacheWithSizeExec,
+        CleanAllBundleCacheWithSizeComplete);
+    callbackPtr.release();
+    APP_LOGD("call CleanAllBundleCacheWithSize done");
+    return promise;
+}
+
 napi_value GetLaunchWant(napi_env env, napi_callback_info info)
 {
     APP_LOGD("NAPI GetLaunchWant call");
@@ -2316,7 +2389,7 @@ void CleanBundleCacheFilesExec(napi_env env, void *data)
         asyncCallbackInfo->bundleName, asyncCallbackInfo->appIndex, asyncCallbackInfo->cleanCacheCallback);
     if ((asyncCallbackInfo->err == NO_ERROR) && (asyncCallbackInfo->cleanCacheCallback != nullptr)) {
         // wait for OnCleanCacheFinished
-        APP_LOGI("clean exec wait");
+        APP_LOGD("clean exec wait");
         if (asyncCallbackInfo->cleanCacheCallback->WaitForCompletion()) {
             asyncCallbackInfo->err = asyncCallbackInfo->cleanCacheCallback->GetErr() ?
                 NO_ERROR : ERROR_BUNDLE_SERVICE_EXCEPTION;
@@ -2325,7 +2398,7 @@ void CleanBundleCacheFilesExec(napi_env env, void *data)
             asyncCallbackInfo->err = ERROR_BUNDLE_SERVICE_EXCEPTION;
         }
     }
-    APP_LOGI("clean exec end");
+    APP_LOGD("clean exec end");
 }
 
 void CleanBundleCacheFilesForSelfExec(napi_env env, void *data)
@@ -2455,6 +2528,100 @@ napi_value CleanBundleCacheFiles(napi_env env, napi_callback_info info)
         env, asyncCallbackInfo, "CleanBundleCacheFiles", CleanBundleCacheFilesExec, CleanBundleCacheFilesComplete);
     callbackPtr.release();
     APP_LOGD("napi call CleanBundleCacheFiles done");
+    return promise;
+}
+
+void CleanBundleCacheFilesWithSizeExec(napi_env env, void *data)
+{
+    CleanBundleCacheWithSizeCallbackInfo* asyncCallbackInfo =
+        reinterpret_cast<CleanBundleCacheWithSizeCallbackInfo*>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("error CleanBundleCacheWithSizeCallbackInfo is nullptr");
+        return;
+    }
+    if (asyncCallbackInfo->cleanCacheCallback == nullptr) {
+        asyncCallbackInfo->cleanCacheCallback = new (std::nothrow) CleanCacheCallback();
+        if (asyncCallbackInfo->cleanCacheCallback == nullptr) {
+            APP_LOGE("error failed to allocate CleanCacheCallback");
+            asyncCallbackInfo->err = ERROR_BUNDLE_SERVICE_EXCEPTION;
+            return;
+        }
+    }
+    uint64_t cleanedSize = 0;
+    asyncCallbackInfo->err = BundleManagerHelper::InnerCleanBundleCacheWithSizeCallback(
+        asyncCallbackInfo->bundleName, asyncCallbackInfo->appIndex,
+        asyncCallbackInfo->cleanCacheCallback, cleanedSize);
+    APP_LOGI("CleanBundleCacheFilesWithSize call, result is %{public}d", asyncCallbackInfo->err);
+    if (asyncCallbackInfo->err == NO_ERROR) {
+        asyncCallbackInfo->cleanedSize = cleanedSize;
+    }
+    APP_LOGI("clean with size exec end");
+}
+
+void CleanBundleCacheFilesWithSizeComplete(napi_env env, napi_status status, void *data)
+{
+    CleanBundleCacheWithSizeCallbackInfo* asyncCallbackInfo =
+        reinterpret_cast<CleanBundleCacheWithSizeCallbackInfo*>(data);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("asyncCallbackInfo is null");
+        return;
+    }
+    std::unique_ptr<CleanBundleCacheWithSizeCallbackInfo> callbackPtr {asyncCallbackInfo};
+    napi_value result[ARGS_SIZE_TWO] = { 0 };
+    // implement callback or promise
+    if (asyncCallbackInfo->err == NO_ERROR) {
+        NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[ARGS_POS_ZERO]));
+        uint64_t cleanedSize = asyncCallbackInfo->cleanedSize;
+        if (cleanedSize > uint64_t(INT64_MAX)) {
+            APP_LOGW("value out of range for int64");
+            cleanedSize = uint64_t(INT64_MAX);
+        }
+        NAPI_CALL_RETURN_VOID(
+            env, napi_create_int64(env, static_cast<int64_t>(cleanedSize), &result[ARGS_POS_ONE]));
+    } else {
+        result[ARGS_POS_ZERO] = BusinessError::CreateCommonError(env, asyncCallbackInfo->err,
+            CLEAN_BUNDLE_CACHE_FILES_AND_GET_SIZE, Constants::PERMISSION_REMOVECACHEFILE);
+    }
+    CommonFunc::NapiReturnDeferred<CleanBundleCacheWithSizeCallbackInfo>(
+        env, asyncCallbackInfo, result, ARGS_SIZE_TWO);
+}
+
+napi_value CleanBundleCacheFilesWithSize(napi_env env, napi_callback_info info)
+{
+    APP_LOGD("napi begin to CleanBundleCacheFilesWithSize");
+    NapiArg args(env, info);
+    CleanBundleCacheWithSizeCallbackInfo *asyncCallbackInfo =
+        new (std::nothrow) CleanBundleCacheWithSizeCallbackInfo(env);
+    if (asyncCallbackInfo == nullptr) {
+        APP_LOGE("CleanBundleCacheFilesWithSize asyncCallbackInfo is null");
+        return nullptr;
+    }
+    std::unique_ptr<CleanBundleCacheWithSizeCallbackInfo> callbackPtr {asyncCallbackInfo};
+    if (!args.Init(ARGS_SIZE_TWO, ARGS_SIZE_TWO)) {
+        APP_LOGE("CleanBundleCacheFilesWithSize napi func init failed");
+        BusinessError::ThrowTooFewParametersError(env, ERROR_PARAM_CHECK_ERROR);
+        return nullptr;
+    }
+    size_t maxArgc = args.GetMaxArgc();
+    if (maxArgc < ARGS_SIZE_TWO) {
+        APP_LOGE("param error");
+        BusinessError::ThrowTooFewParametersError(env, ERROR_PARAM_CHECK_ERROR);
+        return nullptr;
+    }
+    if (!CommonFunc::ParseString(env, args[ARGS_POS_ZERO], asyncCallbackInfo->bundleName)) {
+        APP_LOGE("CleanBundleCacheFilesWithSize bundleName is not a string");
+        BusinessError::ThrowParameterTypeError(env, ERROR_PARAM_CHECK_ERROR, PARAMETER_BUNDLE_NAME, TYPE_STRING);
+        return nullptr;
+    }
+    if (!ParseCleanBundleCacheFilesAppIndex(env, args[ARGS_POS_ONE], asyncCallbackInfo->appIndex)) {
+        return nullptr;
+    }
+
+    auto promise = CommonFunc::AsyncCallNativeMethod<CleanBundleCacheWithSizeCallbackInfo>(
+        env, asyncCallbackInfo, CLEAN_BUNDLE_CACHE_FILES_AND_GET_SIZE, CleanBundleCacheFilesWithSizeExec,
+        CleanBundleCacheFilesWithSizeComplete);
+    callbackPtr.release();
+    APP_LOGD("napi call CleanBundleCacheFilesWithSize done");
     return promise;
 }
 

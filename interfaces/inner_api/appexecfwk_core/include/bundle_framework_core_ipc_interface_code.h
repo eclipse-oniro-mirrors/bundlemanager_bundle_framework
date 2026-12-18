@@ -288,6 +288,11 @@ enum class BundleMgrInterfaceCode : uint32_t {
     CHECK_BUNDLE_EXIST_BY_DEVELOPER_ID_AND_ASSET_GROUP = 263,
     SET_ALTERNATE_MODULE_ENABLED = 264,
     GET_ALTERNATE_MODULE_STATE = 265,
+    GET_EXTENSION_SANDBOX_DATA_DIR = 266,
+    CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME = 267,
+    QUERY_RECONCILE_CACHE = 268,
+    CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE = 269,
+    CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE = 270,
 };
 
 /* SAID: 401-85 Interface No.85 subservice also provides the following interfaces */
@@ -358,6 +363,7 @@ enum class BundleInstallerInterfaceCode : uint8_t {
     CREATE_CLI_SANDBOX_APP = 20,
     DESTROY_CLI_SANDBOX_APP = 21,
     GET_ENTERPRISE_RE_SIGNATURE_CERT_INFO = 22,
+    INSTALL_EXISTED_BUNDLE_BY_BUNDLE_NAME = 23,
 };
 
 /* SAID: 401-28 Interface No.28 subservice also provides the following interfaces */
@@ -390,6 +396,7 @@ enum class LocalPluginInstallerInterfaceCode : uint8_t {
 /* SAID: 401-26 Interface No.26 subservice also provides the following interfaces */
 enum class CleanCacheCallbackInterfaceCode : uint8_t {
     ON_CLEAN_CACHE_CALLBACK = 0,
+    ON_CLEAN_CACHE_CALLBACK_WITH_SIZE = 1,
 };
 
 /* SAID: 401-234 Interface No.234 subservice also provides the following interfaces */
@@ -401,6 +408,7 @@ enum class GetLargestItemsCallbackInterfaceCode : uint8_t {
 enum class ProcessCacheCallbackInterfaceCode : uint8_t {
     GET_ALL_BUNDLE_CACHE = 0,
     CLEAN_ALL_BUNDLE_CACHE = 1,
+    CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE = 2,
 };
 
 /* SAID: 401-43 Interface No.43 subservice also provides the following interfaces */

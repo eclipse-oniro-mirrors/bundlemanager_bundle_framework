@@ -143,6 +143,21 @@ struct CleanAllBundleCacheCallbackInfo : public BaseCallbackInfo {
     OHOS::sptr<ProcessCacheCallbackHost> cacheCallback;
 };
 
+struct CleanBundleCacheWithSizeCallbackInfo : public BaseCallbackInfo {
+    explicit CleanBundleCacheWithSizeCallbackInfo(napi_env napiEnv) : BaseCallbackInfo(napiEnv) {}
+    std::string bundleName;
+    int32_t appIndex = 0;
+    uint64_t cleanedSize = 0;
+    OHOS::sptr<CleanCacheCallback> cleanCacheCallback;
+};
+
+struct CleanAllBundleCacheWithSizeCallbackInfo : public BaseCallbackInfo {
+    explicit CleanAllBundleCacheWithSizeCallbackInfo(napi_env napiEnv) : BaseCallbackInfo(napiEnv) {}
+
+    uint64_t cleanedSize = 0;
+    OHOS::sptr<ProcessCacheCallbackHost> cacheCallback;
+};
+
 struct AbilityIconCallbackInfo : public BaseCallbackInfo {
     explicit AbilityIconCallbackInfo(napi_env napiEnv) : BaseCallbackInfo(napiEnv) {}
     std::string bundleName;
@@ -496,6 +511,8 @@ napi_value GetAppCloneIdentity(napi_env env, napi_callback_info info);
 napi_value GetAllPluginInfo(napi_env env, napi_callback_info info);
 napi_value GetAllBundleCacheSize(napi_env env, napi_callback_info info);
 napi_value CleanAllBundleCache(napi_env env, napi_callback_info info);
+napi_value CleanBundleCacheFilesWithSize(napi_env env, napi_callback_info info);
+napi_value CleanAllBundleCacheWithSize(napi_env env, napi_callback_info info);
 napi_value GetLaunchWant(napi_env env, napi_callback_info info);
 napi_value MigrateData(napi_env env, napi_callback_info info);
 napi_value GetAllDynamicIconInfo(napi_env env, napi_callback_info info);

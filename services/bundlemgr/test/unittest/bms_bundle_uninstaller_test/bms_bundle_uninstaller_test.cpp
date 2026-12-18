@@ -404,6 +404,45 @@ HWTEST_F(BmsBundleUninstallerTest, Bundle_Uninstall_0200, Function | SmallTest |
 }
 
 /**
+ * @tc.number: UninstallBundle_ResetUninstallEventFields_001
+ * @tc.name: test UninstallBundle resets the uninstall event fields on entry
+ * @tc.desc: 1.event fields left over by a previous bundle in the same batch-uninstall session
+ *           are cleared before this bundle is processed
+ */
+HWTEST_F(BmsBundleUninstallerTest, UninstallBundle_ResetUninstallEventFields_001,
+    Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    // Residue from an earlier bundle in the same batch uninstall session.
+    installer.uninstallBundleOldAppIds_ = {"staleOldAppId"};
+    installer.uninstallBundleAppId_ = "staleBundleAppId";
+    installer.appIdentifier_ = "staleAppIdentifier";
+    ErrCode result = installer.UninstallBundle(ERROR_BUNDLE_NAME, InstallParam());
+    EXPECT_NE(result, ERR_OK);
+    EXPECT_TRUE(installer.uninstallBundleOldAppIds_.empty());
+    EXPECT_TRUE(installer.uninstallBundleAppId_.empty());
+    EXPECT_TRUE(installer.appIdentifier_.empty());
+}
+
+/**
+ * @tc.number: ResetInstallProperties_ClearUninstallFields_001
+ * @tc.name: test ResetInstallProperties clears the uninstall event fields
+ * @tc.desc: 1.the uninstall event fields are cleared together with the install state
+ */
+HWTEST_F(BmsBundleUninstallerTest, ResetInstallProperties_ClearUninstallFields_001,
+    Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    installer.uninstallBundleOldAppIds_ = {"staleOldAppId"};
+    installer.uninstallBundleAppId_ = "staleBundleAppId";
+    installer.appIdentifier_ = "staleAppIdentifier";
+    installer.ResetInstallProperties();
+    EXPECT_TRUE(installer.uninstallBundleOldAppIds_.empty());
+    EXPECT_TRUE(installer.uninstallBundleAppId_.empty());
+    EXPECT_TRUE(installer.appIdentifier_.empty());
+}
+
+/**
  * @tc.number: Bundle_Uninstall_0300
  * @tc.name: test the uninstall installed bundle with incorrect userId
  * @tc.desc: 1. the bundle name is correct

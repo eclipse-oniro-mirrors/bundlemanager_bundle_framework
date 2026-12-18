@@ -23,12 +23,13 @@ namespace {
 std::mutex BundleUtil::g_mutex;
 
 #ifdef BUNDLE_FRAMEWORK_BUNDLE_UTIL_RETURN_TRUE
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     return ERR_OK;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_OK;
 }
@@ -48,6 +49,32 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
     return ERR_OK;
 }
 
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
+    packageSize = 0;
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    return ERR_OK;
+}
+
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    return ERR_OK;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return false;
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    return true;
+}
+
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
     return true;
@@ -64,7 +91,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_OK;
 }
@@ -365,14 +392,25 @@ bool BundleUtil::GetBitValue(const uint8_t num, const uint8_t pos)
 {
     return false;
 }
+
+bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
+{
+    return true;
+}
+
+bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
+{
+    return true;
+}
 #endif
 #ifdef BUNDLE_FRAMEWORK_BUNDLE_UTIL_RETURN_FALSE
-ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath)
+ErrCode BundleUtil::CheckFilePath(const std::string &bundlePath, std::string &realPath, PackageCheckMode mode)
 {
     return -1;
 }
 
-ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths)
+ErrCode BundleUtil::CheckFilePath(const std::vector<std::string> &bundlePaths, std::vector<std::string> &realPaths,
+    bool rejectOversized, PackageCheckMode mode)
 {
     return -1;
 }
@@ -392,6 +430,31 @@ ErrCode BundleUtil::CheckFileSize(const std::string &bundlePath, const int64_t f
     return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
 }
 
+ErrCode BundleUtil::GetInstallPackageSize(const std::string &bundlePath, int64_t &packageSize)
+{
+    return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
+}
+
+ErrCode BundleUtil::AccumulateInstallPackageSize(const std::vector<std::string> &bundlePaths, int64_t &totalSize)
+{
+    return ERR_APPEXECFWK_INSTALL_STAT_FILE_FAILED;
+}
+
+ErrCode BundleUtil::CheckAppInstancePackageSize(const std::vector<std::string> &bundlePaths)
+{
+    return ERR_OK;
+}
+
+bool BundleUtil::IsLargeInstallPackage(int64_t packageSize)
+{
+    return false;
+}
+
+bool BundleUtil::CheckLargeInstallSpace(int64_t packageSize)
+{
+    return false;
+}
+
 bool BundleUtil::CheckSystemSize(const std::string &bundlePath, const std::string &diskPath)
 {
     return false;
@@ -408,7 +471,7 @@ bool BundleUtil::CheckSystemSizeAndHisysEvent(const std::string &path, const std
 }
 
 ErrCode BundleUtil::GetHapFilesFromBundlePath(const std::string& currentBundlePath,
-    std::vector<std::string>& hapFileList)
+    std::vector<std::string>& hapFileList, bool rejectOversized, PackageCheckMode mode)
 {
     return ERR_APPEXECFWK_INSTALL_FILE_PATH_EMPTY;
 }
@@ -706,6 +769,16 @@ void BundleUtil::ResetBit(const uint8_t pos, uint8_t &num)
 {}
 
 bool BundleUtil::GetBitValue(const uint8_t num, const uint8_t pos)
+{
+    return false;
+}
+
+bool BundleUtil::IsJsonNestedWithinDepth(const nlohmann::json &json, uint32_t maxDepth)
+{
+    return false;
+}
+
+bool BundleUtil::IsJsonDumpWithinLength(const nlohmann::json &json, uint64_t maxLength)
 {
     return false;
 }

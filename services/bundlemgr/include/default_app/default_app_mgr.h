@@ -46,6 +46,9 @@ public:
 
     ErrCode VerifyPermission(const std::string& permissionName) const;
 
+    ErrCode GetDefaultApplicationBackupData(int32_t userId, std::map<std::string, Element>& infos) const;
+    ErrCode SetDefaultApplicationRestoreData(int32_t userId, const std::map<std::string, Element>& infos) const;
+
     void HandleUninstallBundle(int32_t userId, const std::string& bundleName, const int32_t appIndex) const;
     void HandleInstallBundle(int32_t userId, const std::string& bundleName) const;
     void HandleCreateUser(int32_t userId) const;

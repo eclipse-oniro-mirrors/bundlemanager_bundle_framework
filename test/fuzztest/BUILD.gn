@@ -50,6 +50,8 @@ group("fuzztest") {
     "fuzztest_others/basebundleinstalleruninstallbundle_fuzzer:BaseBundleInstallerUnInstallBundleFuzzTest",
     "fuzztest_others/basebundleinstalleruninstallbundlebyuninstallparam_fuzzer:BaseBundleInstallerUninstallBundleByUninstallParamFuzzTest",
     "fuzztest_others/basebundleinstalleruninstallbundlemodule_fuzzer:BaseBundleInstallerUnInstallBundleModuleFuzzTest",
+    "fuzztest_others/bundleresparser_fuzzer:BundleResParserFuzzTest",
+    "fuzztest_others/bundleresprocess_fuzzer:BundleResProcessFuzzTest",
     "fuzztest_others/checkfileparam_fuzzer:CheckFileParamFuzzTest",
     "fuzztest_others/defaultapprdb_fuzzer:DefaultAppRdbFuzzTest",
     "fuzztest_others/deleteappjumpcontrolrule_fuzzer:DeleteAppJumpControlRuleFuzzTest",

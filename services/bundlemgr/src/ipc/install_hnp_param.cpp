@@ -14,7 +14,9 @@
  */
 
 #include "ipc/install_hnp_param.h"
+#include "bundle_constants.h"
 
+#include "app_log_tag_wrapper.h"
 #include "parcel_macro.h"
 #include "string_ex.h"
 
@@ -30,6 +32,9 @@ bool InstallHnpParam::ReadFromParcel(Parcel &parcel)
     appIdentifier = Str16ToStr8(parcel.ReadString16());
     int32_t hnpPathsSize;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, hnpPathsSize);
+    if (hnpPathsSize < 0 || hnpPathsSize > Constants::MAX_JSON_ARRAY_LENGTH) {
+        return false;
+    }
     CONTAINER_SECURITY_VERIFY(parcel, hnpPathsSize, &hnpPaths);
     for (int32_t i = 0; i < hnpPathsSize; ++i) {
         std::string hnpPath = Str16ToStr8(parcel.ReadString16());
@@ -37,6 +42,14 @@ bool InstallHnpParam::ReadFromParcel(Parcel &parcel)
     }
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, sessionId);
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isSideloadApp);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permissionBitmapLen);
+    if (permissionBitmapLen > BMS_PERMISSION_BITMAP_WORD_NUM) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid permissionBitmapLen: %{public}u", permissionBitmapLen);
+        return false;
+    }
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permissionBitmap[i]);
+    }
     return true;
 }
 
@@ -54,6 +67,10 @@ bool InstallHnpParam::Marshalling(Parcel &parcel) const
     }
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, sessionId);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, isSideloadApp);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permissionBitmapLen);
+    for (uint32_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, permissionBitmap[i]);
+    }
     return true;
 }
 
@@ -61,7 +78,7 @@ InstallHnpParam *InstallHnpParam::Unmarshalling(Parcel &parcel)
 {
     InstallHnpParam *info = new (std::nothrow) InstallHnpParam();
     if (info != nullptr && !info->ReadFromParcel(parcel)) {
-        APP_LOGE("read from parcel failed");
+        LOG_E(BMS_TAG_INSTALLD, "read from parcel failed");
         delete info;
         info = nullptr;
     }

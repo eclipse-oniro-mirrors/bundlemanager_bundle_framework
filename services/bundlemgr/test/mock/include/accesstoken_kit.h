@@ -30,6 +30,9 @@ namespace Security {
 namespace AccessToken {
 class AccessTokenKit {
 public:
+    static int32_t GetHapTokenIdentityList(std::vector<HapTokenIdentity>& infos);
+    static int32_t ReconcileHapPathInfoList(const std::vector<HapReconcileInfo>& infos);
+    static int32_t GetHapIdentity(const HapBaseInfo& info, Identity& identity);
     static AccessTokenIDEx AllocHapToken(const HapInfoParams& info, const HapPolicyParams& policy);
     static int DeleteToken(AccessTokenID tokenID, bool isTokenReserved = false);
     /* Get token type by ATM service */
@@ -89,9 +92,15 @@ public:
     static int GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes);
     static int32_t ResetDatabaseRecoveryStatus();
     static bool IsCliToolToken(uint64_t tokenId);
+    static bool TransferPermissionToOpcode(const std::string& permissionName, uint32_t& permCode);
+    static bool TransferOpcodeToPermission(uint32_t permCode, std::string& permissionName);
 };
 
 // Test hooks for BMS unit tests only.
+void SetBootReconcileResponses(int32_t listResult, const std::vector<HapTokenIdentity>& identities,
+    const std::vector<int32_t>& pathResults);
+std::vector<size_t> GetBootReconcileBatchSizes();
+int32_t GetBootReconcileQueryCount();
 void PushInitHapTokenResultForTest(int32_t ret);
 void ClearInitHapTokenMockStateForTest();
 size_t GetInitHapTokenCallCountForTest();
@@ -143,6 +152,12 @@ std::string MakeSpmReleaseProvisionRawForTest(const std::string& bundleName,
     const std::string& appFeature = "hos_normal_app", const std::string& apl = "normal",
     const std::string& appIdentifier = "test-app-identifier");
 void SetPermissionDeniedForTest(const std::string& permissionName, bool denied);
+// Permission-opcode registry for the permission bitmap transfer stubs: the
+// real TransferPermissionToOpcode consults the access token service's static
+// opcode table; tests register the mappings they need and get everything else
+// answered as "unknown" (bitmap bit not set, install not blocked).
+void SetPermissionOpcodeForTest(const std::string& permissionName, uint32_t permCode);
+void ResetPermissionOpcodesForTest();
 } // namespace AccessToken
 } // namespace Security
 } // namespace OHOS

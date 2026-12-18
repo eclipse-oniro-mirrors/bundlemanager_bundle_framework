@@ -31,6 +31,8 @@ public:
 
     bool LoadAllData(std::map<std::string, InnerBundleInfo> &infos) override;
     bool SaveStorageBundleInfo(const InnerBundleInfo &innerBundleInfo) override;
+    bool ReplaceInstalledIdentity(const std::string &key, const InnerBundleUserInfo &expected,
+        const InnerBundleUserInfo &replacement) override;
     bool DeleteStorageBundleInfo(const InnerBundleInfo &innerBundleInfo) override;
     ErrCode SaveStorageBundleInfoWithCode(const InnerBundleInfo &innerBundleInfo) override;
 

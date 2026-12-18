@@ -19,6 +19,7 @@
 #include "bms_extension_data_mgr.h"
 #include "bundle_data_mgr.h"
 #include "bundle_resource_info.h"
+#include "extension_ability_info.h"
 #include "launcher_ability_resource_info.h"
 
 namespace OHOS {
@@ -35,6 +36,9 @@ public:
 
     ErrCode QueryAbilityInfos(const Want &want, int32_t flags, int32_t userId,
         std::vector<AbilityInfo> &abilityInfos, bool isNewVersion = false) const;
+
+    ErrCode QueryExtensionAbilityInfos(const Want &want, int32_t flags, int32_t userId,
+        std::vector<ExtensionAbilityInfo> &extensionInfos) const;
 
     ErrCode BatchQueryAbilityInfos(const std::vector<Want> &wants, int32_t flags, int32_t userId,
         std::vector<AbilityInfo> &abilityInfos, bool isNewVersion = false) const;

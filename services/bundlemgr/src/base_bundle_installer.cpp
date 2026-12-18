@@ -22,8 +22,10 @@
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sstream>
+#include <unistd.h>
 
 #include "access_token_error.h"
+#include "accesstoken_kit.h"
 #include "account_helper.h"
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
 #include "aging/bundle_aging_mgr.h"
@@ -31,6 +33,7 @@
 #include "aot/aot_handler.h"
 #include "app_control_constants.h"
 #include "app_mgr_client.h"
+#include "asset_dl_wrapper.h"
 #ifdef BUNDLE_FRAMEWORK_DEFAULT_APP
 #include "default_app_mgr.h"
 #endif
@@ -49,6 +52,7 @@
 #include "bms_update_selinux_mgr.h"
 #include "bundle_cli_sandbox_installer.h"
 #include "bundle_clone_installer.h"
+#include "bundle_dedup_so_helper.h"
 #include "bundle_permission_mgr.h"
 #include "bundle_resource_helper.h"
 #include "bundle_parser.h"
@@ -61,6 +65,7 @@
 #include "hitrace_meter.h"
 #include "bundle_service_constants.h"
 #include "installd_client.h"
+#include "reconcile_cache_helper.h"
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
 #include "ipc/install_hnp_param.h"
@@ -70,6 +75,7 @@
 #include "parameter.h"
 #include "parameters.h"
 #include "perf_profile.h"
+#include "permission_bitmap_helper.h"
 #include "pre_compress_handler.h"
 #include "share_file_helper.h"
 #include "scope_guard.h"
@@ -104,7 +110,7 @@ constexpr int32_t MIN_DEVELOPER_ID_API_VERSION = 10;
 constexpr const char* LOG = "log";
 constexpr const char* HSP_VERSION_PREFIX = "v";
 constexpr const char* PRE_INSTALL_HSP_PATH = "/shared_bundles/";
-constexpr const char* APP_INSTALL_PATH = "/data/app/el1/bundle";
+using ServiceConstants::APP_INSTALL_PATH;
 constexpr const char* BMS_SERVICE_PATH = "/data/service";
 constexpr const char* APP_INSTALL_SANDBOX_PATH = "/data/bms_app_install/";
 constexpr const char* APP_INSTALL_ABSOLUTE_PATH = "/data/service/el1/public/";
@@ -133,6 +139,95 @@ bool GetPathRelativeToRoot(
     }
     relativePath = path.substr(rootPrefix.size());
     return true;
+}
+
+// Aggregated counters for one bitmap fill pass: permission names fed in
+// total, how many of them could not be encoded, and the first such name
+// for the aggregated warning.
+struct BitmapFillStats {
+    size_t total = 0;
+    uint32_t skipped = 0;
+    std::string firstSkippedPermission;
+};
+
+// Count one more permission that could not be encoded and remember the
+// first such name so the aggregated warning can cite it.
+void RecordSkippedPermission(BitmapFillStats &stats, const std::string &name)
+{
+    ++stats.skipped;
+    if (stats.firstSkippedPermission.empty()) {
+        stats.firstSkippedPermission = name;
+    }
+}
+
+// Encode the permission names into the fixed-size opcode bitmap shared with
+// the hnp installer and BSS. Permissions that cannot be transferred to an
+// opcode (e.g. app-defined permissions unknown to the access token service)
+// and opcodes beyond the bitmap capacity are skipped without failing the
+// install; the bitmap is idempotent per permission, so callers may feed the
+// permissions of several modules in sequence. Skips are counted in stats so
+// the caller can log them once per install instead of once per module.
+void FillPermissionBitmap(const std::vector<RequestPermission> &permissions,
+    uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM], BitmapFillStats &stats)
+{
+    for (const auto &permission : permissions) {
+        uint32_t opcode = 0;
+        if (!Security::AccessToken::AccessTokenKit::TransferPermissionToOpcode(permission.name, opcode)) {
+            RecordSkippedPermission(stats, permission.name);
+            continue;
+        }
+        if (!AddPermissionToBitmap(opcode, bitmap)) {
+            RecordSkippedPermission(stats, permission.name);
+        }
+    }
+    stats.total += permissions.size();
+}
+
+// Emit one aggregated log line for a whole fill pass. Logging per module
+// instead would flood the installer log for apps with many modules.
+void LogPermissionBitmapFill(const std::string &bundleName, const BitmapFillStats &stats,
+    const uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM])
+{
+    if (stats.total == 0) {
+        return;
+    }
+    LOG_I(BMS_TAG_INSTALLER, "fill permission bitmap -n %{public}s: %{public}zu permissions, "
+        "%{public}u skipped, %{public}u valid words",
+        bundleName.c_str(), stats.total, stats.skipped, GetPermissionBitmapValidWords(bitmap));
+    if (stats.skipped != 0) {
+        LOG_W(BMS_TAG_INSTALLER, "permissions skipped in bitmap -n %{public}s: %{public}u of %{public}zu, "
+            "first skipped: %{public}s (unknown to access token service or opcode beyond bitmap capacity)",
+            bundleName.c_str(), stats.skipped, stats.total, stats.firstSkippedPermission.c_str());
+    }
+}
+
+// Collect the module names an install batch covers; those modules' old
+// versions are replaced in the app's terminal state.
+void CollectCoveredModuleNames(const InnerBundleInfo &info, std::set<std::string> &coveredModules)
+{
+    for (const auto &infoPair : info.GetInnerModuleInfos()) {
+        coveredModules.insert(infoPair.first);
+    }
+}
+
+// Fill the bitmap with the retained modules' requested permissions: every
+// oldInfo module except the ones replaced by this batch (and except modules
+// marked needDelete, mirroring GetAllRequestPermissions). Keeping only the
+// retained modules makes the bitmap the app's terminal state, so a module
+// update that drops permissions does not leave them behind as stale bits.
+void FillRetainedPermissionBitmap(const InnerBundleInfo &oldInfo,
+    const std::set<std::string> &coveredModules, uint32_t (&bitmap)[BMS_PERMISSION_BITMAP_WORD_NUM],
+    BitmapFillStats &stats)
+{
+    for (const auto &infoPair : oldInfo.GetInnerModuleInfos()) {
+        if (infoPair.second.needDelete ||
+            coveredModules.find(infoPair.first) != coveredModules.end()) {
+            continue;
+        }
+        auto modulePermissions = ToRequestPermissions(
+            infoPair.second.bundlePermissions, infoPair.second.moduleName);
+        FillPermissionBitmap(modulePermissions, bitmap, stats);
+    }
 }
 
 bool IsSupportedAppSkillBundleType(BundleType bundleType)
@@ -228,6 +323,7 @@ constexpr const char* DEDUPLICATEHAR_NOTE =
 constexpr const char* TYPE_PUBLIC = "public";
 constexpr const char* TYPE_PRIVATE = "private";
 constexpr const char* USER_DATA_DIR = "/data";
+constexpr double MIN_FREE_INODE_PERCENT = 0.005; // 0.5%
 constexpr const char* MODULE_NAME_IS_LIBS = "libs";
 constexpr const char* MODULE_DIR_IS_LIBS = "/libs";
 
@@ -260,19 +356,26 @@ std::string BuildTempNativeLibraryPath(const std::string &nativeLibraryPath)
     return prefixPath + ServiceConstants::TMP_SUFFIX + suffixPath;
 }
 
-void PrintDataStat()
+bool CheckSystemInodeSatisfied(const std::string &bundleName)
 {
+    std::string appGalleryName = OHOS::system::GetParameter(ServiceConstants::CLOUD_SHADER_OWNER, "");
+    if (appGalleryName.empty() || appGalleryName != bundleName) {
+        return true;
+    }
     struct statfs stat;
     if (statfs(USER_DATA_DIR, &stat) != 0) {
         LOG_E(BMS_TAG_INSTALLER, "statfs failed for %{public}s, error %{public}d",
             USER_DATA_DIR, errno);
-        return;
+        return false;
     }
-    // Calculate required inodes with 1.2x safety factor (configurable)
-    LOG_D(BMS_TAG_INSTALLER,
-        "systemAvailable=%{public}llu, systemTotal=%{public}llu",
-        static_cast<unsigned long long>(stat.f_ffree),
-        static_cast<unsigned long long>(stat.f_files));
+    uint32_t minFreeInodeNum = static_cast<uint32_t>(stat.f_files * MIN_FREE_INODE_PERCENT);
+    if (stat.f_ffree < minFreeInodeNum) {
+        LOG_E(BMS_TAG_INSTALLER, "free inodes not satisfied");
+        return false;
+    }
+    LOG_D(BMS_TAG_INSTALLER, "total inodes: %{public}llu, free inodes: %{public}llu",
+        static_cast<unsigned long long>(stat.f_files), static_cast<unsigned long long>(stat.f_ffree));
+    return BundleUtil::CheckOrphanNodeUseRateIsSufficient();
 }
 } // namespace
 
@@ -445,6 +548,82 @@ ErrCode BaseBundleInstaller::InstallBundle(
     return result;
 }
 
+ErrCode BaseBundleInstaller::InstallExistedBundleByBundleName(const std::string &bundleName, int32_t userId)
+{
+    LOG_I(BMS_TAG_INSTALLER, "InstallExistedBundleByBundleName -n %{public}s -u %{public}d", bundleName.c_str(), userId);
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to empty bundleName");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    if (userId == Constants::ALL_USERID || userId == Constants::ANY_USERID || userId == Constants::UNSPECIFIED_USERID) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to invalid userId");
+        return ERR_APPEXECFWK_USER_NOT_EXIST;
+    }
+    if (!InitDataMgr() || dataMgr_ == nullptr) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to dataMgr is nullptr");
+        return ERR_APPEXECFWK_INSTALL_INTERNAL_ERROR;
+    }
+    ErrCode userCheck = CheckUserId(userId);
+    if (userCheck != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to invalid userId");
+        return userCheck;
+    }
+
+    InnerBundleInfo info;
+    if (!dataMgr_->FetchInnerBundleInfo(bundleName, info)) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to bundle not exist");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    InnerBundleUserInfo userInfo;
+    if (!info.GetInnerBundleUserInfo(userId, userInfo)) {
+        LOG_E(BMS_TAG_INSTALLER,
+            "install existed bundle by bundle name failed due to bundle not installed for target userId");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    BundleType bundleType = info.GetApplicationBundleType();
+    if (bundleType != BundleType::APP && bundleType != BundleType::ATOMIC_SERVICE) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to invalid bundle type");
+        return ERR_APPEXECFWK_INSTALL_PARAM_ERROR;
+    }
+
+    std::vector<std::string> hapPaths;
+    for (const auto &path : info.GetAllHapPaths()) {
+        if (path.empty()) {
+            continue;
+        }
+        if (access(path.c_str(), F_OK) != 0) {
+            LOG_E(BMS_TAG_INSTALLER, "hap file not found, path: %{public}s", path.c_str());
+            return ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
+        }
+        hapPaths.emplace_back(path);
+    }
+    if (hapPaths.empty()) {
+        LOG_E(BMS_TAG_INSTALLER, "install existed bundle by bundle name failed due to empty hapPaths");
+        return ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID;
+    }
+
+    InstallParam installParam;
+    installParam.userId = userId;
+    installParam.installFlag = InstallFlag::REPLACE_EXISTING;
+    installParam.withCopyHaps = true;
+    installParam.deviceModeDistributionPolicy = info.GetDeviceModeDistributionPolicy();
+    installParam.isEscapeReinstall = true;
+    installParam.needSendEvent = true;
+
+    LOG_I(BMS_TAG_INSTALLER,
+        "InstallExistedBundleByBundleName param: bundleName=%{public}s, userId=%{public}d, bundleType=%{public}d, "
+        "hapCount=%{public}zu, policy=%{public}d, isPreInstall=%{public}d, withCopyHaps=%{public}d, "
+        "copyHapToInstallPath=%{public}d, isDualModeClone=%{public}d, forceDualModeCloneInstall=%{public}d, "
+        "dualModeDevice=%{public}d, secondaryMode=%{public}d",
+        bundleName.c_str(), userId, static_cast<int32_t>(bundleType), hapPaths.size(),
+        static_cast<int32_t>(installParam.deviceModeDistributionPolicy), installParam.isPreInstallApp,
+        installParam.withCopyHaps, installParam.copyHapToInstallPath, info.IsDualModeCloneApp(),
+        installParam.forceDualModeCloneInstall, DualModeHelper::IsDualModeDevice(), DualModeHelper::IsSecondaryMode());
+
+    Constants::AppType appType = info.IsSystemApp() ? Constants::AppType::SYSTEM_APP : Constants::AppType::THIRD_PARTY_APP;
+    return InstallBundle(hapPaths, installParam, appType);
+}
+
 ErrCode BaseBundleInstaller::InstallBundleByBundleName(
     const std::string &bundleName, const InstallParam &installParam)
 {
@@ -566,6 +745,9 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
     uninstallDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     uninstallAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
     uninstallAppIndex_ = Constants::DEFAULT_APP_INDEX;
+    uninstallBundleOldAppIds_.clear();
+    uninstallBundleAppId_.clear();
+    appIdentifier_.clear();
 
     std::string developerId = GetDeveloperId(bundleName);
     std::string assetAccessGroups = GetAssetAccessGroups(bundleName);
@@ -621,6 +803,7 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
             .bundleName = bundleName,
             .appId = uninstallBundleAppId_,
             .appIdentifier = appIdentifier_,
+            .oldAppIds = uninstallBundleOldAppIds_,
             .appDistributionType = appDistributionType_,
             .developerId = developerId,
             .assetAccessGroups = assetAccessGroups,
@@ -640,6 +823,14 @@ ErrCode BaseBundleInstaller::UninstallBundle(const std::string &bundleName, cons
             (void)NotifyAppSkillStatus(appSkillNotifyBundleName_, oldAppSkillNotifyItems_, newAppSkillNotifyItems_,
                 appSkillNotifyUserId_);
         }
+    }
+    if (result != ERR_OK) {
+        // Reconcile cache (v10, R-15): the uninstall failed and the DB record
+        // was restored — rebuild the cache from the restored record (fan-out
+        // over its user set) so the terminal state stays consistent. The
+        // success-path removals are carried by the pre-DB delete points
+        // (RemoveBundle / RemoveBundleUserData). Best-effort (INV-3).
+        HandleReconcileCache();
     }
     NotifyBundleCallback(NotifyType::UNINSTALL_BUNDLE, uid);
     SendBundleSystemEvent(bundleName, BundleEventType::UNINSTALL, installParam, sysEventInfo_.preBundleScene, result);
@@ -702,8 +893,8 @@ ErrCode BaseBundleInstaller::CheckUninstallInnerBundleInfo(const InnerBundleInfo
         return ERR_APPEXECFWK_UNINSTALL_SYSTEM_APP_ERROR;
     }
     if (!info.GetUninstallState()) {
-        LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, uninstallState : %{public}d",
-            bundleName.c_str(), info.GetUninstallState());
+        LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, isRemovable : %{public}d, "
+            "uninstallState : %{public}d", bundleName.c_str(), info.IsRemovable(), info.GetUninstallState());
         return ERR_APPEXECFWK_UNINSTALL_STATE_NOT_ALLOW;
     }
     if (info.GetApplicationBundleType() != BundleType::SHARED) {
@@ -753,7 +944,20 @@ ErrCode BaseBundleInstaller::UninstallBundleByUninstallParam(const UninstallPara
         return ERR_APPEXECFWK_UNINSTALL_SHARE_APP_LIBRARY_IS_NOT_EXIST;
     }
     std::string uninstallDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
-    return UninstallHspAndBundle(info, versionCode, uninstallDir);
+    ret = UninstallHspAndBundle(info, versionCode, uninstallDir);
+    if (ret == ERR_OK && isBundleExist_) {
+        // Reconcile cache (v10, ADR-13): single-version uninstall keeps the
+        // record alive with the remaining versions — rebuild from the
+        // post-removal state. The whole-package removal is carried by the
+        // pre-DB delete inside UninstallHspBundle. This chain is HSP-only
+        // (CheckUninstallInnerBundleInfo gates on BundleType::SHARED); the
+        // SHARED record carries the empty user set (v14 — no user
+        // dimension). Best-effort (INV-3).
+        InitDualModeBundleName(info);
+        userId_ = Constants::DEFAULT_USERID;
+        HandleReconcileCache();
+    }
+    return ret;
 }
 
 ErrCode BaseBundleInstaller::UninstallHspBundle(std::string &uninstallDir, const std::string &bundleName)
@@ -774,6 +978,11 @@ ErrCode BaseBundleInstaller::UninstallHspBundle(std::string &uninstallDir, const
         LOG_E(BMS_TAG_INSTALLER, "delete dir %{public}s failed", uninstallDir.c_str());
         return errCode;
     }
+    // Reconcile cache (v10, ADR-13/R-15): whole-HSP uninstall — drop the cache
+    // BEFORE the DB record removal below. This chain is HSP-only
+    // (BundleType::SHARED): the record is a single shared copy under the
+    // public cache directory (v11, no user dimension). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(bundleName);
     if (!dataMgr_->UpdateBundleInstallState(bundleName, InstallState::UNINSTALL_SUCCESS)) {
         LOG_E(BMS_TAG_INSTALLER, "update uninstall success failed");
         return ERR_APPEXECFWK_UPDATE_BUNDLE_INSTALL_STATUS_ERROR;
@@ -816,6 +1025,12 @@ ErrCode BaseBundleInstaller::UninstallHspVersion(std::string &uninstallDir, int3
     } else {
         AOTHandler::DeleteHostPrivateSharedHspAOT(info.GetBundleName(), static_cast<uint32_t>(versionCode));
     }
+    // Reconcile cache (v10, ADR-13/R-15): single-version uninstall keeps the
+    // record alive with the remaining versions — drop the cache BEFORE the
+    // module-level DB removal below; the wrapper tail rebuilds from the
+    // post-removal state. HSP-only chain: single shared copy under the
+    // public cache directory (v11, no user dimension). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName(info));
     if (!dataMgr_->RemoveHspModuleByVersionCode(versionCode, info)) {
         LOG_E(BMS_TAG_INSTALLER, "remove hsp module by versionCode failed");
         return ERR_APPEXECFWK_RMV_HSP_BY_VERSION_ERROR;
@@ -840,6 +1055,11 @@ ErrCode BaseBundleInstaller::UninstallHspAndBundle(InnerBundleInfo &info, int32_
     if ((versionCodes.size() > SINGLE_HSP_VERSION && versionCode == Constants::ALL_VERSIONCODE) ||
         versionCodes.size() == SINGLE_HSP_VERSION) {
         ErrCode ret = UninstallHspBundle(uninstallDir, info.GetBundleName());
+        if (ret == ERR_OK) {
+            // Whole-package uninstall removed the bundle record: the F-01 cache
+            // hook reads this state to remove the reconcile cache (ADR-9).
+            isBundleExist_ = false;
+        }
         SendBundleSystemEvent(info.GetBundleName(), BundleEventType::UNINSTALL, installParam,
             sysEventInfo_.preBundleScene, ret);
         return ret;
@@ -847,6 +1067,11 @@ ErrCode BaseBundleInstaller::UninstallHspAndBundle(InnerBundleInfo &info, int32_
     uninstallDir += std::string(ServiceConstants::PATH_SEPARATOR) +
         HSP_VERSION_PREFIX + std::to_string(versionCode);
     ret = UninstallHspVersion(uninstallDir, versionCode, info);
+    if (ret == ERR_OK) {
+        // Single-version uninstall keeps the record alive with the remaining
+        // versions: the F-01 cache hook rebuilds from the post-removal state (ADR-9).
+        isBundleExist_ = true;
+    }
     SendBundleSystemEvent(info.GetBundleName(), BundleEventType::UNINSTALL, installParam,
         sysEventInfo_.preBundleScene, ret);
     return ret;
@@ -865,6 +1090,9 @@ ErrCode BaseBundleInstaller::UninstallBundle(
     uninstallDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     uninstallAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
     uninstallAppIndex_ = Constants::DEFAULT_APP_INDEX;
+    uninstallBundleOldAppIds_.clear();
+    uninstallBundleAppId_.clear();
+    appIdentifier_.clear();
 
     std::string developerId;
     std::string assetAccessGroups;
@@ -904,6 +1132,7 @@ ErrCode BaseBundleInstaller::UninstallBundle(
             .modulePackage = modulePackage,
             .appId = uninstallBundleAppId_,
             .appIdentifier = appIdentifier_,
+            .oldAppIds = uninstallBundleOldAppIds_,
             .appDistributionType = appDistributionType_,
             .developerId = developerId,
             .assetAccessGroups = assetAccessGroups,
@@ -921,6 +1150,14 @@ ErrCode BaseBundleInstaller::UninstallBundle(
             (void)NotifyAppSkillStatus(appSkillNotifyBundleName_, oldAppSkillNotifyItems_, newAppSkillNotifyItems_,
                 appSkillNotifyUserId_);
         }
+    }
+    if (result == ERR_OK && isBundleExist_) {
+        // Reconcile cache (v10, ADR-13): module uninstall keeps the record
+        // alive with the remaining modules — rebuild from the post-removal
+        // state (fan-out over the record's user set, R-16). The whole-record
+        // removal (last module / only user) is carried by the pre-DB deletes
+        // inside RemoveBundle / RemoveBundleUserData. Best-effort (INV-3).
+        HandleReconcileCache();
     }
 
     SendBundleSystemEvent(bundleName, BundleEventType::UNINSTALL, installParam, sysEventInfo_.preBundleScene, result);
@@ -1139,6 +1376,43 @@ bool BaseBundleInstaller::CheckDuplicateProxyData(const std::vector<ProxyData> &
     return true;
 }
 
+static ErrCode CheckRetainedPcModules(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
+    const InnerBundleInfo &oldInfo)
+{
+    std::set<std::string> incomingModules;
+    for (const auto &entry : newInfos) {
+        incomingModules.emplace(entry.second.GetCurrentModulePackage());
+    }
+    for (const auto &entry : oldInfo.GetInnerModuleInfos()) {
+        if (incomingModules.count(entry.first) == 0 && !BundleInstallChecker::IsPcModule(entry.second.deviceTypes)) {
+            return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+        }
+    }
+    return ERR_OK;
+}
+
+static ErrCode CheckCloneUpdatePackageSize(const std::unordered_map<std::string, InnerBundleInfo> &newInfos,
+    const InnerBundleInfo &oldInfo, bool replaceModules)
+{
+    if (oldInfo.GetCloneBundleAppIndexes().empty()) {
+        return ERR_OK;
+    }
+    std::vector<std::string> hapPaths;
+    std::set<std::string> incomingModules;
+    for (const auto &item : newInfos) {
+        hapPaths.emplace_back(item.first);
+        incomingModules.emplace(item.second.GetCurrentModulePackage());
+    }
+    if (!replaceModules) {
+        for (const auto &[modulePackage, moduleInfo] : oldInfo.GetInnerModuleInfos()) {
+            if (incomingModules.count(modulePackage) == 0) {
+                hapPaths.emplace_back(moduleInfo.hapPath);
+            }
+        }
+    }
+    return BundleUtil::CheckAppInstancePackageSize(hapPaths);
+}
+
 ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::string, InnerBundleInfo> &newInfos,
     InnerBundleInfo &oldInfo, const InstallParam &installParam, int32_t &uid)
 {
@@ -1242,20 +1516,8 @@ ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::s
     CHECK_RESULT(result, "update MDM app failed %{public}d");
 
     if (isAppExist_ && !newInfos.empty()) {
-        const auto &newInfo = newInfos.begin()->second;
-        const auto &oldDistType = oldInfo.GetAppDistributionType();
-        const auto &newDistType = newInfo.GetAppDistributionType();
-        bool oldIsSideload = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
-            (oldInfo.GetApplicationBundleType() == BundleType::APP);
-        bool newIsSideload = (newDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
-            (newInfo.GetApplicationBundleType() == BundleType::APP);
-        if (oldDistType != newDistType && (oldIsSideload || newIsSideload)) {
-            LOG_E(BMS_TAG_INSTALLER,
-                "distribution type transition not allowed, need uninstall first, "
-                "oldType: %{public}s, newType: %{public}s",
-                oldDistType.c_str(), newDistType.c_str());
-            return ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED;
-        }
+        result = CheckDistributionTypeTransition(oldInfo, newInfos.begin()->second);
+        CHECK_RESULT(result, "distribution type transition not allowed %{public}d");
     }
 
     GetExtensionDirsChange(newInfos, oldInfo);
@@ -1275,6 +1537,8 @@ ErrCode BaseBundleInstaller::InnerProcessBundleInstall(std::unordered_map<std::s
         result = CheckVersionCompatibility(oldInfo);
         CheckInstallAllowDowngrade(installParam, oldInfo, result);
         CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
+        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+        CHECK_RESULT(result, "clone update package size check failed %{public}d");
         // to check native file between oldInfo and newInfos.
         result = CheckNativeFileWithOldInfo(oldInfo, newInfos);
         CHECK_RESULT(result, "Check native so between oldInfo and newInfos failed %{public}d");
@@ -1859,8 +2123,11 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     }
 
     SharedBundleInstaller sharedBundleInstaller(installParam, appType);
-    ErrCode result = sharedBundleInstaller.ParseFiles();
-    CHECK_RESULT(result, "parse cross-app shared bundles failed %{public}d");
+    std::vector<std::string> bundlePaths;
+    bool isLargeInstall = false;
+    ErrCode result = PrepareInstallPackages(
+        inBundlePaths, installParam, sharedBundleInstaller, bundlePaths, isLargeInstall);
+    CHECK_RESULT(result, "prepare install packages failed %{public}d");
 
     if (inBundlePaths.empty() && sharedBundleInstaller.NeedToInstall()) {
         result = sharedBundleInstaller.Install(sysEventInfo_);
@@ -1869,25 +2136,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         return result;
     }
 
-    userId_ = GetUserId(installParam.userId);
-    result = CheckUserId(userId_);
-    CHECK_RESULT(result, "userId check failed %{public}d");
-
-    std::vector<std::string> parsedPaths;
-    result = ParseHapPaths(installParam, inBundlePaths, parsedPaths);
-    CHECK_RESULT(result, "hap file parse failed %{public}d");
-
-    result = PrepareCompressedPreloadPaths(installParam, parsedPaths);
-    CHECK_RESULT(result, "decompress preload archives failed %{public}d");
-
-    std::vector<std::string> bundlePaths;
-    // check hap paths
-    result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths);
-    CHECK_RESULT(result, "hap file check failed %{public}d");
     UpdateInstallerState(InstallerState::INSTALL_BUNDLE_CHECKED);                  // ---- 5%
 
     // copy the haps to the dir which cannot be accessed from caller
-    result = CopyHapsToSecurityDir(installParam, bundlePaths);
+    result = CopyHapsToSecurityDir(installParam, bundlePaths, isLargeInstall);
     CHECK_RESULT(result, "copy file failed %{public}d");
 
     // check syscap
@@ -1901,6 +2153,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     std::vector<Security::Verify::HapVerifyResult> hapVerifyResults;
     result = CheckMultipleHapsSignInfo(bundlePaths, installParam, hapVerifyResults);
     CHECK_RESULT(result, "hap files check signature info failed %{public}d");
+
+    result = CheckSideloadSignTimeValidity(bundlePaths, hapVerifyResults);
+    CHECK_RESULT(result, "check sideload sign time validity failed %{public}d");
+
     UpdateInstallerState(InstallerState::INSTALL_SIGNATURE_CHECKED);               // ---- 15%
 
     result = CheckShellInstall(hapVerifyResults);
@@ -1925,7 +2181,7 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     // parse the bundle infos for all haps
     // key is bundlePath , value is innerBundleInfo
     std::unordered_map<std::string, InnerBundleInfo> newInfos;
-    result = ParseHapFiles(bundlePaths, installParam, appType, hapVerifyResults, newInfos);
+    result = ParseHapFiles(bundlePaths, installParam, appType, hapVerifyResults, newInfos, isLargeInstall);
     CHECK_RESULT(result, "parse haps file failed %{public}d");
 
     // BOPD mode blocks third-party app install/update; pre-install apps and system apps are allowed.
@@ -1940,6 +2196,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         return ERR_APPEXECFWK_INSTALL_BOPD_MODE_DISABLED;
     }
 
+    if (!(installParam.isOTA || otaInstall_) && !newInfos.empty() &&
+        !CheckSystemInodeSatisfied(newInfos.begin()->second.GetBundleName())) {
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
     result = CheckArkTSMode(newInfos);
     CHECK_RESULT(result, "check arkTS mode failed %{public}d");
 
@@ -2084,10 +2344,6 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         DeleteInstallingBundleName(installParam);
     });
     beforeInstallBundleNameGuard.Dismiss();
-    // uninstall all sandbox app before
-    UninstallAllSandboxApps(bundleName_);
-    UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);              // ---- 50%
-
     // this state should always be set when return
     // DUAL_MODE: adoptedHiddenSingleModeInfo is hoisted above this guard on purpose — on an
     // adopted failure exit the adoption guard (declared later, destructed FIRST) has already
@@ -2110,6 +2366,10 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     if (!InitTempBundleFromCache(oldInfo, isAppExist_)) {
         return ERR_APPEXECFWK_INIT_INSTALL_TEMP_BUNDLE_ERROR;
     }
+    // The entry snapshot may be stale after a concurrent uninstall. Recheck under the bundle mutex
+    // before adopting hidden records or allowing REPLACE_EXISTING to fall back to a new installation.
+    result = CheckReinstallTarget(oldInfo, installParam);
+    CHECK_RESULT(result, "escape reinstall target is no longer installed, result %{public}d");
     // === DUAL_MODE: same-name update of a hidden single-mode app ===
     // The same-name MAIN_ONLY/SUB_ONLY app is not in bundleInfos_ when the current mode is the
     // one it does not belong to (it lives hidden in tempBundleInfos_). Adopt it as the old info
@@ -2127,6 +2387,21 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
             RestoreAdoptedHiddenRecord();
         }
     });
+    if (isAppExist_ && !oldInfo.GetCloneBundleAppIndexes().empty()) {
+        result = CheckVersionCompatibility(oldInfo);
+        CheckInstallAllowDowngrade(installParam, oldInfo, result);
+        CHECK_RESULT(result, "The app has been installed and update lower version bundle %{public}d");
+        result = CheckCloneUpdatePackageSize(newInfos, oldInfo, isFeatureNeedUninstall_);
+        CHECK_RESULT(result, "clone update package size check failed %{public}d");
+    }
+    if (isLargeInstall) {
+        if (isAppExist_ && versionCode_ == oldInfo.GetVersionCode()) {
+            result = CheckRetainedPcModules(newInfos, oldInfo);
+            CHECK_RESULT(result, "large update requires retained modules to be PC-only, err=%{public}d");
+        }
+    }
+    UninstallAllSandboxApps(bundleName_);
+    UpdateInstallerState(InstallerState::INSTALL_REMOVE_SANDBOX_APP);
     // Record the pre-update appId: it differs from the newly parsed one when the app is
     // re-signed on update, and app_control rows keyed by it need to be migrated afterwards.
     std::string oldAppId = oldInfo.GetAppId();
@@ -2141,10 +2416,6 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     // === DUAL_MODE END ===
     UpdateDeveloperIdAndOdid(newInfos, hapVerifyResults);
     sysEventInfo_.oldAppProvisionType = oldInfo.GetAppProvisionType();
-    if (!(installParam.isOTA || otaInstall_) && !newInfos.empty()) {
-        result = bundleInstallChecker_->CalculateInstallInodes(newInfos, !isAppExist_);
-        CHECK_RESULT(result, "check inode requirements failed %{public}d");
-    }
     bool oldAppHasKey = oldInfo.GetApplicationReservedFlag() &
         static_cast<uint32_t>(ApplicationReservedFlag::ENCRYPTED_KEY_EXISTED);
     ScopeGuard encrytedKeyGuard([&] { dataMgr_->UpdateAppEncryptedStatus(bundleName_, oldAppHasKey, 0, false); });
@@ -2159,7 +2430,6 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     ScopeGuard deleteDisposedRuleGuard([&] { (void)DeleteDisposedRuleWhenBundleUpdateEnd(oldInfo); });
     ScopeGuard codePathGuard([&] { RollbackCodePath(GetEffectiveBundleName(), isFeatureNeedUninstall_); });
     result = InnerProcessBundleInstall(newInfos, oldInfo, installParam, uid);
-    PrintDataStat();
     CHECK_RESULT_WITH_ROLLBACK(result, "internal processing failed with result %{public}d", newInfos, oldInfo);
     UpdateInstallerState(InstallerState::INSTALL_INFO_SAVED);                      // ---- 80%
 
@@ -2226,8 +2496,9 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         }
         (void)ProcessBinFiles({{oldInfo.GetBundleName(), oldInfo}});
     });
-    // process bin file permission (new install and update)
-    result = ProcessBinFiles(newInfos);
+    // process bin file permission (new install and update); on update the
+    // retained modules' permission bits are unioned in via oldInfo
+    result = ProcessBinFiles(newInfos, isAppExist_ ? &oldInfo : nullptr);
     CHECK_RESULT_WITH_ROLLBACK(result, "process bin files failed %{public}d", newInfos, oldInfo);
 
     // install cross-app hsp which has rollback operation in sharedBundleInstaller when some one failure occurs
@@ -2322,6 +2593,9 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
     // appId may change when the app is updated and re-signed; migrate app_control rows
     // keyed by the old appId after the update is durably committed.
     UpdateAppControlAppIdWhenBundleUpdate(oldInfo, oldAppId, (newInfos.begin()->second).GetAppId());
+    // appId may change when the app is updated and re-signed; notify the asset service
+    // to migrate data keyed by the old appIds after the update is durably committed.
+    NotifyAssetAppIdUpdate(oldInfo, oldAppId, (newInfos.begin()->second).GetAppId());
     // delete app_tmp
     (void)DeleteAppGalleryHapFromTempPath();
     DeleteUninstallBundleInfo(GetEffectiveBundleName());
@@ -2372,7 +2646,6 @@ ErrCode BaseBundleInstaller::ProcessBundleInstall(const std::vector<std::string>
         }
     }
     CheckAddResultMsg(cacheInfo, isContainEntry_);
-    PrintDataStat();
     ProcessAOT(installParam);
     return result;
 }
@@ -2408,6 +2681,11 @@ void BaseBundleInstaller::RollBack(const std::unordered_map<std::string, InnerBu
         }
         bool isKeepData = dataMgr_->GetUninstallBundleInfoWithUserAndAppIndex(GetEffectiveBundleName(), userId_,
             Constants::INITIAL_APP_INDEX);
+        // Reconcile cache (v10, R-15): drop the cache this attempt pre-wrote
+        // (MarkInstallFinish) BEFORE the DB rollback below removes the fresh
+        // record — install-failure rollback is delete-then-rollback, no
+        // rebuild. Single shared copy (v11); best-effort (INV-3).
+        ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName());
         RemoveBundleAndDataDir(newInfos.begin()->second, isKeepData);
         isKeepTokenId_ = oldInfo.HasKeepTokenIdMetadata();
         if (!isKeepData) {
@@ -2520,6 +2798,16 @@ void BaseBundleInstaller::RollBack(const std::unordered_map<std::string, InnerBu
 
 void BaseBundleInstaller::RollBack(const InnerBundleInfo &info, InnerBundleInfo &oldInfo)
 {
+    // Reconcile cache (v12, R-15): update-failure rollback — restore the
+    // bundle's single shared cache record from the pre-update info BEFORE
+    // the DB rollback below restores the old record (INV-8: the cache-side
+    // action precedes the DB-side action; the atomic same-name replace is
+    // the rollback mirror of the pre-commit write). A failed restore falls
+    // back to removal so the terminal state stays reconcile-repairable — a
+    // stale record of the failed update must not survive. Best-effort
+    // (INV-3). Fresh installs never reach this branch (the map-level
+    // RollBack deletes the record there: nothing older exists to restore).
+    ReconcileCacheHelper::RestoreCache(oldInfo);
     // rollback hap installed
     std::shared_ptr driverInstaller = std::make_shared<DriverInstaller>();
     auto modulePackage = info.GetCurrentModulePackage();
@@ -2652,6 +2940,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     oldApplicationReservedFlag_ = oldInfo.GetApplicationReservedFlag();
     bundleType_ = oldInfo.GetApplicationBundleType();
     uninstallBundleAppId_ = oldInfo.GetAppId();
+    uninstallBundleOldAppIds_ = oldInfo.GetOldAppIds();
     versionCode_ = oldInfo.GetVersionCode();
     appIdentifier_ = oldInfo.GetAppIdentifier();
     appDistributionType_ = oldInfo.GetAppDistributionType();
@@ -2691,14 +2980,18 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
         (!oldInfo.GetUninstallState() || !curInnerBundleUserInfo.canUninstall) && installParam.GetKillProcess() &&
         !installParam.GetIsUninstallAndRecover()) {
         if (!isForcedUninstall) {
-            LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, uninstallState : %{public}d",
-                bundleName.c_str(), oldInfo.GetUninstallState());
+            LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, userId : %{public}d, "
+                "uninstallState : %{public}d, canUninstall : %{public}d, forceExecuted : %{public}d, "
+                "killProcess : %{public}d, isUninstallAndRecover : %{public}d, isForcedUninstall : %{public}d",
+                bundleName.c_str(), userId_, oldInfo.GetUninstallState(), curInnerBundleUserInfo.canUninstall,
+                installParam.GetForceExecuted(), installParam.GetKillProcess(),
+                installParam.GetIsUninstallAndRecover(), isForcedUninstall);
             return ERR_APPEXECFWK_UNINSTALL_STATE_NOT_ALLOW;
         }
     }
 
     if (!UninstallAppControl(oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_)) {
-        if (!isForcedUninstall) {
+        if (!isForcedUninstall && !installParam.GetForceExecuted()) {
             LOG_E(BMS_TAG_INSTALLER, "bundleName: %{public}s is not allow uninstall", bundleName.c_str());
             return ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_UNINSTALL;
         }
@@ -2750,7 +3043,6 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
         APP_LOGW("remove group dir failed for %{public}s", oldInfo.GetBundleName().c_str());
     }
 
-    DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
     if (!installParam.isRemoveUser &&
         !SaveFirstInstallBundleInfo(bundleName, userId_, oldInfo.IsPreInstallApp(), curInnerBundleUserInfo)) {
         LOG_E(BMS_TAG_INSTALLER, "save first install bundle info failed");
@@ -2786,6 +3078,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
             LOG_E(BMS_TAG_INSTALLER, "remove bundle user data failed");
             return res;
         }
+        DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
         SaveUninstallBundleInfo(effectiveBundleName, installParam.isKeepData, uninstallBundleInfo);
         if (installParam.isKeepData) {
             BundleResourceHelper::AddUninstallBundleResource(oldInfo, userId_, 0);
@@ -2841,6 +3134,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
         LOG_E(BMS_TAG_INSTALLER, "remove whole bundle failed");
         return result;
     }
+    DeleteEncryptionKeyId(effectiveBundleName, oldInfo.NeedCreateEl5Dir(), installParam.isKeepData);
     // Delete bundle state for current user when removing user data
     if (dataMgr_->DeleteBundleStateByUserId(effectiveBundleName, userId_) != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "DeleteBundleStateByUserId failed, -n %{public}s -u %{public}d",
@@ -3009,6 +3303,7 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     const std::string effectiveBundleName = GetEffectiveBundleName(oldInfo);
     bundleType_ = oldInfo.GetApplicationBundleType();
     uninstallBundleAppId_ = oldInfo.GetAppId();
+    uninstallBundleOldAppIds_ = oldInfo.GetOldAppIds();
     versionCode_ = oldInfo.GetVersionCode();
     appDistributionType_ = oldInfo.GetAppDistributionType();
     appIdentifier_ = oldInfo.GetAppIdentifier();
@@ -3041,8 +3336,11 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
 
     if (!installParam.GetForceExecuted() &&
         !oldInfo.GetUninstallState() && installParam.GetKillProcess() && !installParam.GetIsUninstallAndRecover()) {
-        LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, uninstallState : %{public}d",
-            bundleName.c_str(), oldInfo.GetUninstallState());
+        LOG_E(BMS_TAG_INSTALLER, "bundle : %{public}s can not be uninstalled, userId : %{public}d, "
+            "uninstallState : %{public}d, forceExecuted : %{public}d, killProcess : %{public}d, "
+            "isUninstallAndRecover : %{public}d",
+            bundleName.c_str(), userId_, oldInfo.GetUninstallState(), installParam.GetForceExecuted(),
+            installParam.GetKillProcess(), installParam.GetIsUninstallAndRecover());
         return ERR_APPEXECFWK_UNINSTALL_STATE_NOT_ALLOW;
     }
 
@@ -3204,6 +3502,10 @@ ErrCode BaseBundleInstaller::ProcessBundleUninstall(
     (void)DeleteOldArkNativeFile(oldInfo);
     oldInfo.SetInstallMark(effectiveBundleName, modulePackage, InstallExceptionStatus::INSTALL_FINISH);
     LOG_D(BMS_TAG_INSTALLER, "remove module %{public}s in %{public}s ", modulePackage.c_str(), bundleName.c_str());
+    // Reconcile cache (v10, ADR-13/R-15): drop the bundle's single shared
+    // cache record BEFORE the module record removal below — the wrapper tail
+    // rebuilds from the post-removal state. Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(effectiveBundleName);
     if (!dataMgr_->RemoveModuleInfo(bundleName, modulePackage, oldInfo)) {
         LOG_E(BMS_TAG_INSTALLER, "RemoveModuleInfo failed");
         return ERR_APPEXECFWK_RMV_MODULE_ERROR;
@@ -3369,8 +3671,15 @@ ErrCode BaseBundleInstaller::InnerProcessInstallByPreInstallInfo(
             }
             const std::string effectiveBundleName = GetEffectiveBundleName(oldInfo);
 
+            // The pre-install exemption must follow the persisted record, not only the
+            // caller-supplied flag: the recover API carries isPreInstallApp=false, so a
+            // pre-install app uninstalled by this user but still installed for other users
+            // would be intercepted by app control rules, diverging from the reinstall
+            // branch (InnerProcessInstallByPreInstallInfo !isAppExist_ path) which forces
+            // isPreInstallApp=true for pre-install bundles.
             ErrCode ret = InstallNormalAppControl(
-                oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_, installParam.isPreInstallApp);
+                oldInfo.GetAppId(), oldInfo.GetAppIdentifier(), userId_,
+                installParam.isPreInstallApp || oldInfo.IsPreInstallApp());
             if (ret != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "%{private}s check install app control failed", oldInfo.GetAppId().c_str());
                 return ret;
@@ -3452,6 +3761,12 @@ ErrCode BaseBundleInstaller::InnerProcessInstallByPreInstallInfo(
             // Dual-mode: reuse the routing truth captured at fetch so the new user's bundle info
             // and data group infos are written to the map the variant actually lives in.
             bool toTempBundle = crossModeFetchTruth_;
+            // Reconcile cache (v10, ADR-13/INV-8): write the cache BEFORE the
+            // record-level DB commit below persists the record with this user
+            // added — the record content is bundle-level, so the single
+            // shared copy (v11) already matches the committed record for
+            // every user. Best-effort (INV-3): a write failure only logs.
+            ReconcileCacheHelper::CreateCache(oldInfo);
             if (!dataMgr_->UpdateInnerBundleInfo(oldInfo, true, toTempBundle)) {
                 if (!dataMgr_->UpdateInnerBundleInfo(oldInfo, true, toTempBundle)) {
                     LOG_W(BMS_TAG_INSTALLER, "save mark failed, -n:%{public}s", bundleName_.c_str());
@@ -3584,6 +3899,11 @@ ErrCode BaseBundleInstaller::RemoveBundle(InnerBundleInfo &info, const InstallPa
     if (!InitDataMgr()) {
         return ERR_APPEXECFWK_NULL_PTR;
     }
+    // Reconcile cache (v10, ADR-13/R-15): whole-record uninstall — drop the
+    // bundle's single shared cache record BEFORE the DB record removal below
+    // deletes it (a crash in between leaves the repairable side: DB record
+    // alive, cache missing). Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(effectiveBundleName);
     if (!dataMgr_->UpdateBundleInstallState(effectiveBundleName,
         InstallState::UNINSTALL_SUCCESS, installParam.isKeepData)) {
         LOG_E(BMS_TAG_INSTALLER, "delete inner info failed");
@@ -3643,6 +3963,24 @@ ErrCode BaseBundleInstaller::RemoveBundle(InnerBundleInfo &info, const InstallPa
     return ERR_OK;
 }
 
+void BaseBundleInstaller::FillHnpPermissionBitmap(const InnerBundleInfo &info,
+    InstallHnpParam &installHnpParam) const
+{
+    // HNP is entry-only: the parser drops hnpPackages of non-entry modules
+    // and ProcessBundleInstallNative is a no-op for feature modules. The fill
+    // is current-module scoped (GetRequestPermissions only reads the module
+    // named by currentPackage_), so the bitmap carries exactly the installing
+    // entry module's requested permissions: nothing is merged across modules
+    // even if a caller ever passes an app-level info — a permission dropped
+    // by the update disappears from the bitmap in the same batch, and
+    // feature modules' permissions never leak into the HNP channel.
+    BitmapFillStats stats;
+    FillPermissionBitmap(info.GetRequestPermissions(), installHnpParam.permissionBitmap, stats);
+    LogPermissionBitmapFill(info.GetBundleName(), stats, installHnpParam.permissionBitmap);
+    installHnpParam.permissionBitmapLen =
+        GetPermissionBitmapValidWords(installHnpParam.permissionBitmap);
+}
+
 ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &info, int32_t userId, bool removeDir)
 {
     auto hnpPackages = info.GetInnerModuleInfoHnpInfo(info.GetCurModuleName()).value_or(std::vector<HnpPackage>{});
@@ -3673,6 +4011,7 @@ ErrCode BaseBundleInstaller::ProcessBundleInstallNative(const InnerBundleInfo &i
         spmSession_.FillInstallHnpParam(installHnpParam);
         installHnpParam.isSideloadApp = info.GetApplicationBundleType() == BundleType::APP &&
             info.GetAppDistributionType() == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER;
+        FillHnpPermissionBitmap(info, installHnpParam);
         ErrCode ret = InstalldClient::GetInstance()->ProcessBundleInstallNative(installHnpParam);
         isHnpInstalled_ = true;
         if (ret != ERR_OK) {
@@ -4032,6 +4371,8 @@ ErrCode BaseBundleInstaller::ProcessNewModuleInstall(InnerBundleInfo &newInfo, I
         return result;
     }
 
+    // HNP is entry-only: the bitmap carries the installing entry module's own
+    // requested permissions, so no old-module state is merged in here.
     result = ProcessBundleInstallNative(newInfo, userId_);
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "Install Native failed");
@@ -4139,6 +4480,8 @@ ErrCode BaseBundleInstaller::ProcessModuleUpdate(InnerBundleInfo &newInfo,
         isFeatureNeedUninstall_, true);
     CHECK_RESULT(result, "extract module and rename failed %{public}d");
 
+    // HNP is entry-only: the bitmap carries the installing entry module's own
+    // requested permissions, so no old-module state is merged in here.
     result = ProcessBundleInstallNative(newInfo, oldInfo.GetUsers());
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "Install Native failed");
@@ -4881,17 +5224,11 @@ ErrCode BaseBundleInstaller::PrepareIpcGroupInfos(
         LOG_W(BMS_TAG_INSTALLER, "dataMgr_ null");
         return ERR_APPEXECFWK_NULL_PTR;
     }
-    // Permission first: without ALLOW_CROSS_APP_IPC the provision declarations are not parsed at all.
-    // During install the token is not yet persisted in ATM, so go through the SPM session facade
-    // (it queries the cached session policy when SPM is on, and falls back to BundlePermissionMgr
-    // otherwise).
-    auto permissionResult = spmSession_.VerifyPermission(bundleName_,
-        ServiceConstants::PERMISSION_ALLOW_CROSS_APP_IPC, userId_);
+    const bool ipcGroupEnabled = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_ACROSS_APP_IPC, false);
     LOG_I(BMS_TAG_INSTALLER, "PrepareIpcGroupInfos bundleName:%{public}s userId:%{public}d "
-        "ALLOW_CROSS_APP_IPC permissionResult:%{public}d",
-        bundleName_.c_str(), userId_, permissionResult);
+        "enable_across_app_ipc:%{public}d", bundleName_.c_str(), userId_, ipcGroupEnabled);
     std::unordered_set<std::string> validIds;
-    if (permissionResult == ERR_OK) {
+    if (ipcGroupEnabled) {
         std::unordered_set<std::string> declaredIds;
         GetIpcGroupIds(hapVerifyResults, declaredIds);
         for (const std::string &groupId : declaredIds) {
@@ -4899,7 +5236,7 @@ ErrCode BaseBundleInstaller::PrepareIpcGroupInfos(
         }
     } else {
         LOG_W(BMS_TAG_INSTALLER, "PrepareIpcGroupInfos bundleName:%{public}s userId:%{public}d "
-            "ALLOW_CROSS_APP_IPC not granted, ipcGroupIds not parsed",
+            "cross app ipc disabled by system parameter, ipcGroupIds not parsed",
             bundleName_.c_str(), userId_);
     }
     InnerBundleInfo tempInfo;
@@ -4965,9 +5302,15 @@ void BaseBundleInstaller::CreateEl5AndSetPolicy(InnerBundleInfo &info, bool with
         LOG_E(BMS_TAG_INSTALLER, "init failed");
         return;
     }
+    std::string effectiveName = GetEffectiveBundleName(info);
+    if (!isAppExist_) {
+        bool isKeepData = dataMgr_->GetUninstallBundleInfoWithUserAndAppIndex(
+            effectiveName, userId_, Constants::MAIN_APP_INDEX);
+        DeleteEncryptionKeyId(effectiveName, info.NeedCreateEl5Dir(), isKeepData);
+    }
     std::vector<CreateDirParam> params;
     CreateDirParam el5Param;
-    el5Param.bundleName = GetEffectiveBundleName(info);
+    el5Param.bundleName = effectiveName;
     el5Param.userId = userId_;
     el5Param.uid = info.GetUid(userId_);
     el5Param.apl = info.GetAppPrivilegeLevel();
@@ -5242,6 +5585,7 @@ void BaseBundleInstaller::DeleteEncryptionKeyId(const std::string &bundleName, b
         if (InstalldClient::GetInstance()->RemoveDir(dir, BundleDirScene::REMOVE_SCREEN_LOCK_DATA_DIR, bundleName) !=
             ERR_OK) {
             LOG_W(BMS_TAG_INSTALLER, "remove Screen Lock Protection dir %{public}s failed", dir.c_str());
+            return;
         }
     }
 
@@ -6545,6 +6889,40 @@ ErrCode BaseBundleInstaller::CheckMultipleHapsSignInfo(
     return ERR_OK;
 }
 
+ErrCode BaseBundleInstaller::CheckSideloadSignTimeValidity(
+    const std::vector<std::string> &bundlePaths,
+    std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes)
+{
+    // For sideload (developer_id) distribution apps, verify the HAP signing time
+    // falls within the provision validity period [notBefore, notAfter]. A package
+    // signed outside its profile validity window must be rejected; reuse the
+    // signature-verification failure error code for the violation.
+    for (size_t i = 0; i < hapVerifyRes.size() && i < bundlePaths.size(); i++) {
+        Security::Verify::ProvisionInfo provisionInfo = hapVerifyRes[i].GetProvisionInfo();
+        if (provisionInfo.distributionType != Security::Verify::AppDistType::DEVELOPER) {
+            continue;
+        }
+        int64_t signTime = 0;
+        ErrCode signTimeRet = BundleVerifyMgr::GetHapSignTime(bundlePaths[i], signTime);
+        if (signTimeRet != ERR_OK) {
+            LOG_E(BMS_TAG_INSTALLER,
+                "get sideload hap sign time failed, bundlePath: %{public}s, ret: %{public}d",
+                bundlePaths[i].c_str(), signTimeRet);
+            return ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE;
+        }
+        const Security::Verify::Validity &validity = provisionInfo.validity;
+        if (signTime < validity.notBefore || signTime > validity.notAfter) {
+            LOG_E(BMS_TAG_INSTALLER,
+                "sideload hap sign time not in validity period, signTime: %{public}lld, "
+                "notBefore: %{public}lld, notAfter: %{public}lld, bundlePath: %{public}s",
+                static_cast<long long>(signTime), static_cast<long long>(validity.notBefore),
+                static_cast<long long>(validity.notAfter), bundlePaths[i].c_str());
+            return ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE;
+        }
+    }
+    return ERR_OK;
+}
+
 ErrCode BaseBundleInstaller::CheckShellInstall(std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes)
 {
 #ifdef X86_EMULATOR_MODE
@@ -6592,10 +6970,11 @@ ErrCode BaseBundleInstaller::ParseHapFiles(
     const InstallParam &installParam,
     const Constants::AppType appType,
     std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes,
-    std::unordered_map<std::string, InnerBundleInfo> &infos)
+    std::unordered_map<std::string, InnerBundleInfo> &infos, bool isLargeInstall)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     InstallCheckParam checkParam;
+    checkParam.isLargeInstall = isLargeInstall;
     checkParam.isPreInstallApp = installParam.isPreInstallApp;
     checkParam.crowdtestDeadline = installParam.crowdtestDeadline;
     checkParam.specifiedDistributionType = installParam.specifiedDistributionType;
@@ -6676,6 +7055,46 @@ void BaseBundleInstaller::FillDualModeEventFields(const InstallParam &installPar
     // === DUAL_MODE END ===
 }
 
+void BaseBundleInstaller::FillDualModeSysEventFields(BundleEventType bundleEventType,
+    const InstallParam &installParam)
+{
+    // === DUAL_MODE: Fill mode fields on the HiSysEvent info ===
+    // Same contract as the common-event counterpart FillDualModeEventFields: non-dual-mode devices
+    // reset the fields to the non-dual-mode defaults (currentMode=-1 marks the event as coming from
+    // a non-dual-mode device; the policy resets to UNSPECIFIED(0), matching the EventInfo default)
+    // so a reused installer instance never leaks a previous dual-mode report. On a dual-mode device
+    // CURRENT_MODE (0=tablet/1=2in1) plus DEVICE_MODE_DISTRIBUTION_POLICY plus APP_INDEX
+    // (DUAL_MODE_CLONE_APP_INDEX=10000 for the secondary clone variant, out of the clone-app range
+    // 1~1000) distinguish the same-name-different-package app's primary/secondary package body.
+    // Recover keeps the record-resolved policy filled by GetInstallEventInfo before this call.
+    DeviceModeDistributionPolicy recordPolicy =
+        static_cast<DeviceModeDistributionPolicy>(sysEventInfo_.deviceModeDistributionPolicy);
+    sysEventInfo_.appIndex = Constants::INITIAL_APP_INDEX;
+    sysEventInfo_.currentMode = -1;
+    sysEventInfo_.deviceModeDistributionPolicy =
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNSPECIFIED);
+    if (!DualModeHelper::IsDualModeDevice()) {
+        return;
+    }
+    sysEventInfo_.currentMode = DualModeHelper::GetSysMode();
+    // Uninstall requests normally carry an UNSPECIFIED policy; use the value captured from
+    // oldInfo by SaveDualModeUninstallEventFields instead of deriving it from InstallParam.
+    // Recover requests normally carry one too; keep the record-resolved value instead (callers
+    // that do carry a policy, e.g. UninstallAndRecover, still win).
+    DeviceModeDistributionPolicy effectivePolicy = (bundleEventType == BundleEventType::UNINSTALL)
+        ? uninstallDeviceModeDistributionPolicy_
+        : GetEffectiveDualModePolicy(installParam);
+    if (bundleEventType == BundleEventType::RECOVER &&
+        effectivePolicy == DeviceModeDistributionPolicy::UNSPECIFIED) {
+        effectivePolicy = recordPolicy;
+    }
+    sysEventInfo_.deviceModeDistributionPolicy = static_cast<int32_t>(effectivePolicy);
+    if (!dualModeBundleName_.empty()) {
+        sysEventInfo_.appIndex = ServiceConstants::DUAL_MODE_CLONE_APP_INDEX;
+    }
+    // === DUAL_MODE END ===
+}
+
 AppSandboxPolicy BaseBundleInstaller::ComputeCurrentAppSandboxPolicy(DeviceModeDistributionPolicy newPolicy) const
 {
     // Sticky isolation (Sync-27): once an app is isolated, an update keeps it isolated regardless of the
@@ -6727,14 +7146,16 @@ bool BaseBundleInstaller::IsCrossModeInstall() const
         bool packageSecondary = (dualModeInstallRole_ == DualModeInstallRole::SECONDARY);
         return packageSecondary != DualModeHelper::IsSecondaryMode();
     }
-    // MAIN_ONLY / SUB_ONLY single-mode apps: target mode != current mode → cross.
+    // MAIN_ONLY / SUB_ONLY single-mode apps: cross-mode storage follows the current mode's
+    // persisted policy set — the same source as the boot policy-driven classification
+    // (ClassifyDualModeAppsByPolicyNoLock hides policies not in the set), so the install
+    // placement survives the next reboot unchanged. The set displays this policy type ->
+    // visible (bundleInfos_); otherwise -> hidden (tempBundleInfos_).
     // resolvedDeviceModeDistributionPolicy_ is set by ResolveDualModePolicy from ERMS.
     DeviceModeDistributionPolicy policy = resolvedDeviceModeDistributionPolicy_;
-    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY) {
-        return DualModeHelper::IsSecondaryMode(); // target main, current secondary → cross
-    }
-    if (policy == DeviceModeDistributionPolicy::SUB_ONLY) {
-        return !DualModeHelper::IsSecondaryMode(); // target secondary, current main → cross
+    if (policy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        policy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        return !DualModeHelper::IsPolicyVisibleInCurrentMode(policy);
     }
     return false;
 }
@@ -6805,13 +7226,12 @@ bool BaseBundleInstaller::ComputeToTempBundle(const InnerBundleInfo &oldInfo)
             ? !DualModeHelper::IsSecondaryMode()
             : DualModeHelper::IsSecondaryMode();
     }
-    if (oldPolicy == DeviceModeDistributionPolicy::MAIN_ONLY) {
-        // MAIN_ONLY belongs to primary mode; hide when currently in secondary.
-        return DualModeHelper::IsSecondaryMode();
-    }
-    if (oldPolicy == DeviceModeDistributionPolicy::SUB_ONLY) {
-        // SUB_ONLY belongs to secondary mode; hide when currently in primary.
-        return !DualModeHelper::IsSecondaryMode();
+    if (oldPolicy == DeviceModeDistributionPolicy::MAIN_ONLY ||
+        oldPolicy == DeviceModeDistributionPolicy::SUB_ONLY) {
+        // Single-mode: to-temp follows the current mode's persisted policy set (the same
+        // source as IsCrossModeInstall and the boot policy-driven classification), not the
+        // raw mode shape: the set does not display this policy type -> hidden in temp.
+        return !DualModeHelper::IsPolicyVisibleInCurrentMode(oldPolicy);
     }
     return false;
 }
@@ -6829,8 +7249,11 @@ void BaseBundleInstaller::InitDualModeBundleName(const InstallParam &installPara
     }
     if (ShouldUseDualModeCloneName(installParam)) {
         dualModeBundleName_ = DualModeHelper::GetDualModeBundleName(bundleName_);
-        LOG_I(BMS_TAG_INSTALLER, "Dual mode install: original=%{public}s -> prefixed=%{public}s",
-            bundleName_.c_str(), dualModeBundleName_.c_str());
+        LOG_I(BMS_TAG_INSTALLER, "Dual mode install: original=%{public}s -> prefixed=%{public}s "
+            "policy=%{public}d isDiffPackage=%{public}d",
+            bundleName_.c_str(), dualModeBundleName_.c_str(),
+            static_cast<int32_t>(GetEffectiveDualModePolicy(installParam)),
+            DualModeHelper::IsDiffPackageCategory(GetEffectiveDualModePolicy(installParam)));
     } else {
         dualModeBundleName_.clear();
     }
@@ -6842,6 +7265,17 @@ void BaseBundleInstaller::InitDualModeBundleName(const InnerBundleInfo &bundleIn
     dualModeBundleName_ = bundleInfo.IsDualModeCloneApp()
         ? DualModeHelper::GetDualModeBundleName(bundleInfo.GetBundleName())
         : Constants::EMPTY_STRING;
+    // Mirror the install-side log (InitDualModeBundleName(InstallParam)): make the
+    // original-name -> clone-name routing visible for uninstall/recover flows, with the
+    // policy and diff-package marker so logs show which modes the app displays in.
+    if (!dualModeBundleName_.empty()) {
+        LOG_I(BMS_TAG_INSTALLER, "Dual mode uninstall/recover: original=%{public}s -> prefixed=%{public}s "
+            "policy=%{public}d isDiffPackage=%{public}d appIndex=%{public}d",
+            bundleName_.c_str(), dualModeBundleName_.c_str(),
+            static_cast<int32_t>(bundleInfo.GetDeviceModeDistributionPolicy()),
+            DualModeHelper::IsDiffPackageCategory(bundleInfo.GetDeviceModeDistributionPolicy()),
+            bundleInfo.GetAppIndex());
+    }
 }
 
 void BaseBundleInstaller::SaveDualModeUninstallEventFields(const InnerBundleInfo &bundleInfo)
@@ -7581,7 +8015,8 @@ std::vector<std::pair<std::string, PermissionControlMode>> BaseBundleInstaller::
 }
 
 ErrCode BaseBundleInstaller::ProcessBinFiles(
-    const std::unordered_map<std::string, InnerBundleInfo> &infos) const
+    const std::unordered_map<std::string, InnerBundleInfo> &infos,
+    const InnerBundleInfo *oldInfo) const
 {
     if (infos.empty()) {
         return ERR_OK;
@@ -7614,6 +8049,29 @@ ErrCode BaseBundleInstaller::ProcessBinFiles(
     // The provision type of all input HAPs has been checked for consistency.
     verifyBinParam.isDebug = infos.begin()->second.GetAppProvisionType() == Constants::APP_PROVISION_TYPE_DEBUG;
     spmSession_.FillVerifyBinParam(verifyBinParam);
+    // Terminal-state union: the bitmap is idempotent per permission, so
+    // feeding each module's list in turn is enough. On module add/update
+    // infos only covers the install batch, so union in the retained
+    // modules' requested permissions from oldInfo first — excluding the
+    // modules this batch replaces, so a shrinking module update does not
+    // keep its removed permission bits. When the batch uninstalls old
+    // feature modules (uninstallModuleVec_ is not empty),
+    // UninstallLowerVersionFeature removes every old module not in the
+    // batch, so the terminal state only holds the batch and the retained
+    // union must stay empty: the pre-uninstall oldInfo snapshot would
+    // otherwise resurrect the removed modules' permission bits.
+    BitmapFillStats stats;
+    if (oldInfo != nullptr && uninstallModuleVec_.empty()) {
+        std::set<std::string> coveredModules;
+        for (const auto &infoPair : infos) {
+            CollectCoveredModuleNames(infoPair.second, coveredModules);
+        }
+        FillRetainedPermissionBitmap(*oldInfo, coveredModules, verifyBinParam.permMap, stats);
+    }
+    for (const auto &infoPair : infos) {
+        FillPermissionBitmap(infoPair.second.GetAllRequestPermissions(), verifyBinParam.permMap, stats);
+    }
+    LogPermissionBitmapFill(bundleName, stats, verifyBinParam.permMap);
 
     return InstalldClient::GetInstance()->ProcessBinFiles(verifyBinParam);
 }
@@ -7794,6 +8252,30 @@ ErrCode BaseBundleInstaller::CheckMDMUpdateBundleForSelf(const InstallParam &ins
     return ERR_OK;
 }
 
+ErrCode BaseBundleInstaller::CheckDistributionTypeTransition(
+    const InnerBundleInfo &oldInfo, const InnerBundleInfo &newInfo)
+{
+    const auto &oldDistType = oldInfo.GetAppDistributionType();
+    const auto &newDistType = newInfo.GetAppDistributionType();
+    bool oldIsSideload = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
+        (oldInfo.GetApplicationBundleType() == BundleType::APP);
+    bool newIsSideload = (newDistType == Constants::APP_DISTRIBUTION_TYPE_DEVELOPER) &&
+        (newInfo.GetApplicationBundleType() == BundleType::APP);
+    bool oldIsAppGallery = (oldDistType == Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    bool newIsAppGallery = (newDistType == Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    bool isSideloadAppGalleryTransition = (oldIsSideload && newIsAppGallery) ||
+        (newIsSideload && oldIsAppGallery);
+    if (oldDistType != newDistType && (oldIsSideload || newIsSideload) &&
+        !isSideloadAppGalleryTransition) {
+        LOG_E(BMS_TAG_INSTALLER,
+            "distribution type transition not allowed, need uninstall first, "
+            "oldType: %{public}s, newType: %{public}s",
+            oldDistType.c_str(), newDistType.c_str());
+        return ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED;
+    }
+    return ERR_OK;
+}
+
 bool BaseBundleInstaller::FetchInnerBundleInfo(InnerBundleInfo &info, bool &isAppExist)
 {
     if (!InitDataMgr()) {
@@ -7844,6 +8326,16 @@ bool BaseBundleInstaller::InitTempBundleFromCache(InnerBundleInfo &info, bool &i
     }
     bundleName_ = lookupKey;
     return true;
+}
+
+ErrCode BaseBundleInstaller::CheckReinstallTarget(
+    const InnerBundleInfo &oldInfo, const InstallParam &installParam) const
+{
+    if (installParam.isEscapeReinstall &&
+        (!isAppExist_ || userId_ != installParam.userId || !oldInfo.HasInnerBundleUserInfo(userId_))) {
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    return ERR_OK;
 }
 
 bool BaseBundleInstaller::GetTempBundleInfo(InnerBundleInfo &info) const
@@ -8020,6 +8512,12 @@ ErrCode BaseBundleInstaller::UninstallLowerVersionFeature(const std::vector<std:
         }
     }
 
+    // Reconcile cache (v10, ADR-13/R-15): the lower-version module removal
+    // below deletes module records from the DB — drop the bundle's single
+    // shared cache record BEFORE the first delete; the flow then continues
+    // to MarkInstallFinish, whose pre-DB write rebuilds the record from the
+    // post-removal state. Best-effort (INV-3).
+    ReconcileCacheHelper::RemoveCache(GetEffectiveBundleName());
     std::vector<std::string> moduleVec = info.GetModuleNameVec();
     for (const auto &package : moduleVec) {
         if (find(packageVec.begin(), packageVec.end(), package) == packageVec.end()) {
@@ -8438,6 +8936,16 @@ ErrCode BaseBundleInstaller::RemoveBundleUserData(
     isKeepTokenId_ = innerBundleInfo.HasKeepTokenIdMetadata();
     int32_t uninstalledUid = innerBundleInfo.GetUid(userId_);
 
+    // Reconcile cache (v13, R-17): collapse the record's user set BEFORE the
+    // per-user DB record removal below (the multi-user uninstall path, the
+    // user-deletion chain — it funnels through this same per-user removal —
+    // and the bypass-#2 failure unwind share this point). Other users
+    // remaining: same-name atomic rewrite with the collapsed set; last user
+    // gone: drop the file — a record of a bundle no user has installed must
+    // not survive. Best-effort (INV-3): a failure never changes the removal
+    // result.
+    ReconcileCacheHelper::UpdateCacheOnUserRemoval(innerBundleInfo, userId_);
+
     innerBundleInfo.RemoveInnerBundleUserInfo(userId_);
     if (!dataMgr_->RemoveInnerBundleUserInfo(bundleName, userId_)) {
         LOG_E(BMS_TAG_INSTALLER, "update bundle user info to db failed %{public}s when remove user",
@@ -8695,6 +9203,7 @@ void BaseBundleInstaller::ResetInstallProperties()
     signatureFileMap_.clear();
     hapPathRecords_.clear();
     uninstallBundleAppId_.clear();
+    uninstallBundleOldAppIds_.clear();
     dualModeBundleName_.clear();
     beforeDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::UNSPECIFIED;
     beforeAppSandboxPolicy_ = AppSandboxPolicy::SHARED_SANDBOX;
@@ -8818,6 +9327,7 @@ void BaseBundleInstaller::SendBundleSystemEvent(const std::string &bundleName, B
         return;
     }
     sysEventInfo_.bundleName = bundleName;
+    FillDualModeSysEventFields(bundleEventType, installParam);
     sysEventInfo_.isPreInstallApp = installParam.isPreInstallApp;
     sysEventInfo_.errCode = errCode;
     sysEventInfo_.isFreeInstallMode = (installParam.installFlag == InstallFlag::FREE_INSTALL);
@@ -8837,6 +9347,23 @@ void BaseBundleInstaller::SendBundleSystemEvent(const std::string &bundleName, B
     if (InitDataMgr()) {
         dataMgr_->GetOdidByBundleName(bundleName, sysEventInfo_.odid);
         sysEventInfo_.applicationInfoSize = static_cast<int32_t>(dataMgr_->GetAllBundleName().size());
+    }
+    // Dual-mode observability: policy tells where the app shows (mode-exclusive /
+    // diff-package categories), isDiffPackage marks same-name-different-package,
+    // currentMode (0=tablet/1=2in1) and appIndex (=10000 for the secondary clone
+    // variant) tell which package body is being operated on. Non-dual-mode devices
+    // are skipped: the CURRENT_MODE=-1 marker in the sys event already covers them.
+    if (DualModeHelper::IsDualModeDevice() &&
+        (bundleEventType == BundleEventType::INSTALL || bundleEventType == BundleEventType::UPDATE ||
+        bundleEventType == BundleEventType::UNINSTALL || bundleEventType == BundleEventType::RECOVER)) {
+        LOG_I(BMS_TAG_INSTALLER,
+            "bundle %{public}s eventType=%{public}d dual-mode: policy=%{public}d isDiffPackage=%{public}d "
+            "currentMode=%{public}d appIndex=%{public}d",
+            bundleName.c_str(), static_cast<int32_t>(bundleEventType),
+            sysEventInfo_.deviceModeDistributionPolicy,
+            DualModeHelper::IsDiffPackageCategory(static_cast<DeviceModeDistributionPolicy>(
+                sysEventInfo_.deviceModeDistributionPolicy)),
+            sysEventInfo_.currentMode, sysEventInfo_.appIndex);
     }
     EventReport::SendBundleSystemEvent(bundleEventType, sysEventInfo_);
 }
@@ -8882,6 +9409,7 @@ void BaseBundleInstaller::GetInstallEventInfo(const InnerBundleInfo &bundleInfo,
     LOG_D(BMS_TAG_INSTALLER, "GetInstallEventInfo start, bundleName:%{public}s", bundleInfo.GetBundleName().c_str());
     eventInfo.fingerprint = bundleInfo.GetCertificateFingerprint();
     eventInfo.appDistributionType = bundleInfo.GetAppDistributionType();
+    eventInfo.deviceModeDistributionPolicy = static_cast<int32_t>(bundleInfo.GetDeviceModeDistributionPolicy());
     eventInfo.hideDesktopIcon = bundleInfo.IsHideDesktopIconForEvent();
     eventInfo.timeStamp = bundleInfo.GetBundleUpdateTime(userId_);
     // report hapPath and hashValue
@@ -9145,6 +9673,20 @@ ErrCode BaseBundleInstaller::InnerProcessNativeLibs(InnerBundleInfo &info, const
         CHECK_RESULT(result, "fail to GetNativeLibraryFileNames, error is %{public}d");
         info.SetNativeLibraryFileNames(modulePackage_, fileNames);
     }
+    // dedup so: link the so files recorded in the HAP dedupfiles.json into the
+    // extracted target so dir, still inside the staging transaction and before
+    // the rename commit; a failure returns through the existing rollback. An
+    // empty target so path (the parse-time abi derivation found no intersection)
+    // is passed through on purpose: the helper fails closed inside. A manifest
+    // with no entry matching the module abi is the trusted zero-match case:
+    // the helper only WARNs and the install continues.
+    auto result = DedupSoHelper::ProcessDedupSoFiles(modulePath_, info, targetSoPath, cpuAbi);
+    // the helper already logged one ERROR with the bundle context for every
+    // failure path; avoid a duplicate ERROR at this boundary
+    if (result != ERR_OK) {
+        LOG_D(BMS_TAG_INSTALLER, "fail to ProcessDedupSoFiles, error is %{public}d", result);
+        return result;
+    }
     return ERR_OK;
 }
 
@@ -9324,8 +9866,43 @@ void BaseBundleInstaller::RemoveOldHapIfOTA(const InstallParam &installParam,
     }
 }
 
+ErrCode BaseBundleInstaller::PrepareInstallPackages(const std::vector<std::string> &inBundlePaths,
+    const InstallParam &installParam, SharedBundleInstaller &sharedBundleInstaller,
+    std::vector<std::string> &bundlePaths, bool &isLargeInstall)
+{
+    const bool sharedOnly = inBundlePaths.empty() && !installParam.sharedBundleDirPaths.empty();
+    if (!sharedOnly) {
+        userId_ = GetUserId(installParam.userId);
+        ErrCode result = CheckUserId(userId_);
+        CHECK_RESULT(result, "userId check failed %{public}d");
+
+        std::vector<std::string> parsedPaths;
+        result = ParseHapPaths(installParam, inBundlePaths, parsedPaths);
+        CHECK_RESULT(result, "hap file parse failed %{public}d");
+        result = PrepareCompressedPreloadPaths(installParam, parsedPaths);
+        CHECK_RESULT(result, "decompress preload archives failed %{public}d");
+        const auto mode = installParam.isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+        result = BundleUtil::CheckFilePath(parsedPaths, bundlePaths, !installParam.isPreInstallApp, mode);
+        CHECK_RESULT(result, "hap file check failed %{public}d");
+    }
+    int64_t totalSize = 0;
+    if (!installParam.isPreInstallApp) {
+        ErrCode result = BundleUtil::AccumulateInstallPackageSize(bundlePaths, totalSize);
+        CHECK_RESULT(result, "get install package size failed %{public}d");
+    }
+    ErrCode result = sharedBundleInstaller.PrepareFiles(totalSize);
+    CHECK_RESULT(result, "prepare cross-app shared bundles failed %{public}d");
+
+    isLargeInstall = installParam.isLargeAppInstall || BundleUtil::IsLargeInstallPackage(totalSize);
+    if (isLargeInstall && !installParam.isLargeAppInstall && !BundleUtil::CheckLargeInstallSpace(totalSize)) {
+        LOG_E(BMS_TAG_INSTALLER, "insufficient disk space for large install");
+        return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
+    }
+    return sharedBundleInstaller.ParseFiles(isLargeInstall);
+}
+
 ErrCode BaseBundleInstaller::CopyHapsToSecurityDir(const InstallParam &installParam,
-    std::vector<std::string> &bundlePaths)
+    std::vector<std::string> &bundlePaths, bool isLargeInstall)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     if (!installParam.withCopyHaps) {
@@ -9333,7 +9910,7 @@ ErrCode BaseBundleInstaller::CopyHapsToSecurityDir(const InstallParam &installPa
         return ERR_OK;
     }
     for (size_t index = 0; index < bundlePaths.size(); ++index) {
-        if (!BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
+        if (!isLargeInstall && !BundleUtil::CheckSystemSize(bundlePaths[index], APP_INSTALL_PATH)) {
             LOG_E(BMS_TAG_INSTALLER, "install %{private}s failed insufficient disk memory", bundlePaths[index].c_str());
             return ERR_APPEXECFWK_INSTALL_DISK_MEM_INSUFFICIENT;
         }
@@ -9934,7 +10511,8 @@ ErrCode BaseBundleInstaller::CheckBundleInBmsExtension(const std::string &bundle
     BmsExtensionDataMgr bmsExtensionDataMgr;
     BundleInfo extensionBundleInfo;
     auto ret = bmsExtensionDataMgr.GetBundleInfo(
-        bundleName, BundleFlag::GET_BUNDLE_INFO_WITH_FUSION, userId, extensionBundleInfo);
+        bundleName, static_cast<uint32_t>(BundleFlag::GET_BUNDLE_INFO_WITH_FUSION) |
+        static_cast<uint32_t>(BundleFlag::GET_BUNDLE_INFO_WITH_VM), userId, extensionBundleInfo);
     if (ret == ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "the bundle(%{public}s) is already existed in the bms extension", bundleName.c_str());
         return ERR_APPEXECFWK_INSTALL_ALREADY_EXIST;
@@ -10723,6 +11301,15 @@ ErrCode BaseBundleInstaller::MarkInstallFinish(const std::map<std::string, std::
     if (!InitDataMgr()) {
         return ERR_APPEXECFWK_NULL_PTR;
     }
+    // Reconcile cache (v10, ADR-13/INV-8): the cache write precedes the
+    // record-level DB commit below (UpdateInnerBundleInfo record replace for
+    // updates / AddInnerBundleInfo insert for fresh installs). The in-flight
+    // info IS the final record content — the record is bundle-level, so the
+    // single shared copy (v11) covers every installed user; module updates
+    // are included (the ProcessModuleUpdate merge only stages tempInfo_,
+    // this is the real commit point). Best-effort (INV-3): a write failure
+    // only logs; the reconcile walk covers the gap.
+    ReconcileCacheHelper::CreateCache(info);
     if (isAppExist_) {
         // SPM commit BEFORE the bundle info is persisted (agreed ordering):
         // on a commit failure the still-armed rollback path cleans the data
@@ -10994,6 +11581,7 @@ void BaseBundleInstaller::UpdateAppControlAppIdWhenBundleUpdate(const InnerBundl
     // re-signed (empty history and unchanged appId). A non-empty history means the bundle
     // was re-signed before, so the sweep also runs for ordinary updates to repair rows
     // stranded by re-signs that happened before this migration was introduced.
+    // Unlike NotifyAssetAppIdUpdate, this sweep is not gated on the appId change.
     if (!isAppExist_ || newAppId.empty() || (oldAppId == newAppId && migrateAppIds.empty())) {
         LOG_NOFUNC_D(BMS_TAG_INSTALLER,
             "skip app control appId update, bundle:%{public}s, isAppExist:%{public}d, "
@@ -11019,6 +11607,111 @@ void BaseBundleInstaller::UpdateAppControlAppIdWhenBundleUpdate(const InnerBundl
 #else
     LOG_W(BMS_TAG_INSTALLER, "app control is disable");
 #endif
+}
+
+void BaseBundleInstaller::NotifyAssetAppIdUpdate(const InnerBundleInfo &oldInfo,
+    const std::string &oldAppId, const std::string &newAppId)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    // In the per-bundle install lock on purpose, to observe the committed
+    // record without affecting other bundles; the work is bounded and
+    // best-effort. Move to a post-install task if the asset side proves slow.
+    auto migrateAppIds = oldInfo.GetOldAppIds();
+    // Nothing to migrate unless the appId changed; unlike
+    // UpdateAppControlAppIdWhenBundleUpdate, a non-empty history alone does not run this.
+    if (!isAppExist_ || newAppId.empty() || oldAppId == newAppId) {
+        LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+            "skip asset appId update, bundle:%{public}s, isAppExist:%{public}d, "
+            "appIdChanged:%{public}d, historyCount:%{public}zu",
+            bundleName_.c_str(), isAppExist_ ? 1 : 0, oldAppId != newAppId ? 1 : 0,
+            migrateAppIds.size());
+        return;
+    }
+    if (dataMgr_ == nullptr) {
+        LOG_NOFUNC_E(BMS_TAG_INSTALLER, "dataMgr is nullptr, bundle:%{public}s", bundleName_.c_str());
+        return;
+    }
+    // Try every appId from the history plus the old one; exclude the new
+    // appId, which an A-B-A re-sign round trip can leave in the history.
+    migrateAppIds.push_back(oldAppId);
+    std::vector<std::string> oldAppIdList;
+    for (const auto &appId : migrateAppIds) {
+        if (!appId.empty() && appId != newAppId &&
+            std::find(oldAppIdList.begin(), oldAppIdList.end(), appId) == oldAppIdList.end()) {
+            oldAppIdList.push_back(appId);
+        }
+    }
+    if (oldAppIdList.empty()) {
+        LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+            "asset appId update has no candidate old appId, bundle:%{public}s",
+            bundleName_.c_str());
+        return;
+    }
+    // Migrate every user the bundle is installed for (asset data is per-user).
+    // A cross-mode update rewrites a record kept in tempBundleInfos_ (a dual-mode
+    // variant or a hidden single-mode app), while GetUserIds reads only bundleInfos_:
+    // it would return the other variant's users or none at all, so take the user
+    // list from the fetched record instead.
+    std::vector<int32_t> userIds;
+    if (crossModeFetchTruth_) {
+        for (const auto &userInfoItem : oldInfo.GetInnerBundleUserInfos()) {
+            userIds.push_back(userInfoItem.second.bundleUserInfo.userId);
+        }
+    } else {
+        userIds = dataMgr_->GetUserIds(bundleName_);
+    }
+    if (userIds.empty()) {
+        // Abnormal: an installed record with no users.
+        LOG_NOFUNC_W(BMS_TAG_INSTALLER,
+            "asset appId update has no user, bundle:%{public}s, crossMode:%{public}d",
+            bundleName_.c_str(), crossModeFetchTruth_ ? 1 : 0);
+        return;
+    }
+    auto &assetWrapper = AssetDlWrapper::GetInstance();
+    size_t callCount = 0;
+    size_t failedCount = 0;
+    for (int32_t userId : userIds) {
+        // The main app and its clones share the appId, so migrate every clone too.
+        // Seed with the record's own app index: 0 for a main record,
+        // DUAL_MODE_CLONE_APP_INDEX for a dual-mode variant.
+        std::vector<int32_t> appIndexes { oldInfo.GetAppIndex() };
+        const InnerBundleUserInfo *userInfoPtr = nullptr;
+        if (oldInfo.GetInnerBundleUserInfo(userId, userInfoPtr)) {
+            for (const auto &cloneInfo : userInfoPtr->cloneInfos) {
+                int32_t cloneAppIndex = atoi(cloneInfo.first.c_str());
+                if (cloneAppIndex != Constants::DEFAULT_APP_INDEX) {
+                    appIndexes.push_back(cloneAppIndex);
+                }
+            }
+        }
+        for (int32_t appIndex : appIndexes) {
+            int32_t ret = assetWrapper.UpdateAppId(newAppId, oldAppIdList, userId, bundleName_, appIndex);
+            callCount++;
+            if (ret == 0) {
+                continue;
+            }
+            if (ret == ERR_ASSET_SO_LOAD_FAILED || ret == ERR_ASSET_SYMBOL_NOT_FOUND) {
+                // The operator is unusable on this product, so the remaining
+                // combinations would all fail the same way; stop here.
+                LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+                    "asset dl operator unavailable, bundle:%{public}s, ret:%{public}d",
+                    bundleName_.c_str(), ret);
+                return;
+            }
+            // best-effort: never fail the install; a later appId change retries.
+            failedCount++;
+            LOG_NOFUNC_W(BMS_TAG_INSTALLER,
+                "update asset appId failed ret:%{public}d, bundle:%{public}s, "
+                "userId:%{public}d, appIndex:%{public}d, candidateCount:%{public}zu, "
+                "oldAppId:%{private}s, newAppId:%{private}s",
+                ret, bundleName_.c_str(), userId, appIndex, oldAppIdList.size(),
+                oldAppId.c_str(), newAppId.c_str());
+        }
+    }
+    LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+        "asset appId update finished, bundle:%{public}s, crossMode:%{public}d, "
+        "userCount:%{public}zu, callCount:%{public}zu, failedCount:%{public}zu",
+        bundleName_.c_str(), crossModeFetchTruth_ ? 1 : 0, userIds.size(), callCount, failedCount);
 }
 
 bool BaseBundleInstaller::SetDisposedRuleWhenBundleUninstallStart(
@@ -12018,6 +12711,33 @@ std::string BaseBundleInstaller::GetEffectiveBundleName(const InnerBundleInfo &b
     return bundleInfo.IsDualModeCloneApp()
         ? DualModeHelper::GetDualModeBundleName(bundleInfo.GetBundleName())
         : bundleInfo.GetBundleName();
+}
+
+void BaseBundleInstaller::HandleReconcileCache()
+{
+    // Zero-intrusion guard: without the installer addressing state there is no
+    // record to maintain; the main flow result is never touched here (INV-3).
+    if (bundleName_.empty() || userId_ == Constants::INVALID_USERID) {
+        return;
+    }
+    // The wrapper tails share this rebuild point: the persisted info is the
+    // source of truth for the record fields (bundleName_ holds the storage
+    // key, i.e. the original bundle name).
+    if (!InitDataMgr()) {
+        return;
+    }
+    InnerBundleInfo info;
+    if (!dataMgr_->FetchInnerBundleInfo(bundleName_, info)) {
+        LOG_W(BMS_TAG_INSTALLER, "fetch info for reconcile cache failed, bundleName: %{public}s",
+            bundleName_.c_str());
+        return;
+    }
+    // Shared best-effort write point (build + create + failure logging), same
+    // as the other install hooks. Single shared copy (v11): the fetched
+    // record content is bundle-level, so one write covers every installed
+    // user — the uninstall-failure rebuild and the module-uninstall rebuild
+    // both land here.
+    ReconcileCacheHelper::CreateCache(info);
 }
 
 bool BaseBundleInstaller::IsPreInstallDiffPackage(const std::string &bundleName)

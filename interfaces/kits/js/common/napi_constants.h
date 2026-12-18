@@ -163,6 +163,8 @@ constexpr const char* CLEAN_BUNDLE_CACHE_FILES = "cleanBundleCacheFiles";
 constexpr const char* CLEAN_BUNDLE_CACHE_FILES_FOR_SELF = "CleanBundleCacheFilesForSelf";
 constexpr const char* GET_ALL_BUNDLE_CACHE_SIZE = "getAllBundleCacheSize";
 constexpr const char* CLEAN_ALL_BUNDLE_CACHE = "cleanAllBundleCache";
+constexpr const char* CLEAN_BUNDLE_CACHE_FILES_AND_GET_SIZE = "cleanBundleCacheFilesAndGetSize";
+constexpr const char* CLEAN_ALL_BUNDLE_CACHE_AND_GET_SIZE = "cleanAllBundleCacheAndGetSize";
 constexpr const char* GET_APP_PROVISION_INFO = "GetAppProvisionInfo";
 constexpr const char* GET_ALL_APP_PROVISION_INFO = "getAllAppProvisionInfo";
 constexpr const char* GET_APP_PROVISION_INFO_IN_DEVICE = "GetAppProvisionInfoInDevice";
@@ -391,7 +393,9 @@ const std::unordered_map<std::string, std::string> TYPE_MAPPING = {
     {"Word Viewer", "WORD"},
     {"Excel Viewer", "EXCEL"},
     {"PPT Viewer", "PPT"},
-    {"Email", "EMAIL"}
+    {"Email", "EMAIL"},
+    {"Text Viewer", "TEXT"},
+    {"Archive Viewer", "ARCHIVE"}
 };
 constexpr const char* IS_DEFAULT_APPLICATION = "IsDefaultApplication";
 constexpr const char* IS_DEFAULT_APPLICATION_SYNC = "IsDefaultApplicationSync";

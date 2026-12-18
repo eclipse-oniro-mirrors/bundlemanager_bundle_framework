@@ -1440,7 +1440,7 @@ static void CleanBundleCacheFilesNative(ani_env* env, ani_string aniBundleName, 
     sptr<CleanCacheCallback> cleanCacheCallback = new (std::nothrow) CleanCacheCallback();
     ErrCode ret = BundleManagerHelper::InnerCleanBundleCacheCallback(bundleName, aniAppIndex, cleanCacheCallback);
     if ((ret == ERR_OK) && (cleanCacheCallback != nullptr)) {
-        APP_LOGI("clean exec wait");
+        APP_LOGD("clean exec wait");
         if (cleanCacheCallback->WaitForCompletion()) {
             ret = cleanCacheCallback->GetErr() ? ERR_OK : ERROR_BUNDLE_SERVICE_EXCEPTION;
         } else {
@@ -1527,6 +1527,73 @@ static void CleanAllBundleCacheNative(ani_env* env)
     if (result != 0) {
         APP_LOGE("CleanAllBundleCache failed, result %{public}d", result);
     }
+}
+
+static ani_long CleanBundleCacheFilesWithSizeNative(ani_env* env, ani_string aniBundleName, ani_int aniAppIndex)
+{
+    APP_LOGD("ani CleanBundleCacheFilesWithSizeNative called");
+    std::string bundleName;
+    if (!CommonFunAni::ParseString(env, aniBundleName, bundleName)) {
+        APP_LOGE("bundleName parse failed");
+        BusinessErrorAni::ThrowCommonError(env, ERROR_PARAM_CHECK_ERROR, Constants::BUNDLE_NAME, TYPE_STRING);
+        return 0;
+    }
+    if (aniAppIndex < Constants::MAIN_APP_INDEX ||
+        (aniAppIndex > BundleFileUtil::GetCloneMaxCount() && aniAppIndex < Constants::CLI_SANDBOX_APP_INDEX_MIN) ||
+        (aniAppIndex > Constants::CLI_SANDBOX_APP_INDEX_MAX &&
+            aniAppIndex != Constants::DUAL_MODE_CLONE_APP_INDEX)) {
+        APP_LOGE("appIndex: %{public}d not in valid range", aniAppIndex);
+        BusinessErrorAni::ThrowCommonError(env, ERROR_INVALID_APPINDEX, Constants::APP_INDEX, TYPE_NUMBER);
+        return 0;
+    }
+
+    sptr<CleanCacheCallback> cleanCacheCallback = new (std::nothrow) CleanCacheCallback();
+    if (cleanCacheCallback == nullptr) {
+        APP_LOGE("failed to allocate CleanCacheCallback");
+        BusinessErrorAni::ThrowError(env, ERROR_BUNDLE_SERVICE_EXCEPTION, ERR_MSG_BUNDLE_SERVICE_EXCEPTION);
+        return 0;
+    }
+    uint64_t cleanedSize = 0;
+    ErrCode ret = BundleManagerHelper::InnerCleanBundleCacheWithSizeCallback(
+        bundleName, aniAppIndex, cleanCacheCallback, cleanedSize);
+    if (ret != ERR_OK) {
+        APP_LOGE("CleanBundleCacheFilesWithSize failed ret: %{public}d", ret);
+        BusinessErrorAni::ThrowCommonError(
+            env, ret, CLEAN_BUNDLE_CACHE_FILES_AND_GET_SIZE, Constants::PERMISSION_REMOVECACHEFILE);
+        return 0;
+    }
+    if (cleanedSize > uint64_t(INT64_MAX)) {
+        APP_LOGW("value out of range for int64");
+        cleanedSize = uint64_t(INT64_MAX);
+    }
+    return static_cast<ani_long>(cleanedSize);
+}
+
+static ani_long CleanAllBundleCacheWithSizeNative(ani_env* env)
+{
+    APP_LOGD("ani CleanAllBundleCacheWithSizeNative called");
+
+    sptr<ProcessCacheCallbackHost> cacheCallback = new (std::nothrow) ProcessCacheCallbackHost();
+    if (cacheCallback == nullptr) {
+        APP_LOGE("cacheCallback is null");
+        BusinessErrorAni::ThrowError(env, ERROR_BUNDLE_SERVICE_EXCEPTION, ERR_MSG_BUNDLE_SERVICE_EXCEPTION);
+        return 0;
+    }
+
+    uint64_t cleanedSize = 0;
+    ErrCode ret = BundleManagerHelper::InnerCleanAllBundleCacheWithSizeCallback(cacheCallback, cleanedSize);
+    APP_LOGI("CleanAllBundleCacheWithSize call, result is %{public}d", ret);
+    if (ret != ERR_OK) {
+        APP_LOGE("CleanAllBundleCacheWithSize failed ret: %{public}d", ret);
+        BusinessErrorAni::ThrowCommonError(
+            env, ret, CLEAN_ALL_BUNDLE_CACHE_AND_GET_SIZE, Constants::PERMISSION_REMOVECACHEFILE);
+        return 0;
+    }
+    if (cleanedSize > uint64_t(INT64_MAX)) {
+        APP_LOGW("value out of range for int64");
+        cleanedSize = uint64_t(INT64_MAX);
+    }
+    return static_cast<ani_long>(cleanedSize);
 }
 
 static ani_int GetCloneMaxCountNative([[maybe_unused]] ani_env* env)
@@ -2912,6 +2979,10 @@ ANI_EXPORT ani_status ANI_Constructor(ani_vm* vm, uint32_t* result)
             reinterpret_cast<void*>(GetAllBundleCacheSizeNative) },
         ani_native_function { "cleanAllBundleCacheNative", nullptr,
             reinterpret_cast<void*>(CleanAllBundleCacheNative) },
+        ani_native_function { "cleanBundleCacheFilesAndGetSizeNative", nullptr,
+            reinterpret_cast<void*>(CleanBundleCacheFilesWithSizeNative) },
+        ani_native_function { "cleanAllBundleCacheAndGetSizeNative", nullptr,
+            reinterpret_cast<void*>(CleanAllBundleCacheWithSizeNative) },
         ani_native_function { "getAppProvisionInfoNative", nullptr,
             reinterpret_cast<void*>(GetAppProvisionInfoNative) },
         ani_native_function { "getAllAppProvisionInfoNative", nullptr,

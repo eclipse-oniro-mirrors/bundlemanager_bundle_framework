@@ -21,11 +21,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -41,7 +43,9 @@
 #include "account_helper.h"
 #include "accesstoken_kit.h"
 #include "app_service_fwk/app_service_fwk_installer.h"
+#include "asset_dl_wrapper.h"
 #include "bundle_constants.h"
+#include "bundle_extractor.h"
 #include "bundle_info.h"
 #include "bundle_installer.h"
 #include "bundle_installer_host.h"
@@ -51,6 +55,7 @@
 #include "bundle_verify_mgr.h"
 #include "bundle_resource_helper.h"
 #include "bundle_resource_manager.h"
+#include "bundle_service_constants.h"
 #include "common_event_data.h"
 #include "common_event_subscriber.h"
 #include "directory_ex.h"
@@ -58,13 +63,18 @@
 #include "hmp_bundle_installer.h"
 #include "install_param.h"
 #include "installd/installd_load_callback.h"
+#include "installd/installd_operator.h"
 #include "installd/installd_service.h"
+#include "bundle_stats/bundle_stats_cache_mgr.h"
+#include "bms_param.h"
 #include "installd_client.h"
 #include "ipc/hap_module_extract_param.h"
 #include "install_exception_mgr.h"
 #include "mock_status_receiver.h"
+#include "module_profile.h"
 #include "parameter.h"
 #include "parameters.h"
+#include "permission_bitmap_helper.h"
 #include "plugin_installer.h"
 #include "scope_guard.h"
 #include "shared/shared_bundle_installer.h"
@@ -92,6 +102,21 @@ void ResetMigrateBundleDirsOwnerStateForTest();
 int32_t GetMigrateBundleDirsOwnerCallCountForTest();
 bool GetLastMigrateBundleDirsOwnerParamForTest(CreateDirParam &createDirParam);
 extern int32_t g_migrateBundleDirsOwnerRet;
+// Accessors of the installd client LinkDedupedSo stub knobs
+// (test/mock/src/mock_install_client.cpp), same pattern as the knobs above;
+// the knobs themselves are internal-linkage.
+void ResetLinkDedupedSoStateForTest();
+int32_t GetLinkDedupedSoCallCountForTest();
+bool GetLastLinkDedupedSoParamForTest(std::string &bundleName, std::string &libraryPath,
+    std::string &sha256);
+void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet);
+void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode);
+// Normal-flow shared-HSP save chain stub (test/mock/src/installd_client.cpp):
+// >= 0 short-circuits MoveSharedHspToCodeDir and VerifyCodeSignatureForHap
+// (the real whole-file code signature can never pass an unsigned fixture);
+// -1 keeps the passthrough to the real installd chain (the default).
+void SetSharedHspSaveStubRetForTest(int32_t stubRet);
+void ResetSharedHspSaveStubForTest();
 }
 namespace Security {
 namespace AccessToken {
@@ -805,6 +830,9 @@ void BmsBundleInstallerTest::TearDownTestCase()
 
 void BmsBundleInstallerTest::SetUp()
 {
+    // Isolate every test of this suite from the LinkDedupedSo mock knobs a
+    // dedup so case may have left behind.
+    ResetLinkDedupedSoStateForTest();
     if (!installdService_->IsServiceReady()) {
         installdService_->Start();
     }
@@ -882,6 +910,11 @@ void BmsBundleInstallerTest::TearDown()
     OHOS::ForceRemoveDirectory(BUNDLE_DATA_DIR);
     OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
     OHOS::ForceRemoveDirectory(BUNDLE_LIBRARY_PATH_DIR);
+    // Never leak the LinkDedupedSo mock knobs into the next test.
+    ResetLinkDedupedSoStateForTest();
+    // Never leak the force-scan gate switch: an aborted case would otherwise
+    // loosen the read/write gates of every later case.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
 }
 
 void BmsBundleInstallerTest::CheckFileExist() const
@@ -3899,7 +3932,7 @@ HWTEST_F(BmsBundleInstallerTest, ZipFile_0800, Function | SmallTest | Level1)
 
     std::string f = "test.file";
     ZipPos offset;
-    uint32_t length = 100;
+    uint64_t length = 100;
     bool ret = file.GetDataOffsetRelative(f, offset, length);
     EXPECT_EQ(ret, false);
 }
@@ -3907,15 +3940,18 @@ HWTEST_F(BmsBundleInstallerTest, ZipFile_0800, Function | SmallTest | Level1)
 /**
  * @tc.number: ZipFile_0900
  * @tc.name: Test ZipFile
- * @tc.desc: 1.Test CheckEndDir
+ * @tc.desc: 1.Test that ParseEndDirectory rejects an invalid EOCD signature
  */
 HWTEST_F(BmsBundleInstallerTest, ZipFile_0900, Function | SmallTest | Level1)
 {
+    EndDir endDir {};
     ZipFile file("/test.zip");
+    file.file_ = fmemopen(&endDir, sizeof(endDir), "rb");
+    ASSERT_NE(file.file_, nullptr);
+    file.isOpen_ = true;
+    file.SetContentLocation(0, sizeof(endDir));
 
-    EndDir endDir;
-    bool ret = file.CheckEndDir(endDir);
-    EXPECT_EQ(ret, false);
+    EXPECT_FALSE(file.ParseEndDirectory());
 }
 
 /**
@@ -4027,8 +4063,8 @@ HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0200, Function | SmallTest | Leve
 HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0300, Function | SmallTest | Level1)
 {
     BaseExtractor extractor("file.zip");
-    uint32_t offset = 1;
-    uint32_t length = 10;
+    uint64_t offset = 1;
+    uint64_t length = 10;
     bool ret = extractor.GetFileInfo("bootpic.zip", offset, length);
     EXPECT_EQ(ret, false);
 }
@@ -4042,8 +4078,8 @@ HWTEST_F(BmsBundleInstallerTest, BaseExtractor_0400, Function | SmallTest | Leve
 {
     BaseExtractor extractor("/system/etc/graphic/bootpic.zip");
     extractor.initial_ = true;
-    uint32_t offset = 1;
-    uint32_t length = 10;
+    uint64_t offset = 1;
+    uint64_t length = 10;
     bool ret = extractor.GetFileInfo("bootpic.zip", offset, length);
     EXPECT_EQ(ret, false);
 }
@@ -5378,6 +5414,102 @@ HWTEST_F(BmsBundleInstallerTest, UpdateAppInstallControlled_0100, Function | Sma
     installer.UpdateAppInstallControlled(-5);
     installer.tempInfo_.GetTempBundleInfo(tempInfo);
     EXPECT_EQ(tempInfo.GetBundleStatus(), InnerBundleInfo::BundleStatus::ENABLED);
+}
+
+/**
+ * @tc.number: RecoverPreInstallAppControl_0001
+ * @tc.name: test InnerProcessInstallByPreInstallInfo with app control
+ * @tc.desc: 1.recover a preinstall app which is still installed for other users
+ *           2.the recover caller does not set isPreInstallApp
+ *           3.the app must not be intercepted by the EDM install control rule
+ */
+HWTEST_F(BmsBundleInstallerTest, RecoverPreInstallAppControl_0001, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Simulate a preinstall app record which still exists for another user:
+    // the current user uninstalled it while other users keep it installed.
+    const std::string bundleName = "com.example.preinstall.recover";
+    InnerBundleInfo innerBundleInfo;
+    innerBundleInfo.baseApplicationInfo_->bundleName = bundleName;
+    innerBundleInfo.SetApplicationBundleType(BundleType::APP);
+    innerBundleInfo.baseBundleInfo_->appId = APPID;
+    innerBundleInfo.SetIsPreInstallApp(true);
+    InnerBundleUserInfo otherUserInfo;
+    otherUserInfo.bundleUserInfo.userId = USERID + 1;
+    otherUserInfo.bundleName = bundleName;
+    innerBundleInfo.AddInnerBundleUserInfo(otherUserInfo);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_[bundleName] = innerBundleInfo;
+
+    std::vector<std::string> appIds;
+    appIds.emplace_back(APPID);
+    auto resultAddAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        AddAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        appIds, AppControlConstants::APP_DISALLOWED_INSTALL, USERID);
+    EXPECT_EQ(resultAddAppInstallAppControlDisallow, OHOS::ERR_OK);
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    int32_t uid = 0;
+    InstallParam installParam;
+    // The recover caller does not set isPreInstallApp (defaults to false).
+    installParam.userId = USERID;
+    ErrCode ret = installer.InnerProcessInstallByPreInstallInfo(bundleName, installParam, uid);
+    EXPECT_NE(ret, ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_INSTALL);
+
+    auto resultDeleteAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        DeleteAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        AppControlConstants::APP_DISALLOWED_INSTALL, appIds, USERID);
+    EXPECT_EQ(resultDeleteAppInstallAppControlDisallow, OHOS::ERR_OK);
+    dataMgr->bundleInfos_.erase(bundleName);
+}
+
+/**
+ * @tc.number: RecoverPreInstallAppControl_0002
+ * @tc.name: test InnerProcessInstallByPreInstallInfo with app control
+ * @tc.desc: 1.recover a non-preinstall app which is still installed for other users
+ *           2.the recover caller does not set isPreInstallApp
+ *           3.the app must still be intercepted by the EDM install control rule
+ */
+HWTEST_F(BmsBundleInstallerTest, RecoverPreInstallAppControl_0002, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // Simulate a non-preinstall app record which still exists for another user.
+    const std::string bundleName = "com.example.normal.recover";
+    InnerBundleInfo innerBundleInfo;
+    innerBundleInfo.baseApplicationInfo_->bundleName = bundleName;
+    innerBundleInfo.SetApplicationBundleType(BundleType::APP);
+    innerBundleInfo.baseBundleInfo_->appId = APPID;
+    innerBundleInfo.SetIsPreInstallApp(false);
+    InnerBundleUserInfo otherUserInfo;
+    otherUserInfo.bundleUserInfo.userId = USERID + 1;
+    otherUserInfo.bundleName = bundleName;
+    innerBundleInfo.AddInnerBundleUserInfo(otherUserInfo);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_[bundleName] = innerBundleInfo;
+
+    std::vector<std::string> appIds;
+    appIds.emplace_back(APPID);
+    auto resultAddAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        AddAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        appIds, AppControlConstants::APP_DISALLOWED_INSTALL, USERID);
+    EXPECT_EQ(resultAddAppInstallAppControlDisallow, OHOS::ERR_OK);
+
+    BaseBundleInstaller installer;
+    installer.dataMgr_ = dataMgr;
+    int32_t uid = 0;
+    InstallParam installParam;
+    installParam.userId = USERID;
+    ErrCode ret = installer.InnerProcessInstallByPreInstallInfo(bundleName, installParam, uid);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_APP_CONTROL_DISALLOWED_INSTALL);
+
+    auto resultDeleteAppInstallAppControlDisallow = DelayedSingleton<AppControlManager>::GetInstance()->
+        DeleteAppInstallControlRule(AppControlConstants::EDM_CALLING,
+        AppControlConstants::APP_DISALLOWED_INSTALL, appIds, USERID);
+    EXPECT_EQ(resultDeleteAppInstallAppControlDisallow, OHOS::ERR_OK);
+    dataMgr->bundleInfos_.erase(bundleName);
 }
 #endif
 
@@ -8351,11 +8483,19 @@ HWTEST_F(BmsBundleInstallerTest, GetInstallEventInfo_0100, Function | SmallTest 
     EventInfo eventInfo;
     installer.GetInstallEventInfo(bundleInfo, eventInfo);
     EXPECT_EQ(eventInfo.hideDesktopIcon, bundleInfo.IsHideDesktopIconForEvent());
+    EXPECT_EQ(eventInfo.deviceModeDistributionPolicy,
+        static_cast<int32_t>(bundleInfo.GetDeviceModeDistributionPolicy()));
 
     std::string appDistributionType = "hos_normal_type";
     bundleInfo.SetAppDistributionType(appDistributionType);
     installer.GetInstallEventInfo(bundleInfo, eventInfo);
     EXPECT_EQ(eventInfo.appDistributionType, appDistributionType);
+
+    bundleInfo.SetDeviceModeDistributionPolicy(
+        DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE);
+    installer.GetInstallEventInfo(bundleInfo, eventInfo);
+    EXPECT_EQ(eventInfo.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE));
 }
 
 /**
@@ -9453,6 +9593,374 @@ HWTEST_F(BmsBundleInstallerTest, UpdateAppControlAppIdWhenBundleUpdate_0070, Fun
         Constants::MAIN_APP_INDEX, USERID);
 }
 
+namespace {
+// Test-seam support for NotifyAssetAppIdUpdate: one record per call that
+// reached the injected asset function; g_assetCallRet is returned each time.
+struct AssetUpdateAppIdCall {
+    std::string newAppId;
+    std::vector<std::string> oldAppIds;
+    int32_t userId = 0;
+    std::string bundleName;
+    int32_t appIndex = 0;
+};
+std::vector<AssetUpdateAppIdCall> g_assetCalls;
+int32_t g_assetCallRet = 0;
+
+int32_t MockAssetUpdateAppId(const char *newAppId, const AssetOldAppIdList *oldAppIds,
+    int32_t userId, const char *bundleName, int32_t appIndex)
+{
+    AssetUpdateAppIdCall call;
+    if (newAppId != nullptr) {
+        call.newAppId = newAppId;
+    }
+    if (oldAppIds != nullptr) {
+        for (uint32_t i = 0; i < oldAppIds->oldAppIdCount; ++i) {
+            call.oldAppIds.push_back(oldAppIds->oldAppIdList[i]);
+        }
+    }
+    call.userId = userId;
+    if (bundleName != nullptr) {
+        call.bundleName = bundleName;
+    }
+    call.appIndex = appIndex;
+    g_assetCalls.push_back(call);
+    return g_assetCallRet;
+}
+
+// Inject the mock and arm the return code; pair with a ScopeGuard that
+// restores SetUpdateAppIdFuncForTest(nullptr), the seam is process-wide.
+void ResetAssetMock(int32_t ret)
+{
+    g_assetCalls.clear();
+    g_assetCallRet = ret;
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+}
+
+// oldInfo for NotifyAssetAppIdUpdate: appId, optional history appIds and users.
+InnerBundleInfo MakeAssetOldInfo(const std::string &appId, const std::vector<std::string> &history,
+    const std::vector<int32_t> &userIds)
+{
+    InnerBundleInfo info;
+    ApplicationInfo appInfo;
+    appInfo.bundleName = BUNDLE_NAME;
+    info.SetBaseApplicationInfo(appInfo);
+    BundleInfo bundleInfo;
+    bundleInfo.appId = appId;
+    info.SetBaseBundleInfo(bundleInfo);
+    for (const auto &oldAppId : history) {
+        info.AddOldAppId(oldAppId);
+    }
+    for (int32_t userId : userIds) {
+        InnerBundleUserInfo userInfo;
+        userInfo.bundleUserInfo.userId = userId;
+        info.AddInnerBundleUserInfo(userInfo);
+    }
+    return info;
+}
+
+// Seed the regular bundleInfos_ table so GetUserIds (the non-cross-mode
+// user source) returns the given users.
+void SeedBundleInfosUsers(const std::shared_ptr<BundleDataMgr> &dataMgr,
+    const std::vector<int32_t> &userIds)
+{
+    InnerBundleInfo record = MakeAssetOldInfo("seedAppId", {}, userIds);
+    dataMgr->bundleInfos_[BUNDLE_NAME] = record;
+}
+} // namespace
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0010
+ * @tc.name: test NotifyAssetAppIdUpdate for fresh install
+ * @tc.desc: 1.fresh install, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0010, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = false;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0020
+ * @tc.name: test NotifyAssetAppIdUpdate with unchanged appId
+ * @tc.desc: 1.the appId did not change, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0020, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("sameAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "sameAppId", "sameAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0030
+ * @tc.name: test NotifyAssetAppIdUpdate with a changed appId
+ * @tc.desc: 1.the appId changed, every argument is forwarded to the asset operator
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0030, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].newAppId, "newAppId");
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"histAppId", "oldAppId"}));
+    EXPECT_EQ(g_assetCalls[0].userId, USERID);
+    EXPECT_EQ(g_assetCalls[0].bundleName, BUNDLE_NAME);
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DEFAULT_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0040
+ * @tc.name: test NotifyAssetAppIdUpdate with an empty new appId
+ * @tc.desc: 1.the new appId is empty, the asset migration is skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0040, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0050
+ * @tc.name: test NotifyAssetAppIdUpdate without a data manager
+ * @tc.desc: 1.the data manager is null, the migration stops without a crash
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0050, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = nullptr;
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0060
+ * @tc.name: test the candidate old appIds built by NotifyAssetAppIdUpdate
+ * @tc.desc: 1.history plus the pre-update appId, deduplicated, empty entries dropped
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0060, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("histB", {"histA", "histB", ""}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "histB", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"histA", "histB"}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0070
+ * @tc.name: test the new appId is excluded from the candidates
+ * @tc.desc: 1.an A-B-A re-sign round trip leaves the new appId in the history, it is excluded
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0070, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("appIdB", {"appIdA", "appIdB"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "appIdB", "appIdA");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].oldAppIds, std::vector<std::string>({"appIdB"}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0080
+ * @tc.name: test NotifyAssetAppIdUpdate without any candidate
+ * @tc.desc: 1.empty history and empty pre-update appId, nothing to migrate
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0080, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("", {}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0090
+ * @tc.name: test the candidate list empty after excluding the new appId
+ * @tc.desc: 1.only the new appId is left after exclusion, nothing to migrate
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0090, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("appIdA", {"appIdA"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "", "appIdA");
+    EXPECT_TRUE(g_assetCalls.empty());
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0100
+ * @tc.name: test NotifyAssetAppIdUpdate enumerates every user
+ * @tc.desc: 1.the migration runs once per user the bundle is installed for
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0100, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {});
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(2));
+    std::vector<int32_t> calledUserIds;
+    for (const auto &call : g_assetCalls) {
+        calledUserIds.push_back(call.userId);
+    }
+    std::sort(calledUserIds.begin(), calledUserIds.end());
+    EXPECT_EQ(calledUserIds, std::vector<int32_t>({USERID, USERID + 1}));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0110
+ * @tc.name: test NotifyAssetAppIdUpdate enumerates the clones of a user
+ * @tc.desc: 1.the record's own app index plus every non-default clone index; 2.a user without
+ *           a record only gets the seed index
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0110, Function | SmallTest | Level0)
+{
+    ResetAssetMock(0);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    cloneInfo.appIndex = 2;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(3));
+    std::vector<int32_t> calledAppIndexes;
+    for (const auto &call : g_assetCalls) {
+        calledAppIndexes.push_back(call.appIndex);
+    }
+    std::sort(calledAppIndexes.begin(), calledAppIndexes.end());
+    EXPECT_EQ(calledAppIndexes, std::vector<int32_t>({Constants::DEFAULT_APP_INDEX, 1, 2}));
+
+    // A user present in bundleInfos_ but missing from the record only gets the seed index.
+    ResetAssetMock(0);
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo noCloneInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    installer.NotifyAssetAppIdUpdate(noCloneInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(2));
+    for (const auto &call : g_assetCalls) {
+        EXPECT_EQ(call.appIndex, Constants::DEFAULT_APP_INDEX);
+    }
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0120
+ * @tc.name: test NotifyAssetAppIdUpdate is best-effort on failure
+ * @tc.desc: 1.the operator keeps failing, every user and clone combination is still tried and
+ *           the call returns normally (a full-flow re-signed update returning ERR_OK needs a
+ *           two-signature hap pair and stays with the system tests)
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0120, Function | SmallTest | Level0)
+{
+    ResetAssetMock(-1);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID, USERID + 1});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID, USERID + 1});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    // 2 users, the record seed index for both plus one clone for the first user.
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(3));
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_0130
+ * @tc.name: test NotifyAssetAppIdUpdate stops early when the operator is unusable
+ * @tc.desc: 1.ERR_ASSET_SO_LOAD_FAILED and ERR_ASSET_SYMBOL_NOT_FOUND skip the remaining
+ *           combinations, the asset component is not shipped on this product
+ */
+HWTEST_F(BmsBundleInstallerTest, NotifyAssetAppIdUpdate_0130, Function | SmallTest | Level0)
+{
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.dataMgr_ = std::make_shared<BundleDataMgr>();
+    SeedBundleInfosUsers(installer.dataMgr_, {USERID});
+    InnerBundleInfo oldInfo = MakeAssetOldInfo("oldAppId", {"histAppId"}, {USERID});
+    InnerBundleCloneInfo cloneInfo;
+    cloneInfo.userId = USERID;
+    cloneInfo.appIndex = 1;
+    ASSERT_EQ(oldInfo.AddCloneBundle(cloneInfo), ERR_OK);
+
+    ResetAssetMock(ERR_ASSET_SO_LOAD_FAILED);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+
+    ResetAssetMock(ERR_ASSET_SYMBOL_NOT_FOUND);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+}
+
 /**
  * @tc.number: SetDisposedRuleWhenBundleUninstallStart_0010
  * @tc.name: test SetDisposedRuleWhenBundleUninstallStart
@@ -9862,6 +10370,121 @@ HWTEST_F(BmsBundleInstallerTest, HandleUninstallCloneApp_0100, Function | SmallT
 
     int32_t ret = reply.ReadInt32();
     EXPECT_EQ(ret, ERR_APPEXECFWK_CLONE_UNINSTALL_INVALID_BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: HandleInstallExistedBundleByBundleName_0100
+ * @tc.name: test HandleInstallExistedBundleByBundleName
+ * @tc.desc: 1.Test the HandleInstallExistedBundleByBundleName of BundleInstallerHost
+ */
+HWTEST_F(BmsBundleInstallerTest, HandleInstallExistedBundleByBundleName_0100, Function | SmallTest | Level0)
+{
+    MessageParcel data;
+    MessageParcel reply;
+
+    std::string bundleName;
+    int32_t userId = 100;
+
+    data.WriteString16(Str8ToStr16(bundleName));
+    data.WriteInt32(userId);
+
+    BundleInstallerHost bundleInstallerHost;
+    bundleInstallerHost.HandleInstallExistedBundleByBundleName(data, reply);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: HandleInstallExistedBundleByBundleName_0101
+ * @tc.name: test HandleInstallExistedBundleByBundleName
+ * @tc.desc: Test HandleInstallExistedBundleByBundleName with non-existent bundle
+ */
+HWTEST_F(BmsBundleInstallerTest, HandleInstallExistedBundleByBundleName_0101, Function | SmallTest | Level0)
+{
+    MessageParcel data;
+    MessageParcel reply;
+
+    std::string bundleName = "com.example.not.exist";
+    int32_t userId = 100;
+
+    data.WriteString16(Str8ToStr16(bundleName));
+    data.WriteInt32(userId);
+
+    BundleInstallerHost bundleInstallerHost;
+    bundleInstallerHost.HandleInstallExistedBundleByBundleName(data, reply);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: HandleInstallExistedBundleByBundleName_0102
+ * @tc.name: test HandleInstallExistedBundleByBundleName
+ * @tc.desc: Test HandleInstallExistedBundleByBundleName with invalid userId
+ */
+HWTEST_F(BmsBundleInstallerTest, HandleInstallExistedBundleByBundleName_0102, Function | SmallTest | Level0)
+{
+    MessageParcel data;
+    MessageParcel reply;
+
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::ALL_USERID;
+
+    data.WriteString16(Str8ToStr16(bundleName));
+    data.WriteInt32(userId);
+
+    BundleInstallerHost bundleInstallerHost;
+    bundleInstallerHost.HandleInstallExistedBundleByBundleName(data, reply);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: HandleInstallExistedBundleByBundleName_0103
+ * @tc.name: test HandleInstallExistedBundleByBundleName
+ * @tc.desc: Test HandleInstallExistedBundleByBundleName with UNSPECIFIED_USERID
+ */
+HWTEST_F(BmsBundleInstallerTest, HandleInstallExistedBundleByBundleName_0103, Function | SmallTest | Level0)
+{
+    MessageParcel data;
+    MessageParcel reply;
+
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::UNSPECIFIED_USERID;
+
+    data.WriteString16(Str8ToStr16(bundleName));
+    data.WriteInt32(userId);
+
+    BundleInstallerHost bundleInstallerHost;
+    bundleInstallerHost.HandleInstallExistedBundleByBundleName(data, reply);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: HandleInstallExistedBundleByBundleName_0104
+ * @tc.name: test HandleInstallExistedBundleByBundleName
+ * @tc.desc: Test HandleInstallExistedBundleByBundleName with ANY_USERID
+ */
+HWTEST_F(BmsBundleInstallerTest, HandleInstallExistedBundleByBundleName_0104, Function | SmallTest | Level0)
+{
+    MessageParcel data;
+    MessageParcel reply;
+
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::ANY_USERID;
+
+    data.WriteString16(Str8ToStr16(bundleName));
+    data.WriteInt32(userId);
+
+    BundleInstallerHost bundleInstallerHost;
+    bundleInstallerHost.HandleInstallExistedBundleByBundleName(data, reply);
+
+    int32_t ret = reply.ReadInt32();
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
 }
 
 /**
@@ -17155,10 +17778,560 @@ HWTEST_F(BmsBundleInstallerTest, InstallExisted_0001, Function | SmallTest | Lev
 }
 
 /**
+ * @tc.number: InstallExistedBundleByBundleName_0001
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with empty bundleName
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0001, Function | SmallTest | Level0)
+{
+    BundleInstallerHost bundleInstallerHost;
+    std::string bundleName = "";
+    int32_t userId = TEST_U100;
+
+    ErrCode ret = bundleInstallerHost.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0002
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with non-existent bundleName
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0002, Function | SmallTest | Level0)
+{
+    BundleInstallerHost bundleInstallerHost;
+    std::string bundleName = "com.example.not.exist";
+    int32_t userId = TEST_U100;
+
+    ErrCode ret = bundleInstallerHost.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0003
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with ALL_USERID
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0003, Function | SmallTest | Level0)
+{
+    BundleInstallerHost bundleInstallerHost;
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::ALL_USERID;
+
+    ErrCode ret = bundleInstallerHost.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0004
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with UNSPECIFIED_USERID
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0004, Function | SmallTest | Level0)
+{
+    BundleInstallerHost bundleInstallerHost;
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::UNSPECIFIED_USERID;
+
+    ErrCode ret = bundleInstallerHost.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0005
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with ANY_USERID
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0005, Function | SmallTest | Level0)
+{
+    BundleInstallerHost bundleInstallerHost;
+    std::string bundleName = "com.example.test";
+    int32_t userId = Constants::ANY_USERID;
+
+    ErrCode ret = bundleInstallerHost.InstallExistedBundleByBundleName(bundleName, userId);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0006
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with SHARED bundle type returns param error
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0006, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.shared_type_test");
+    dataMgr->installStates_.erase("com.example.shared_type_test");
+    dataMgr->UpdateBundleInstallState("com.example.shared_type_test", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.shared_type_test";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.shared_type_test";
+    appInfo.bundleType = BundleType::SHARED;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.shared_type_test";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.shared_type_test", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.shared_type_test", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_PARAM_ERROR);
+
+    dataMgr->bundleInfos_.erase("com.example.shared_type_test");
+    dataMgr->installStates_.erase("com.example.shared_type_test");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0007
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with empty hap paths
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0007, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.empty_hap_test");
+    dataMgr->installStates_.erase("com.example.empty_hap_test");
+    dataMgr->UpdateBundleInstallState("com.example.empty_hap_test", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.empty_hap_test";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.empty_hap_test";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.empty_hap_test";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.empty_hap_test", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.empty_hap_test", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.empty_hap_test");
+    dataMgr->installStates_.erase("com.example.empty_hap_test");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0008
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName when bundle not installed for user
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0008, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.user_not_installed");
+    dataMgr->installStates_.erase("com.example.user_not_installed");
+    dataMgr->UpdateBundleInstallState("com.example.user_not_installed", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.user_not_installed";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.user_not_installed";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.user_not_installed", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.user_not_installed", USERID);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+
+    dataMgr->bundleInfos_.erase("com.example.user_not_installed");
+    dataMgr->installStates_.erase("com.example.user_not_installed");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0009
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with ATOMIC_SERVICE and empty hap paths
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0009, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.atomic_empty_hap");
+    dataMgr->installStates_.erase("com.example.atomic_empty_hap");
+    dataMgr->UpdateBundleInstallState("com.example.atomic_empty_hap", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.atomic_empty_hap";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.atomic_empty_hap";
+    appInfo.bundleType = BundleType::ATOMIC_SERVICE;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.atomic_empty_hap";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.atomic_empty_hap", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.atomic_empty_hap", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.atomic_empty_hap");
+    dataMgr->installStates_.erase("com.example.atomic_empty_hap");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0010
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName when hap file path does not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0010, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.hap_not_exist");
+    dataMgr->installStates_.erase("com.example.hap_not_exist");
+    dataMgr->UpdateBundleInstallState("com.example.hap_not_exist", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.hap_not_exist";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.hap_not_exist";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.hap_not_exist";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = "entry";
+    moduleInfo.modulePackage = "entry";
+    moduleInfo.hapPath = "/data/app/el1/bundle/public/com.example.hap_not_exist/not_exist.hap";
+    info.InsertInnerModuleInfo("entry", moduleInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.hap_not_exist", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.hap_not_exist", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.hap_not_exist");
+    dataMgr->installStates_.erase("com.example.hap_not_exist");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0011
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with empty module hapPath skipped
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0011, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.empty_module_hap");
+    dataMgr->installStates_.erase("com.example.empty_module_hap");
+    dataMgr->UpdateBundleInstallState("com.example.empty_module_hap", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.empty_module_hap";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.empty_module_hap";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.empty_module_hap";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = "entry";
+    moduleInfo.modulePackage = "entry";
+    moduleInfo.hapPath = "";
+    info.InsertInnerModuleInfo("entry", moduleInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.empty_module_hap", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.empty_module_hap", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.empty_module_hap");
+    dataMgr->installStates_.erase("com.example.empty_module_hap");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0012
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test BaseBundleInstaller with empty bundleName
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0012, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("", USERID);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0013
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with APP_PLUGIN type
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0013, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.plugin_type_test");
+    dataMgr->installStates_.erase("com.example.plugin_type_test");
+    dataMgr->UpdateBundleInstallState("com.example.plugin_type_test", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.plugin_type_test";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.plugin_type_test";
+    appInfo.bundleType = BundleType::APP_PLUGIN;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.plugin_type_test";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.plugin_type_test", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.plugin_type_test", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_PARAM_ERROR);
+
+    dataMgr->bundleInfos_.erase("com.example.plugin_type_test");
+    dataMgr->installStates_.erase("com.example.plugin_type_test");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0014
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with multiple non-existent hap paths
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0014, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.multi_hap_invalid");
+    dataMgr->installStates_.erase("com.example.multi_hap_invalid");
+    dataMgr->UpdateBundleInstallState("com.example.multi_hap_invalid", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.multi_hap_invalid";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.multi_hap_invalid";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.multi_hap_invalid";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    InnerModuleInfo entryModule;
+    entryModule.moduleName = "entry";
+    entryModule.modulePackage = "entry";
+    entryModule.hapPath = "/data/app/el1/bundle/public/com.example.multi_hap_invalid/entry.hap";
+    info.InsertInnerModuleInfo("entry", entryModule);
+
+    InnerModuleInfo featureModule;
+    featureModule.moduleName = "feature";
+    featureModule.modulePackage = "feature";
+    featureModule.hapPath = "/data/app/el1/bundle/public/com.example.multi_hap_invalid/feature.hap";
+    info.InsertInnerModuleInfo("feature", featureModule);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.multi_hap_invalid", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.multi_hap_invalid", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.multi_hap_invalid");
+    dataMgr->installStates_.erase("com.example.multi_hap_invalid");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0015
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with APP_SERVICE_FWK type
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0015, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.service_fwk_type_test");
+    dataMgr->installStates_.erase("com.example.service_fwk_type_test");
+    dataMgr->UpdateBundleInstallState("com.example.service_fwk_type_test", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.service_fwk_type_test";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.service_fwk_type_test";
+    appInfo.bundleType = BundleType::APP_SERVICE_FWK;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.service_fwk_type_test";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.service_fwk_type_test", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.service_fwk_type_test", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_PARAM_ERROR);
+
+    dataMgr->bundleInfos_.erase("com.example.service_fwk_type_test");
+    dataMgr->installStates_.erase("com.example.service_fwk_type_test");
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0016
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test BaseBundleInstaller with ALL_USERID returns user not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0016, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.test", Constants::ALL_USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0017
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test BaseBundleInstaller with UNSPECIFIED_USERID returns user not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0017, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.test", Constants::UNSPECIFIED_USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0018
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test BaseBundleInstaller with ANY_USERID returns user not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0018, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.test", Constants::ANY_USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0019
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName when userId is not present in dataMgr
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0019, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->RemoveUserId(99999);
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.user_not_exist_in_mgr", 99999);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_USER_NOT_EXIST);
+}
+
+/**
+ * @tc.number: InstallExistedBundleByBundleName_0020
+ * @tc.name: test InstallExistedBundleByBundleName
+ * @tc.desc: Test InstallExistedBundleByBundleName with empty hapPath then non-existent hapPath
+ */
+HWTEST_F(BmsBundleInstallerTest, InstallExistedBundleByBundleName_0020, Function | SmallTest | Level1)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+    dataMgr->bundleInfos_.erase("com.example.mixed_hap_invalid");
+    dataMgr->installStates_.erase("com.example.mixed_hap_invalid");
+    dataMgr->UpdateBundleInstallState("com.example.mixed_hap_invalid", InstallState::INSTALL_START);
+
+    InnerBundleInfo info;
+    BundleInfo bundleInfo;
+    bundleInfo.name = "com.example.mixed_hap_invalid";
+    ApplicationInfo appInfo;
+    appInfo.bundleName = "com.example.mixed_hap_invalid";
+    appInfo.bundleType = BundleType::APP;
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(appInfo);
+
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleName = "com.example.mixed_hap_invalid";
+    userInfo.bundleUserInfo.userId = USERID;
+    info.AddInnerBundleUserInfo(userInfo);
+
+    InnerModuleInfo emptyModule;
+    emptyModule.moduleName = "empty";
+    emptyModule.modulePackage = "empty";
+    emptyModule.hapPath = "";
+    info.InsertInnerModuleInfo("empty", emptyModule);
+
+    InnerModuleInfo missingModule;
+    missingModule.moduleName = "missing";
+    missingModule.modulePackage = "missing";
+    missingModule.hapPath = "/data/app/el1/bundle/public/com.example.mixed_hap_invalid/missing.hap";
+    info.InsertInnerModuleInfo("missing", missingModule);
+
+    EXPECT_TRUE(dataMgr->AddInnerBundleInfo("com.example.mixed_hap_invalid", info));
+
+    BaseBundleInstaller installer;
+    ErrCode ret = installer.InstallExistedBundleByBundleName("com.example.mixed_hap_invalid", USERID);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FILE_PATH_INVALID);
+
+    dataMgr->bundleInfos_.erase("com.example.mixed_hap_invalid");
+    dataMgr->installStates_.erase("com.example.mixed_hap_invalid");
+}
+
+/**
  * @tc.number: InstallExisted_0002
  * @tc.name: test InstallExisted
  * @tc.desc: Test InstallExisted
-*/
+ */
 HWTEST_F(BmsBundleInstallerTest, InstallExisted_0002, Function | SmallTest | Level0)
 {
     BundleMultiUserInstaller bundleMultiUserInstaller;
@@ -17808,6 +18981,77 @@ HWTEST_F(BmsBundleInstallerTest, ProcessBinFiles_007, Function | SmallTest | Lev
         static_cast<int32_t>(PermissionControlMode::INHERIT_PARENT_PROCESS));
 }
 
+namespace {
+// Attach one named request permission to the info's first module.
+void AddRequestPermission(InnerBundleInfo &info, const std::string &perm)
+{
+    RequestPermission request;
+    request.name = perm;
+    info.FetchInnerModuleInfos().begin()->second.bundlePermissions.AddPermission(request);
+}
+
+// Set the installer identity fields shared by the ProcessBinFiles cases.
+void ConfigureInstaller(BaseBundleInstaller &installer, const std::string &appIdentifier)
+{
+    installer.bundleName_ = TEST_BIN_BUNDLE_NAME;
+    installer.appIdentifier_ = appIdentifier;
+    installer.userId_ = USERID;
+}
+
+// Assert permMap words: the given (word, value) pairs must match and every
+// unlisted word must be zero.
+void ExpectPermMap(const uint32_t (&permMap)[BMS_PERMISSION_BITMAP_WORD_NUM],
+    std::initializer_list<std::pair<size_t, uint32_t>> expected)
+{
+    bool listed[BMS_PERMISSION_BITMAP_WORD_NUM] = {false};
+    for (const auto &word : expected) {
+        if (word.first < BMS_PERMISSION_BITMAP_WORD_NUM) {
+            listed[word.first] = true;
+            EXPECT_EQ(permMap[word.first], word.second);
+        } else {
+            ADD_FAILURE() << "word index out of range: " << word.first;
+        }
+    }
+    for (size_t i = 0; i < BMS_PERMISSION_BITMAP_WORD_NUM; ++i) {
+        if (!listed[i]) {
+            EXPECT_EQ(permMap[i], 0u);
+        }
+    }
+}
+
+// Reset the capture, run ProcessBinFiles (fresh install when oldInfo is
+// null) and return the param captured from installd; opcodes are reset
+// before asserting on the captured value copy.
+VerifyBinParam RunBinFiles(const BaseBundleInstaller &installer,
+    const std::unordered_map<std::string, InnerBundleInfo> &infos, const InnerBundleInfo *oldInfo = nullptr)
+{
+    ResetProcessBinFilesParamForTest();
+    EXPECT_EQ(installer.ProcessBinFiles(infos, oldInfo), ERR_OK);
+    OHOS::Security::AccessToken::ResetPermissionOpcodesForTest();
+    VerifyBinParam verifyBinParam;
+    EXPECT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    return verifyBinParam;
+}
+} // namespace
+
+/**
+ * @tc.number: ProcessBinUninstall_PermMap_0001
+ * @tc.name: test ProcessBinUninstall leaves the bitmap all-zero
+ * @tc.desc: verify the uninstall param carries no permission bits
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBinUninstall_PermMap_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller baseBundleInstaller;
+    ConfigureInstaller(baseBundleInstaller, "uninstallAppId");
+    ResetProcessBinFilesParamForTest();
+
+    baseBundleInstaller.ProcessBinUninstall();
+    VerifyBinParam verifyBinParam;
+    ASSERT_TRUE(GetProcessBinFilesParamForTest(verifyBinParam));
+    EXPECT_TRUE(verifyBinParam.isUninstall);
+    ExpectPermMap(verifyBinParam.permMap, {});
+}
+
 /**
  * @tc.number: ProcessBinUninstall_001
  * @tc.name: test ProcessBinUninstall sends uninstall param
@@ -18218,6 +19462,480 @@ HWTEST_F(BmsBundleInstallerTest, GetBundleInodeCount_0100, Function | SmallTest 
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     ret = impl.GetBundleInodeCount(EDM_UID, inodeCount);
     EXPECT_EQ(ret, ERR_OK);
+}
+
+
+
+static std::string MakeScanTestDir()
+{
+    std::string base = "/data/local/tmp/bms_scan_test_" + std::to_string(getpid());
+    (void)OHOS::ForceRemoveDirectory(base);
+    (void)mkdir(base.c_str(), 0755);
+    std::vector<char> content(1024 * 1024, 'a');
+    std::ofstream file1(base + "/file1.bin", std::ios::binary);
+    file1.write(content.data(), content.size());
+    file1.close();
+    (void)mkdir((base + "/sub").c_str(), 0755);
+    std::ofstream file2(base + "/sub/file2.bin", std::ios::binary);
+    file2.write(content.data(), content.size());
+    file2.close();
+    (void)link((base + "/file1.bin").c_str(), (base + "/hardlink.bin").c_str());
+    return base;
+}
+
+static void RemoveScanTestDir(const std::string &base)
+{
+    (void)OHOS::ForceRemoveDirectory(base);
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0100
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.scan size counts allocated blocks; every dirent is one entry
+ *           (a hard link counts as its own name, same counting contract as
+ *           the previous engines)
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0100, Function | SmallTest | Level0)
+{
+    std::string base = MakeScanTestDir();
+    std::vector<std::string> paths = {base};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 0;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    // the nftw engine keeps hard links per name: file1(1MB) + hardlink(1MB)
+    // + file2(1MB) + entry dir blocks; root dirs themselves are not counted.
+    EXPECT_GE(dataSize, 3 * 1024 * 1024);
+    EXPECT_LT(dataSize, 4 * 1024 * 1024);
+    // file1 + hardlink + sub dir + file2 (every entry, dirs included)
+    EXPECT_EQ(inodeCount, 4);
+
+    // empty paths
+    InstalldOperator::GetBundleDataStatByScan({}, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
+
+    RemoveScanTestDir(base);
+}
+
+/**
+ * @tc.number: GetDiskUsageForUid_0100
+ * @tc.name: test GetDiskUsageForUid
+ * @tc.desc: 1.uid == userId routes to the scan path; other uids keep quota;
+ *           2.the inode out-param is filled on both paths
+ */
+HWTEST_F(BmsBundleInstallerTest, GetDiskUsageForUid_0100, Function | SmallTest | Level0)
+{
+    // Discriminating dual-route test: create a real scan root so the scan
+    // path returns > 0 while the quota path (no quota record) returns 0.
+    // If the routing condition were inverted, these assertions would fail.
+    const std::string routeBundle = "com.example.stats.route";
+    const std::string scanRoot = "/data/app/el1/" + std::to_string(USERID) + "/base/" + routeBundle;
+    OHOS::ForceCreateDirectory(scanRoot);
+    std::vector<char> content(1024 * 1024, 'x');
+    std::ofstream routeFile(scanRoot + "/route.bin", std::ios::binary);
+    routeFile.write(content.data(), content.size());
+    routeFile.close();
+
+    // uid == userId: routes to the scan path and finds the file (> 0)
+    int64_t inodeCount = -1;
+    int64_t dataSize = -1;
+    auto ret = InstalldOperator::GetDiskUsageForUid(USERID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    EXPECT_GT(inodeCount, 0);
+
+    // uid != userId: routes to the quota path (device-dependent values)
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+
+    // forceScan: uid != userId is also forced to the scan path (> 0)
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    inodeCount = -1;
+    dataSize = -1;
+    ret = InstalldOperator::GetDiskUsageForUid(EDM_UID, routeBundle, USERID, 0, dataSize, &inodeCount);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_GT(dataSize, 0);
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+
+    (void)std::remove((scanRoot + "/route.bin").c_str());
+    (void)rmdir(scanRoot.c_str());
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ShouldWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::ShouldWriteCache
+ * @tc.desc: 1.only shared-uid entries (uid == userId, uid >= START_USERID) pass the write gate
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ShouldWriteCache_0100, Function | SmallTest | Level0)
+{
+    // productivity app: the uid regressed to the userId
+    EXPECT_TRUE(BundleStatsCacheMgr::ShouldWriteCache(USERID, USERID));
+    // normal app uid: never equal to the userId
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(USERID + 1, USERID));
+    // invalid uid never passes
+    EXPECT_FALSE(BundleStatsCacheMgr::ShouldWriteCache(-1, USERID));
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_MergeAndWriteCache_0100
+ * @tc.name: test BundleStatsCacheMgr::MergeAndWriteCache merge semantics
+ * @tc.desc: 1.partial writes keep the existing valid dims; valid new dims win
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_MergeAndWriteCache_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.merge.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+
+    // partial overwrite: only [0]/[1] scanned, the other dims are -1
+    BundleStatsCacheData partial;
+    partial.uid = USERID;
+    partial.scanTime = 222;
+    partial.bundleStats = {9, 8, -1, -1, -1};
+    partial.inodeCount = -1;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, partial);
+
+    BundleStatsCacheData merged;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, merged));
+    ASSERT_EQ(merged.bundleStats.size(), static_cast<size_t>(5));
+    // valid new dims win
+    EXPECT_EQ(merged.bundleStats[0], 9);
+    EXPECT_EQ(merged.bundleStats[1], 8);
+    // -1 dims keep the existing values
+    EXPECT_EQ(merged.bundleStats[2], 3);
+    EXPECT_EQ(merged.bundleStats[3], 4);
+    EXPECT_EQ(merged.bundleStats[4], 5);
+    // -1 inode keeps the existing inode
+    EXPECT_EQ(merged.inodeCount, 10);
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_ScanEntriesInterrupted_0100
+ * @tc.name: test BundleStatsCacheMgr::ScanAndUpsertEntries interrupt reporting
+ * @tc.desc: 1.a pending NeedStop makes the entry scan report interrupted (false)
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_ScanEntriesInterrupted_0100, Function | SmallTest | Level0)
+{
+    BundleStatsCacheMgr::SetNeedStop(true);
+    std::vector<BundleStatsCacheMgr::SharedUidEntry> entries = {
+        {"com.example.bms.stats.interrupt.test", 0, USERID}};
+    // interrupted scans must report false so the caller does not mark the
+    // scan completed (otherwise the partial cache freezes for the cooldown)
+    EXPECT_FALSE(BundleStatsCacheMgr::ScanAndUpsertEntries(USERID, entries));
+    BundleStatsCacheMgr::SetNeedStop(false);
+}
+
+/**
+ * @tc.number: BundleStatsCacheMgr_LifecycleCleanup_0100
+ * @tc.name: test BundleStatsCacheMgr lifecycle cleanup hooks
+ * @tc.desc: 1.uninstall / user-removed / clean-all hooks delete the cached rows
+ */
+HWTEST_F(BmsBundleInstallerTest, BundleStatsCacheMgr_LifecycleCleanup_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.bms.stats.lifecycle.test";
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+
+    BundleStatsCacheData full;
+    full.uid = USERID;
+    full.scanTime = 111;
+    full.bundleStats = {1, 2, 3, 4, 5};
+    full.inodeCount = 10;
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // uninstall hook: every row of the bundle disappears
+    BundleStatsCacheMgr::OnBundleUninstalled(bundleName);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+
+    // user-removed hook: every row of the user disappears
+    BundleStatsCacheMgr::MergeAndWriteCache(bundleName, USERID, 0, full);
+    BundleStatsCacheMgr::OnUserRemoved(USERID);
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(bundleName, USERID, 0, got));
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_0100
+ * @tc.name: per-user uninstall drops the cache row and blocks the stale hit
+ * @tc.desc: 1. install a bundle and write a full cache row for USERID
+ *           2. RemoveInnerBundleUserInfo (per-user uninstall entry) drops
+ *              only that user's row
+ *           3. a re-written stale row is never served: GetBundleStats
+ *              refuses the cache and the scan fails for the removed user
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // pre-check the written row serves the installed bundle: guards the
+    // later miss assertions against a silently failed row write
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 123456);
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // capture the only user's info: the removal below is the behavior under
+    // test, and the teardown uninstall at the end needs the user restored
+    // (a user-less leftover bundle fails the uninstall with
+    // USER_NOT_INSTALL_HAP and poisons the install of every later case)
+    InnerBundleUserInfo savedUserInfo;
+    EXPECT_TRUE(dataMgr->GetInnerBundleUserInfoByUserId(SYSTEMFIEID_NAME, USERID, savedUserInfo));
+
+    // the per-user uninstall entry must clean the (bundleName, userId) row
+    EXPECT_TRUE(dataMgr->RemoveInnerBundleUserInfo(SYSTEMFIEID_NAME, USERID));
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // emulate a stale row that survived an uninstall (e.g. written before
+    // this fix): the uid-resolution gate must refuse to serve it
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_FALSE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+
+    // restore the removed user info so the teardown uninstall takes the
+    // normal full-uninstall path instead of aborting on the missing user
+    EXPECT_EQ(dataMgr->AddInnerBundleUserInfo(SYSTEMFIEID_NAME, savedUserInfo), ERR_OK);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_0100
+ * @tc.name: BatchGetBundleStats validates install state before the cache read
+ * @tc.desc: 1. install a bundle and write its full cache row; write a stale
+ *              row for a bundle that is not installed
+ *           2. the batch result serves the installed one from the cache and
+ *              reports BUNDLE_NOT_EXIST for the uninstalled one instead of
+ *              the stale cached dims
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    const std::string absentName = "com.example.bms.stats.absent.test";
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    BundleStatsCacheMgr::MergeAndWriteCache(absentName, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME, absentName};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(2));
+    bool foundInstalled = false;
+    bool foundAbsent = false;
+    for (const auto &stats : bundleStats) {
+        if (stats.bundleName == SYSTEMFIEID_NAME) {
+            foundInstalled = true;
+            EXPECT_EQ(stats.errCode, ERR_OK);
+            ASSERT_EQ(stats.bundleStats.size(), static_cast<size_t>(5));
+            EXPECT_EQ(stats.bundleStats[0], 111111);
+            // the batch path never computes cache size
+            EXPECT_EQ(stats.bundleStats[4], 0);
+        }
+        if (stats.bundleName == absentName) {
+            foundAbsent = true;
+            EXPECT_EQ(stats.errCode, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+        }
+    }
+    EXPECT_TRUE(foundInstalled);
+    EXPECT_TRUE(foundAbsent);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    BundleStatsCacheMgr::OnBundleUninstalled(absentName);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle keeps passing the stats cache gate
+ * @tc.desc: 1. install a bundle, write a full cache row and verify the hit
+ *           2. keepdata uninstall cleans the row (uninstall record kept)
+ *           3. a re-written row is still served: the uid stays resolvable
+ *              through the uninstall record, so keepdata must not be
+ *              false-killed by the gate
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {654321, 543210, 432109, 0, 321098};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    // let the hit-triggered async refresh finish before the row is deleted
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    // the uninstall still cleans the cache row regardless of keepdata
+    BundleStatsCacheData got;
+    EXPECT_FALSE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // a row written for the kept-data bundle (e.g. by the idle scan) must
+    // stay servable: the uid resolves through the uninstall record
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    bundleStats.clear();
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0], 654321);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: BatchGetBundleStats_StatsCacheGate_KeepData_0100
+ * @tc.name: a keepdata-uninstalled bundle stays queryable in the batch path
+ * @tc.desc: 1. install a bundle, keepdata-uninstall it, re-write its row
+ *           2. the batch result serves the keepdata entry from the cache
+ *              instead of reporting BUNDLE_NOT_EXIST
+ */
+HWTEST_F(BmsBundleInstallerTest, BatchGetBundleStats_StatsCacheGate_KeepData_0100, Function | SmallTest | Level0)
+{
+    // The real test-env uid is not the userId: force-scan mode admits the
+    // read/write gates so the cache-hit path is testable.
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "true");
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    InstallParam installParam;
+    installParam.userId = USERID;
+    installParam.installFlag = InstallFlag::NORMAL;
+    installParam.isKeepData = true;
+    EXPECT_EQ(UnInstallBundle(SYSTEMFIEID_NAME, installParam), ERR_OK);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {111111, 222222, 333333, 0, 444444};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+
+    std::vector<std::string> bundleNames = {SYSTEMFIEID_NAME};
+    std::vector<BundleStorageStats> bundleStats;
+    EXPECT_EQ(dataMgr->BatchGetBundleStats(bundleNames, USERID, bundleStats), ERR_OK);
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(1));
+    EXPECT_EQ(bundleStats[0].bundleName, SYSTEMFIEID_NAME);
+    EXPECT_EQ(bundleStats[0].errCode, ERR_OK);
+    ASSERT_EQ(bundleStats[0].bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_EQ(bundleStats[0].bundleStats[0], 111111);
+    // the batch path never computes cache size
+    EXPECT_EQ(bundleStats[0].bundleStats[4], 0);
+
+    OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleStats_StatsCacheGate_NonProductivity_0100
+ * @tc.name: the production-caliber read gate refuses a non-productivity uid's row
+ * @tc.desc: 1. install a bundle and write a full cache row (force-scan off)
+ *           2. the real test-env uid is not the userId: the production branch
+ *              (uid == userId) of the read gate must refuse the cached row so
+ *              the query falls back to the scan and returns the scanned
+ *              sizes instead of the cached ones
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleStats_StatsCacheGate_NonProductivity_0100, Function | SmallTest | Level0)
+{
+    std::string bundlePath = RESOURCE_ROOT_PATH + SYSTEMFIEID_BUNDLE;
+    ErrCode installResult = InstallThirdPartyBundle(bundlePath);
+    EXPECT_EQ(installResult, ERR_OK);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+
+    BundleStatsCacheData write;
+    write.uid = USERID;
+    write.scanTime = 111;
+    write.bundleStats = {123456, 234567, 345678, 0, 456789};
+    write.inodeCount = 42;
+    BundleStatsCacheMgr::MergeAndWriteCache(SYSTEMFIEID_NAME, USERID, 0, write);
+    // the row exists and is fully valid: a caliber regression (the gate
+    // weakening to uid >= 0) would serve it and fail the assertions below
+    BundleStatsCacheData got;
+    EXPECT_TRUE(BundleStatsCacheMgr::GetCachedData(SYSTEMFIEID_NAME, USERID, 0, got));
+
+    // production mode (no force-scan): the resolved uid is not the userId,
+    // the read gate must refuse the cached row and serve the scanned sizes
+    std::vector<int64_t> bundleStats;
+    EXPECT_TRUE(dataMgr->GetBundleStats(SYSTEMFIEID_NAME, USERID, bundleStats, 0, 0));
+    ASSERT_EQ(bundleStats.size(), static_cast<size_t>(5));
+    EXPECT_NE(bundleStats[0], 123456);
+
+    BundleStatsCacheMgr::OnBundleUninstalled(SYSTEMFIEID_NAME);
+    UnInstallBundle(SYSTEMFIEID_NAME);
+}
+
+/**
+ * @tc.number: GetBundleDataStatByScanOperator_0200
+ * @tc.name: test InstalldOperator::GetBundleDataStatByScan
+ * @tc.desc: 1.nonexistent path roots are skipped without error
+ */
+HWTEST_F(BmsBundleInstallerTest, GetBundleDataStatByScanOperator_0200, Function | SmallTest | Level0)
+{
+    std::vector<std::string> paths = {"/data/local/tmp/bms_scan_not_exist_" + std::to_string(getpid())};
+    int64_t dataSize = -1;
+    int64_t inodeCount = 1;
+    InstalldOperator::GetBundleDataStatByScan(paths, dataSize, inodeCount);
+    EXPECT_EQ(dataSize, 0);
+    EXPECT_EQ(inodeCount, 0);
 }
 
 /**
@@ -19979,6 +21697,120 @@ HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeForUpdate_0002, Function |
 }
 
 /**
+ * @tc.number: CheckDistributionTypeTransition_0001
+ * @tc.name: test sideload to app_gallery transition allowed
+ * @tc.desc: Verify sideload(developer_id+APP) -> app_gallery returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0002
+ * @tc.name: test app_gallery to sideload transition allowed
+ * @tc.desc: Verify app_gallery -> sideload(developer_id+APP) returns ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0002, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0003
+ * @tc.name: test sideload to enterprise transition blocked
+ * @tc.desc: Verify sideload(developer_id+APP) -> enterprise returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0003, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0004
+ * @tc.name: test enterprise to sideload transition blocked
+ * @tc.desc: Verify enterprise -> sideload(developer_id+APP) returns DISTRIBUTION_TYPE_CHANGED error
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0004, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo),
+        ERR_APPEXECFWK_INSTALL_DEVELOPER_ID_DISTRIBUTION_TYPE_CHANGED);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0005
+ * @tc.name: test same distribution type allowed
+ * @tc.desc: Verify same sideload type returns ERR_OK (no transition)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0005, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::APP);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    newInfo.SetApplicationBundleType(BundleType::APP);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0006
+ * @tc.name: test app_gallery to enterprise transition allowed
+ * @tc.desc: Verify app_gallery -> enterprise returns ERR_OK (neither is sideload)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0006, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_APP_GALLERY);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
+ * @tc.number: CheckDistributionTypeTransition_0007
+ * @tc.name: test developer_id without APP type not treated as sideload
+ * @tc.desc: Verify developer_id+SHARED -> enterprise returns ERR_OK (not sideload because BundleType != APP)
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckDistributionTypeTransition_0007, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    oldInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_DEVELOPER);
+    oldInfo.SetApplicationBundleType(BundleType::SHARED);
+    InnerBundleInfo newInfo;
+    newInfo.SetAppDistributionType(Constants::APP_DISTRIBUTION_TYPE_ENTERPRISE);
+    EXPECT_EQ(installer.CheckDistributionTypeTransition(oldInfo, newInfo), ERR_OK);
+}
+
+/**
  * @tc.number: CheckInstallPermission_0700
  * @tc.name: test CheckInstallPermission
  * @tc.desc: 1.Test CheckInstallPermission
@@ -21162,5 +22994,518 @@ HWTEST_F(BmsBundleInstallerTest, RefreshBundleDirsAfterUidChange_0005, Function 
     installer.RefreshBundleDirsAfterUidChange(info, USERID, Constants::INITIAL_APP_INDEX, newUid);
     EXPECT_EQ(GetMigrateBundleDirsOwnerCallCountForTest(), 1);
     g_migrateBundleDirsOwnerRet = 0;
+}
+
+/**
+ * @tc.number: CheckReinstallTarget_0001
+ * @tc.name: test CheckReinstallTarget
+ * @tc.desc: Non-escape reinstall should return ERR_OK
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckReinstallTarget_0001, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    InnerBundleInfo oldInfo;
+    InstallParam installParam;
+    installParam.isEscapeReinstall = false;
+
+    ErrCode ret = installer.CheckReinstallTarget(oldInfo, installParam);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckReinstallTarget_0002
+ * @tc.name: test CheckReinstallTarget
+ * @tc.desc: Escape reinstall should fail when app does not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckReinstallTarget_0002, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = false;
+    installer.userId_ = USERID;
+
+    InnerBundleInfo oldInfo;
+    InstallParam installParam;
+    installParam.isEscapeReinstall = true;
+    installParam.userId = USERID;
+
+    ErrCode ret = installer.CheckReinstallTarget(oldInfo, installParam);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: CheckReinstallTarget_0003
+ * @tc.name: test CheckReinstallTarget
+ * @tc.desc: Escape reinstall should fail when installer userId mismatches installParam.userId
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckReinstallTarget_0003, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = true;
+    installer.userId_ = USERID;
+
+    InnerBundleInfo oldInfo;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleUserInfo.userId = USERID;
+    oldInfo.AddInnerBundleUserInfo(userInfo);
+
+    InstallParam installParam;
+    installParam.isEscapeReinstall = true;
+    installParam.userId = USERID + 1;
+
+    ErrCode ret = installer.CheckReinstallTarget(oldInfo, installParam);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: CheckReinstallTarget_0004
+ * @tc.name: test CheckReinstallTarget
+ * @tc.desc: Escape reinstall should fail when oldInfo has no user info for target user
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckReinstallTarget_0004, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = true;
+    installer.userId_ = USERID;
+
+    InnerBundleInfo oldInfo;
+    InstallParam installParam;
+    installParam.isEscapeReinstall = true;
+    installParam.userId = USERID;
+
+    ErrCode ret = installer.CheckReinstallTarget(oldInfo, installParam);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+
+/**
+ * @tc.number: CheckReinstallTarget_0005
+ * @tc.name: test CheckReinstallTarget
+ * @tc.desc: Escape reinstall should succeed when app exists and user info matches
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckReinstallTarget_0005, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    installer.isAppExist_ = true;
+    installer.userId_ = USERID;
+
+    InnerBundleInfo oldInfo;
+    InnerBundleUserInfo userInfo;
+    userInfo.bundleUserInfo.userId = USERID;
+    oldInfo.AddInnerBundleUserInfo(userInfo);
+
+    InstallParam installParam;
+    installParam.isEscapeReinstall = true;
+    installParam.userId = USERID;
+
+    ErrCode ret = installer.CheckReinstallTarget(oldInfo, installParam);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+namespace {
+// Dedup so wiring fixtures (sceneProject/unittest/parse_bundle/dedup_so/): the hap is a
+// manifest-only zip container, the mocked LinkDedupedSo captures the wiring under test.
+const std::string DEDUP_WIRE_HAP_DIR = "/data/test/resource/bms/parse_bundle/dedup_so/";
+const std::string DEDUP_WIRE_HAP = "dedup_valid.hap";
+const std::string DEDUP_WIRE_SHA = "31b7479487ad9f817f0fd66f6dcb1c2957e7ca68b432b6f95f1f56bfc976bd60";
+// the read-source pinning fixture of DedupSoLink_1500: one hex digit off DEDUP_WIRE_SHA
+const std::string DEDUP_WIRE_ALT_HAP = "dedup_valid_alt_sha.hap";
+const std::string DEDUP_WIRE_ALT_SHA = "31b7479487ad9f817f0fd66f6dcb1c2957e7ca68b432b6f95f1f56bfc976bd61";
+const std::string DEDUP_WIRE_LINKED_SO = "libc++_shared.so";
+const std::string DEDUP_WIRE_MODULE = "entry";
+const std::string DEDUP_WIRE_CPU_ABI = "arm64-v8a";
+const std::string DEDUP_WIRE_LIBS_PATH = "libs/arm64";
+// shared bundle version dir prefix (no shared header definition)
+const std::string DEDUP_WIRE_VERSION_PREFIX = "v";
+
+InnerBundleInfo MakeDedupWireBundleInfo(const std::string &bundleName)
+{
+    InnerBundleInfo info;
+    info.currentPackage_ = DEDUP_WIRE_MODULE;
+    InnerModuleInfo moduleInfo;
+    moduleInfo.name = DEDUP_WIRE_MODULE;
+    moduleInfo.moduleName = DEDUP_WIRE_MODULE;
+    moduleInfo.modulePackage = DEDUP_WIRE_MODULE;
+    // non lib-isolated module: the so lands in <module>_tmp/<libs path>
+    moduleInfo.isLibIsolated = false;
+    moduleInfo.compressNativeLibs = true;
+    moduleInfo.isSoStoredCompressed = true;
+    info.innerModuleInfos_[DEDUP_WIRE_MODULE] = moduleInfo;
+    info.baseApplicationInfo_->bundleName = bundleName;
+    info.baseApplicationInfo_->cpuAbi = DEDUP_WIRE_CPU_ABI;
+    info.baseApplicationInfo_->nativeLibraryPath = DEDUP_WIRE_LIBS_PATH;
+    info.SetIsNewVersion(true);
+    return info;
+}
+
+// Wire a BaseBundleInstaller with the fixture (by member assignment: not copyable)
+void InitDedupWireInstaller(BaseBundleInstaller &installer, const std::string &bundleName,
+    const std::string &hapPath)
+{
+    installer.bundleName_ = bundleName;
+    installer.modulePackage_ = DEDUP_WIRE_MODULE;
+    installer.modulePath_ = hapPath;
+    installer.userId_ = USERID;
+}
+
+// Build the install info through the REAL parse chain: no field is hand-set.
+ErrCode MakeParsedDedupInfo(const std::string &hapPath, InnerBundleInfo &info)
+{
+    BundleExtractor bundleExtractor(hapPath);
+    if (!bundleExtractor.Init()) {
+        return ERR_APPEXECFWK_PARSE_UNEXPECTED;
+    }
+    std::ostringstream profileFileBuffer;
+    if (!bundleExtractor.ExtractProfile(profileFileBuffer)) {
+        return ERR_APPEXECFWK_PARSE_NO_PROFILE;
+    }
+    info.SetIsNewVersion(true);
+    ModuleProfile moduleProfile;
+    return moduleProfile.TransformTo(profileFileBuffer, bundleExtractor, info);
+}
+
+void ExpectDedupLinkCall(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256)
+{
+    std::string linkedName;
+    std::string linkedPath;
+    std::string linkedSha;
+    EXPECT_TRUE(GetLastLinkDedupedSoParamForTest(linkedName, linkedPath, linkedSha));
+    EXPECT_EQ(linkedName, bundleName);
+    EXPECT_EQ(linkedPath, libraryPath);
+    EXPECT_EQ(linkedSha, sha256);
+}
+
+// LinkDedupedSo failure propagation shared by every install chain: an IPC failure
+// collapses to 8519951, every failing musl code maps and propagates; fresh info per
+// drive (musl values spelled out: this suite does not link musl_headers).
+template <typename MakeInfo, typename Drive>
+void RunLinkFailurePropagation(MakeInfo makeInfo, Drive drive)
+{
+    ResetLinkDedupedSoStateForTest();
+    SetLinkDedupedSoIpcRetForTest(ERR_APPEXECFWK_INSTALLD_SERVICE_DIED);
+    auto info = makeInfo();
+    EXPECT_EQ(drive(info), ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+
+    const uint32_t muslFailures[] = {1, 3, 4, UINT32_MAX};
+    const ErrCode expectedCodes[] = {
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_NO_MATCH,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_CONFIG_UNAVAILABLE,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_VERSION_MISMATCH,
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED,
+    };
+    for (size_t i = 0; i < sizeof(muslFailures) / sizeof(muslFailures[0]); ++i) {
+        ResetLinkDedupedSoStateForTest();
+        SetLinkDedupedSoIpcRetForTest(ERR_OK);
+        SetLinkDedupedSoResultCodeForTest(muslFailures[i]);
+        auto freshInfo = makeInfo();
+        EXPECT_EQ(drive(freshInfo), expectedCodes[i]) << "musl code index " << i;
+        EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1) << "musl code index " << i;
+    }
+}
+}  // namespace
+
+/**
+ * @tc.number: DedupSoLink_0100
+ * @tc.name: normal install and bundle update link the dedup so files
+ * @tc.desc: 1. drive InnerProcessNativeLibs: normal install, +new- rotate update, unset bundleName_
+ *           2. one IPC per run with the right so path and sha256; the IPC name stays stripped;
+ *              a signature failure aborts before any LinkDedupedSo IPC
+ */
+HWTEST_F(BmsBundleInstallerTest, DedupSoLink_0100, Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.dedupwire";
+    const std::string hapPath = DEDUP_WIRE_HAP_DIR + DEDUP_WIRE_HAP;
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
+    InnerBundleInfo info = MakeDedupWireBundleInfo(bundleName);
+    BaseBundleInstaller installer;
+    InitDedupWireInstaller(installer, bundleName, hapPath);
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(installer.InnerProcessNativeLibs(info, hapPath), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    // non lib-isolated so target: <code root>/<bundle>/<module>_tmp/<libs path>
+    ExpectDedupLinkCall(bundleName, codeRoot + bundleName + "/" + DEDUP_WIRE_MODULE +
+        ServiceConstants::TMP_SUFFIX + "/" + DEDUP_WIRE_LIBS_PATH + "/" + DEDUP_WIRE_LINKED_SO,
+        DEDUP_WIRE_SHA);
+    // bundle update: so target in the +new- rotate dir, IPC name stays stripped
+    installer.isFeatureNeedUninstall_ = true;
+    ResetLinkDedupedSoStateForTest();
+    InnerBundleInfo updateInfo = MakeDedupWireBundleInfo(bundleName);
+    EXPECT_EQ(installer.InnerProcessNativeLibs(updateInfo, hapPath), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    ExpectDedupLinkCall(bundleName, codeRoot + ServiceConstants::BUNDLE_NEW_CODE_DIR + bundleName +
+        "/" + DEDUP_WIRE_MODULE + ServiceConstants::TMP_SUFFIX + "/" + DEDUP_WIRE_LIBS_PATH + "/" +
+        DEDUP_WIRE_LINKED_SO, DEDUP_WIRE_SHA);
+    OHOS::ForceRemoveDirectory(codeRoot + ServiceConstants::BUNDLE_NEW_CODE_DIR + bundleName);
+    // signature verification precedes the dedup link: param error before any IPC
+    installer.isFeatureNeedUninstall_ = false;
+    installer.bundleName_ = "";
+    ResetLinkDedupedSoStateForTest();
+    InnerBundleInfo signInfo = MakeDedupWireBundleInfo(bundleName);
+    EXPECT_EQ(installer.InnerProcessNativeLibs(signInfo, hapPath), ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
+    OHOS::ForceRemoveDirectory(codeRoot + bundleName);
+}
+
+/**
+ * @tc.number: DedupSoLink_0400
+ * @tc.name: the shared, plugin and system-level HSP chains link the dedup so files
+ * @tc.desc: 1. the shared, plugin and system-level HSP chains with the fixture, the asf chain
+ *              again over a stale so at the position
+ *           2. one IPC per chain with the right so path and sha256; the placeholder survives
+ */
+HWTEST_F(BmsBundleInstallerTest, DedupSoLink_0400, Function | SmallTest | Level0)
+{
+    const std::string hapPath = DEDUP_WIRE_HAP_DIR + DEDUP_WIRE_HAP;
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
+    const std::string sharedBundleName = "com.example.deduphsp";
+    InnerBundleInfo sharedInfo = MakeDedupWireBundleInfo(sharedBundleName);
+    sharedInfo.baseBundleInfo_->versionCode = 1;
+    sharedInfo.SetIsPreInstallApp(true);
+    InnerSharedBundleInstaller sharedInstaller(hapPath);
+    sharedInstaller.bundleName_ = sharedBundleName;
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(sharedInstaller.ExtractSharedBundles(hapPath, sharedInfo), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    // shared so target: <code root>/<bundle>/v<versionCode>/<libs path>
+    ExpectDedupLinkCall(sharedBundleName, codeRoot + sharedBundleName + "/" +
+        DEDUP_WIRE_VERSION_PREFIX + "1/" + DEDUP_WIRE_LIBS_PATH + "/" + DEDUP_WIRE_LINKED_SO,
+        DEDUP_WIRE_SHA);
+    OHOS::ForceRemoveDirectory(codeRoot + sharedBundleName);
+    const std::string hostBundleName = "com.example.deduphost";
+    const std::string bundleNameWithTime = hostBundleName + "_1700000000000";
+    InnerBundleInfo pluginInfo = MakeDedupWireBundleInfo(hostBundleName);
+    PluginInstaller pluginInstaller;
+    pluginInstaller.bundleName_ = hostBundleName;
+    pluginInstaller.bundleNameWithTime_ = bundleNameWithTime;
+    pluginInstaller.userId_ = USERID;
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(pluginInstaller.ExtractPluginBundles(hapPath, pluginInfo,
+        codeRoot + hostBundleName + "/" + ServiceConstants::PLUGIN_FILE_PATH, hostBundleName),
+        ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    // plugin so target: <code root>/<host>/+plugins/<bundleWithTime>/<libs path>
+    ExpectDedupLinkCall(hostBundleName, codeRoot + hostBundleName + "/" +
+        ServiceConstants::PLUGIN_FILE_PATH + "/" + bundleNameWithTime + "/" + DEDUP_WIRE_LIBS_PATH +
+        "/" + DEDUP_WIRE_LINKED_SO, DEDUP_WIRE_SHA);
+    OHOS::ForceRemoveDirectory(codeRoot + hostBundleName);
+    const std::string asfBundleName = "com.example.dedupasf";
+    const std::string versionDir = codeRoot + asfBundleName + "/" + DEDUP_WIRE_VERSION_PREFIX + "1";
+    const std::string linkPath = versionDir + "/" + DEDUP_WIRE_LIBS_PATH + "/" + DEDUP_WIRE_LINKED_SO;
+    InnerBundleInfo asfInfo = MakeDedupWireBundleInfo(asfBundleName);
+    asfInfo.baseBundleInfo_->versionCode = 1;
+    AppServiceFwkInstaller asfInstaller;
+    asfInstaller.bundleName_ = asfBundleName;
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(asfInstaller.ProcessNativeLibrary(hapPath, versionDir + "/" + DEDUP_WIRE_MODULE,
+        DEDUP_WIRE_MODULE, versionDir, asfInfo, false), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    // system-level HSP so target: <code root>/<bundle>/v<versionCode>/<libs path>
+    ExpectDedupLinkCall(asfBundleName, linkPath, DEDUP_WIRE_SHA);
+    OHOS::ForceRemoveDirectory(codeRoot + asfBundleName);
+    // the previous install's stale so: the privileged clearing is the installd-side duty
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(versionDir + "/" + DEDUP_WIRE_LIBS_PATH));
+    {
+        std::ofstream staleStream(linkPath);
+        staleStream << "stale-previous-so-content";
+    }
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(asfInstaller.ProcessNativeLibrary(hapPath, versionDir + "/" + DEDUP_WIRE_MODULE,
+        DEDUP_WIRE_MODULE, versionDir, asfInfo, false), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    ExpectDedupLinkCall(asfBundleName, linkPath, DEDUP_WIRE_SHA);
+    std::ifstream staleCheck(linkPath);
+    std::string staleContent((std::istreambuf_iterator<char>(staleCheck)),
+        std::istreambuf_iterator<char>());
+    EXPECT_EQ(staleContent, "stale-previous-so-content");
+    OHOS::ForceRemoveDirectory(codeRoot + asfBundleName);
+}
+
+/**
+ * @tc.number: DedupSoLink_0800
+ * @tc.name: every install chain maps and propagates every LinkDedupedSo failure
+ * @tc.desc: 1. driving the base, shared, plugin and system-level HSP chains with an injected
+ *              LinkDedupedSo IPC failure and every failing musl result code
+ *           2. each chain aborts fail-closed instead of finishing the install
+ */
+HWTEST_F(BmsBundleInstallerTest, DedupSoLink_0800, Function | SmallTest | Level0)
+{
+    const std::string hapPath = DEDUP_WIRE_HAP_DIR + DEDUP_WIRE_HAP;
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
+    const std::string baseBundleName = "com.example.dedupwire";
+    BaseBundleInstaller baseInstaller;
+    InitDedupWireInstaller(baseInstaller, baseBundleName, hapPath);
+    RunLinkFailurePropagation([&baseBundleName]() { return MakeDedupWireBundleInfo(baseBundleName); },
+        [&](InnerBundleInfo &info) { return baseInstaller.InnerProcessNativeLibs(info, hapPath); });
+    OHOS::ForceRemoveDirectory(codeRoot + baseBundleName);
+    const std::string sharedBundleName = "com.example.deduphsp";
+    InnerSharedBundleInstaller sharedInstaller(hapPath);
+    sharedInstaller.bundleName_ = sharedBundleName;
+    RunLinkFailurePropagation([&sharedBundleName]() {
+        InnerBundleInfo info = MakeDedupWireBundleInfo(sharedBundleName);
+        info.baseBundleInfo_->versionCode = 1;
+        info.SetIsPreInstallApp(true);
+        return info;
+    }, [&](InnerBundleInfo &info) {
+        return sharedInstaller.ExtractSharedBundles(hapPath, info);
+    });
+    OHOS::ForceRemoveDirectory(codeRoot + sharedBundleName);
+    const std::string hostBundleName = "com.example.deduphost";
+    const std::string bundleNameWithTime = hostBundleName + "_1700000000000";
+    const std::string pluginDir = codeRoot + hostBundleName + "/" + ServiceConstants::PLUGIN_FILE_PATH;
+    PluginInstaller pluginInstaller;
+    pluginInstaller.bundleName_ = hostBundleName;
+    pluginInstaller.bundleNameWithTime_ = bundleNameWithTime;
+    pluginInstaller.userId_ = USERID;
+    RunLinkFailurePropagation([&hostBundleName]() { return MakeDedupWireBundleInfo(hostBundleName); },
+        [&](InnerBundleInfo &info) {
+            return pluginInstaller.ExtractPluginBundles(hapPath, info, pluginDir, hostBundleName);
+        });
+    OHOS::ForceRemoveDirectory(codeRoot + hostBundleName);
+    const std::string asfBundleName = "com.example.dedupasf";
+    const std::string versionDir = codeRoot + asfBundleName + "/" + DEDUP_WIRE_VERSION_PREFIX + "1";
+    AppServiceFwkInstaller asfInstaller;
+    asfInstaller.bundleName_ = asfBundleName;
+    RunLinkFailurePropagation([&asfBundleName]() {
+        InnerBundleInfo info = MakeDedupWireBundleInfo(asfBundleName);
+        info.baseBundleInfo_->versionCode = 1;
+        return info;
+    }, [&](InnerBundleInfo &info) {
+        return asfInstaller.ProcessNativeLibrary(hapPath, versionDir + "/" + DEDUP_WIRE_MODULE,
+            DEDUP_WIRE_MODULE, versionDir, info, false);
+    });
+    OHOS::ForceRemoveDirectory(codeRoot + asfBundleName);
+}
+
+/**
+ * @tc.number: DedupSoLink_1500
+ * @tc.name: the shared bundle save chain and the uncompressed form of the dedup step
+ * @tc.desc: 1. a normal-flow shared install with the alt-sha hsp, an uncompressed pre-install module
+ *           2. the IPC carries the saved hsp's sha256 (not the source bundle's); the uncompressed
+ *              form aborts fail-closed with 8519951 and no LinkDedupedSo IPC ever fires
+ */
+HWTEST_F(BmsBundleInstallerTest, DedupSoLink_1500, Function | SmallTest | Level0)
+{
+    const std::string sharedBundleName = "com.example.deduphspn";
+    const std::string hapPath = DEDUP_WIRE_HAP_DIR + DEDUP_WIRE_HAP;
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + "/";
+    const std::string versionDir = codeRoot + sharedBundleName + "/" + DEDUP_WIRE_VERSION_PREFIX + "1";
+    const std::string moduleDir = versionDir + "/" + DEDUP_WIRE_MODULE;
+    // the save chain stages the hsp into <moduleDir>/<module>/ then moves it to .hsp
+    const std::string tempHspDir = moduleDir + "/" + DEDUP_WIRE_MODULE;
+    const std::string tempHspPath = tempHspDir + "/" + DEDUP_WIRE_MODULE +
+        ServiceConstants::HSP_FILE_SUFFIX;
+    const std::string realHspPath = moduleDir + "/" + DEDUP_WIRE_MODULE +
+        ServiceConstants::HSP_FILE_SUFFIX;
+    InnerBundleInfo info = MakeDedupWireBundleInfo(sharedBundleName);
+    info.baseBundleInfo_->versionCode = 1;
+    info.SetIsPreInstallApp(false);
+    InnerSharedBundleInstaller installer(hapPath);
+    installer.bundleName_ = sharedBundleName;
+    // pre-stage the hsp at the staging path: the mock fakes calls an unsigned fixture cannot pass
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(tempHspDir));
+    {
+        std::ifstream srcStream(DEDUP_WIRE_HAP_DIR + DEDUP_WIRE_ALT_HAP, std::ios::binary);
+        ASSERT_TRUE(srcStream.good());
+        std::ofstream dstStream(tempHspPath, std::ios::binary);
+        dstStream << srcStream.rdbuf();
+    }
+    SetSharedHspSaveStubRetForTest(ERR_OK);
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(installer.ExtractSharedBundles(hapPath, info), ERR_OK);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 1);
+    // normal-flow so target: <code root>/<bundle>/v<versionCode>/<libs path>
+    ExpectDedupLinkCall(sharedBundleName, versionDir + "/" + DEDUP_WIRE_LIBS_PATH + "/" +
+        DEDUP_WIRE_LINKED_SO, DEDUP_WIRE_ALT_SHA);
+    // the save chain really ran: the hsp landed at the real hsp path
+    EXPECT_EQ(access(realHspPath.c_str(), F_OK), 0);
+    ResetSharedHspSaveStubForTest();
+    OHOS::ForceRemoveDirectory(codeRoot + sharedBundleName);
+    // an uncompressed module with a non-empty manifest: fail closed, no LinkDedupedSo IPC
+    const std::string uncompressedName = "com.example.deduphspu";
+    InnerBundleInfo uncompressedInfo = MakeDedupWireBundleInfo(uncompressedName);
+    uncompressedInfo.baseBundleInfo_->versionCode = 1;
+    uncompressedInfo.SetIsPreInstallApp(true);
+    uncompressedInfo.innerModuleInfos_[DEDUP_WIRE_MODULE].compressNativeLibs = false;
+    InnerSharedBundleInstaller uncompressedInstaller(hapPath);
+    uncompressedInstaller.bundleName_ = uncompressedName;
+    ResetLinkDedupedSoStateForTest();
+    EXPECT_EQ(uncompressedInstaller.ExtractSharedBundles(hapPath, uncompressedInfo),
+        ERR_APPEXECFWK_INSTALL_DEDUP_SO_LINK_FAILED);
+    EXPECT_EQ(GetLinkDedupedSoCallCountForTest(), 0);
+    OHOS::ForceRemoveDirectory(codeRoot + uncompressedName);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0100
+ * @tc.name: test CheckSideloadSignTimeValidity with non-sideload distribution type
+ * @tc.desc: Non-DEVELOPER distribution apps are skipped, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0100, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/data/test/non_sideload.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::APP_GALLERY;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0200
+ * @tc.name: test CheckSideloadSignTimeValidity with empty hapVerifyRes
+ * @tc.desc: Empty hapVerifyRes means no haps to check, the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0200, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0300
+ * @tc.name: test CheckSideloadSignTimeValidity with sideload distribution and invalid path
+ * @tc.desc: For a DEVELOPER distribution app whose bundle path does not exist,
+ *           GetHapSignTime fails and the method returns the signature verification
+ *           failure error code.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0300, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths = {"/nonexistent/sideload_app.hap"};
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_FAILED_BUNDLE_SIGNATURE_VERIFICATION_FAILURE);
+}
+
+/**
+ * @tc.number: CheckSideloadSignTimeValidity_0400
+ * @tc.name: test CheckSideloadSignTimeValidity skips DEVELOPER entries when path index is out of range
+ * @tc.desc: When hapVerifyRes has more entries than bundlePaths, the extra DEVELOPER entries
+ *           are skipped by the loop bound and the method returns ERR_OK.
+ */
+HWTEST_F(BmsBundleInstallerTest, CheckSideloadSignTimeValidity_0400, Function | SmallTest | Level0)
+{
+    BaseBundleInstaller installer;
+    std::vector<std::string> bundlePaths;
+    std::vector<Security::Verify::HapVerifyResult> hapVerifyRes;
+    Security::Verify::HapVerifyResult result;
+    Security::Verify::ProvisionInfo info;
+    info.distributionType = Security::Verify::AppDistType::DEVELOPER;
+    result.SetProvisionInfo(info);
+    hapVerifyRes.emplace_back(result);
+    ErrCode ret = installer.CheckSideloadSignTimeValidity(bundlePaths, hapVerifyRes);
+    EXPECT_EQ(ret, ERR_OK);
 }
 } // OHOS

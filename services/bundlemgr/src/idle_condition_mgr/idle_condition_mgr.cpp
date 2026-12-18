@@ -601,9 +601,8 @@ bool IdleConditionMgr::CheckFileCategoryScanConditions(const int32_t userId)
         && !isRelabeling_ && !isScanActive_ && !isBundleStatsScanActive_) {
         return true;
     }
-    APP_LOGI_NOFUNC("AppFileCategory scan conditions not met: userId=%{public}d, userUnlocked=%{public}d, "
-        "screenLocked=%{public}d, powerConnected=%{public}d, battery=%{public}d, taskCounter=%{public}d, "
-        "isRelabeling=%{public}d, isScanActive=%{public}d, isBundleStatsScanActive=%{public}d",
+    APP_LOGI_NOFUNC("AppFileCategory scan conditions not met: %{public}d %{public}d "
+        "%{public}d %{public}d %{public}d %{public}d %{public}d %{public}d %{public}d",
         userId, userUnlocked, screenLocked_.load(), powerConnected_.load(), batterySatisfied_.load(),
         g_taskCounter.load(), isRelabeling_.load(), isScanActive_.load(),
         isBundleStatsScanActive_.load());

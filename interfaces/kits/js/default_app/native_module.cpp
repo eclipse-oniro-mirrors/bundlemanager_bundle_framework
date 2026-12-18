@@ -41,6 +41,8 @@ static void CreateApplicationType(napi_env env, napi_value value)
     SetNamedProperty(env, value, "Excel Viewer", "EXCEL");
     SetNamedProperty(env, value, "PPT Viewer", "PPT");
     SetNamedProperty(env, value, "Email", "EMAIL");
+    SetNamedProperty(env, value, "Text Viewer", "TEXT");
+    SetNamedProperty(env, value, "Archive Viewer", "ARCHIVE");
 }
 
 static napi_value DefaultAppExport(napi_env env, napi_value exports)

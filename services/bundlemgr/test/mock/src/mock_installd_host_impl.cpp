@@ -15,6 +15,8 @@
 
 #include "installd/installd_host_impl.h"
 
+#include <vector>
+
 #include "app_log_wrapper.h"
 
 namespace OHOS {
@@ -24,6 +26,99 @@ bool g_processBinFilesCalled = false;
 VerifyBinParam g_lastVerifyBinParam;
 bool g_migrateBundleDirsOwnerCalled = false;
 CreateDirParam g_lastMigrateBundleDirsOwnerParam;
+
+// Reconcile cache hook observability: the full call history is recorded (not
+// only the last call) so multi-call assertions — e.g. the OTA rebuild walking
+// every bundle — can verify each call independently (v11: one single shared
+// copy per bundle, no user dimension).
+struct MockReconcileCacheCall {
+    ReconcileCacheParam param;  // CreateReconcileCache: the full record
+    std::string bundleName;     // Remove/ParseReconcileCache: addressing name
+};
+std::vector<MockReconcileCacheCall> g_createReconcileCacheCalls;
+std::vector<MockReconcileCacheCall> g_removeReconcileCacheCalls;
+std::vector<MockReconcileCacheCall> g_parseReconcileCacheCalls;
+ErrCode g_mockReconcileCacheResult = ERR_OK;
+// v13: batch query observability — call count plus an armable result list
+// (per-file failure skipping is installd-side walk logic, outside this mock).
+int32_t g_queryAllReconcileCacheCallCount = 0;
+std::vector<ReconcileCacheParam> g_mockQueryAllReconcileCacheResult;
+// v15: batch create observability — call count plus the full record list of
+// every call (the OTA walk now hands the whole list over in one transfer).
+int32_t g_batchCreateReconcileCacheCallCount = 0;
+std::vector<std::vector<ReconcileCacheParam>> g_batchCreateReconcileCacheParams;
+}  // namespace
+
+void ResetMockInstalldReconcileCache()
+{
+    g_createReconcileCacheCalls.clear();
+    g_removeReconcileCacheCalls.clear();
+    g_parseReconcileCacheCalls.clear();
+    g_mockReconcileCacheResult = ERR_OK;
+    g_queryAllReconcileCacheCallCount = 0;
+    g_mockQueryAllReconcileCacheResult.clear();
+    g_batchCreateReconcileCacheCallCount = 0;
+    g_batchCreateReconcileCacheParams.clear();
+}
+
+void SetMockReconcileCacheResult(ErrCode result)
+{
+    g_mockReconcileCacheResult = result;
+}
+
+int32_t GetMockInstalldCreateReconcileCacheCallCount()
+{
+    return static_cast<int32_t>(g_createReconcileCacheCalls.size());
+}
+
+bool GetMockInstalldCreateReconcileCacheCall(size_t index, ReconcileCacheParam &param)
+{
+    if (index >= g_createReconcileCacheCalls.size()) {
+        return false;
+    }
+    param = g_createReconcileCacheCalls[index].param;
+    return true;
+}
+
+int32_t GetMockInstalldBatchCreateReconcileCacheCallCount()
+{
+    return g_batchCreateReconcileCacheCallCount;
+}
+
+int32_t GetMockInstalldBatchCreateReconcileCacheParamCount(size_t callIndex)
+{
+    if (callIndex >= g_batchCreateReconcileCacheParams.size()) {
+        return -1;
+    }
+    return static_cast<int32_t>(g_batchCreateReconcileCacheParams[callIndex].size());
+}
+
+bool GetMockInstalldBatchCreateReconcileCacheParam(size_t callIndex, size_t paramIndex,
+    ReconcileCacheParam &param)
+{
+    if (callIndex >= g_batchCreateReconcileCacheParams.size()) {
+        return false;
+    }
+    const auto &params = g_batchCreateReconcileCacheParams[callIndex];
+    if (paramIndex >= params.size()) {
+        return false;
+    }
+    param = params[paramIndex];
+    return true;
+}
+
+int32_t GetMockInstalldRemoveReconcileCacheCallCount()
+{
+    return static_cast<int32_t>(g_removeReconcileCacheCalls.size());
+}
+
+bool GetMockInstalldRemoveReconcileCacheCall(size_t index, std::string &bundleName)
+{
+    if (index >= g_removeReconcileCacheCalls.size()) {
+        return false;
+    }
+    bundleName = g_removeReconcileCacheCalls[index].bundleName;
+    return true;
 }
 
 void ResetMockInstalldMigrateBundleDirsOwnerParam()
@@ -208,7 +303,8 @@ std::string InstalldHostImpl::GetBundleDataDir(const std::string &el, const int 
     return "";
 }
 
-ErrCode InstalldHostImpl::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode InstalldHostImpl::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, const int32_t userId, const int32_t appIndex)
 {
     return ERR_OK;
 }
@@ -216,19 +312,21 @@ ErrCode InstalldHostImpl::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
 ErrCode InstalldHostImpl::GetBundleStats(
     const std::string &bundleName, const int32_t userId, std::vector<int64_t> &bundleStats,
     const std::unordered_set<int32_t> &uids, const int32_t appIndex, const uint32_t statFlag,
-    const std::vector<std::string> &moduleNameList)
+    const std::vector<std::string> &moduleNameList, int64_t *inodeCount)
 {
     return ERR_OK;
 }
 
 ErrCode InstalldHostImpl::BatchGetBundleStats(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats)
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId)
 {
     return ERR_OK;
 }
 
-ErrCode InstalldHostImpl::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+ErrCode InstalldHostImpl::GetAllBundleStats(std::vector<int64_t> &bundleStats,
+    const std::vector<int32_t> &uids, const std::vector<std::string> &bundleNames,
+    const int32_t userId)
 {
     return ERR_OK;
 }
@@ -716,6 +814,78 @@ ErrCode InstalldHostImpl::CheckAppSideLoadingAsync(int32_t userId)
 ErrCode InstalldHostImpl::BundleInstallFinished(const std::string &bundleName)
 {
     return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256, uint32_t &resultCode)
+{
+    resultCode = 0;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    MockReconcileCacheCall call;
+    call.param = param;
+    g_createReconcileCacheCalls.push_back(call);
+    return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::RemoveReconcileCache(const std::string &bundleName)
+{
+    MockReconcileCacheCall call;
+    call.bundleName = bundleName;
+    g_removeReconcileCacheCalls.push_back(call);
+    return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    MockReconcileCacheCall call;
+    call.bundleName = bundleName;
+    g_parseReconcileCacheCalls.push_back(call);
+    param = ReconcileCacheParam();
+    return g_mockReconcileCacheResult;
+}
+
+ErrCode InstalldHostImpl::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: record the call, hand back the armed list on success
+    // (the walk itself is real installd code, never this mock).
+    ++g_queryAllReconcileCacheCallCount;
+    if (g_mockReconcileCacheResult != ERR_OK) {
+        return g_mockReconcileCacheResult;
+    }
+    params = g_mockQueryAllReconcileCacheResult;
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: record the call plus the whole record list (the
+    // per-record fan-out is real installd-side logic, never this mock). The
+    // armed result knob drives the return code — a non-ERR_OK arm means the
+    // transfer itself failed (failedCount is left untouched, mirroring the
+    // real host, which only writes it on success).
+    ++g_batchCreateReconcileCacheCallCount;
+    g_batchCreateReconcileCacheParams.push_back(params);
+    if (g_mockReconcileCacheResult != ERR_OK) {
+        return g_mockReconcileCacheResult;
+    }
+    failedCount = 0;
+    return ERR_OK;
+}
+
+int32_t GetMockInstalldQueryAllReconcileCacheCallCount()
+{
+    return g_queryAllReconcileCacheCallCount;
+}
+
+void SetMockInstalldQueryAllReconcileCacheResult(const std::vector<ReconcileCacheParam> &params)
+{
+    g_mockQueryAllReconcileCacheResult = params;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

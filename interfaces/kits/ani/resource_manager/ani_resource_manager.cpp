@@ -32,6 +32,7 @@ namespace AppExecFwk {
 namespace {
 constexpr const char* NS_NAME_RESOURCEMANAGER = "@ohos.bundle.bundleResourceManager.bundleResourceManager";
 constexpr const int32_t MAX_ARRAYLIST_SIZE = 1000;
+constexpr const char* ARCHIVE_ERR_MSG_INVALID_HAP_PATH = "The filePath is invalid";
 }
 
 static ani_object AniGetBundleResourceInfo(ani_env* env, ani_string aniBundleName,
@@ -281,6 +282,11 @@ static ani_object AniGetBundleResourceArchiveInfo(ani_env* env, ani_string aniFi
     BundleResourceInfo bundleResInfo;
     int32_t ret = ResourceHelper::InnerGetBundleResourceArchiveInfo(
         filePath, static_cast<uint32_t>(flags), bundleResInfo);
+    if (ret == ERROR_INVALID_HAP_PATH) {
+        APP_LOGE("GetBundleResourceArchiveInfo failed ret: %{public}d", ret);
+        BusinessErrorAni::ThrowError(env, ret, ARCHIVE_ERR_MSG_INVALID_HAP_PATH);
+        return nullptr;
+    }
     if (ret != ERR_OK) {
         APP_LOGE("GetBundleResourceArchiveInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(

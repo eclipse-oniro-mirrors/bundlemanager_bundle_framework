@@ -163,6 +163,7 @@ ErrCode BundleCloneInstaller::UninstallCloneApp(const std::string &bundleName, c
         .bundleName = bundleName,
         .appId = appId_,
         .appIdentifier = appIdentifier_,
+        .oldAppIds = oldAppIds_,
         .appDistributionType = appDistributionType_,
         .developerId = GetDeveloperId(bundleName),
         .assetAccessGroups = GetAssetAccessGroups(bundleName),
@@ -241,6 +242,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         return ERR_APPEXECFWK_NULL_PTR;
     }
 
+    std::lock_guard bundleGuard(dataMgr->GetBundleMutex(bundleName));
     std::lock_guard<std::mutex> cloneGuard(gCloneInstallerMutex);
     // 1. check whether original application installed or not
     InnerBundleInfo info;
@@ -275,6 +277,12 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
         APP_LOGE("the origin application is not installed at current user");
         return ERR_APPEXECFWK_CLONE_INSTALL_NOT_INSTALLED_AT_SPECIFIED_USERID;
     }
+
+    ErrCode sizeResult = BundleUtil::CheckAppInstancePackageSize(info.GetAllHapPaths());
+    if (sizeResult == ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE) {
+        return ERR_APPEXECFWK_CLONE_INSTALL_APP_NOT_SUPPORTED_MULTI_TYPE;
+    }
+    CHECK_RESULT(sizeResult, "clone package size check failed %{public}d");
 
     ErrCode ackRes = info.VerifyAndAckCloneAppIndex(userId, appIndex);
     if (ackRes != ERR_OK) {
@@ -417,6 +425,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleInstall(const std::string &bundl
     versionCode_ = info.GetVersionCode();
     appId_ = info.GetAppId();
     appIdentifier_ = info.GetAppIdentifier();
+    oldAppIds_ = info.GetOldAppIds();
 
 #ifdef BMS_ACCESSCONTROL_SANDBOX_MANAGER
     ErrCode shareRet = ProcessBundleShareFiles(info, cloneBundleName, userId, newTokenIdEx.tokenIdExStruct.tokenID);
@@ -540,6 +549,7 @@ ErrCode BundleCloneInstaller::ProcessCloneBundleUninstall(const std::string &bun
     versionCode_ = info.GetVersionCode();
     appId_ = info.GetAppId();
     appIdentifier_ = info.GetAppIdentifier();
+    oldAppIds_ = info.GetOldAppIds();
     if (!AbilityManagerHelper::UninstallApplicationProcesses(bundleName, uid_, false, appIndex)) {
         APP_LOGE("fail to kill running application");
     }
@@ -880,6 +890,7 @@ void BundleCloneInstaller::ResetInstallProperties()
     versionCode_ = 0;
     appId_ = "";
     appIdentifier_ = "";
+    oldAppIds_.clear();
     isBundleCrossAppSharedConfig_ = false;
     isKeepData_ = false;
     existBeforeKeepDataApp_ = false;

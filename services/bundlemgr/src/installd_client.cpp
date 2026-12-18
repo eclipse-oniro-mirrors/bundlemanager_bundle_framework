@@ -316,14 +316,16 @@ ErrCode InstalldClient::GetDiskUsageFromPath(const std::vector<std::string> &pat
     return CallService(&IInstalld::GetDiskUsageFromPath, path, bundleName, scene, statSize, timeoutMs);
 }
 
-ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+ErrCode InstalldClient::GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+    const std::string &bundleName, const int32_t userId, const int32_t appIndex)
 {
     if (uid < 0) {
         APP_LOGE_NOFUNC("Invalid uid: %{public}d", uid);
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
-    return CallService(&IInstalld::GetBundleInodeCount, uid, inodeCount);
+    return CallService(&IInstalld::GetBundleInodeCount, uid, inodeCount,
+        bundleName, userId, appIndex);
 }
 
 ErrCode InstalldClient::CleanBundleDataDir(const std::string &bundleDir,
@@ -371,7 +373,7 @@ ErrCode InstalldClient::CleanBundleDirs(const std::vector<std::string> &dirs, bo
 
 ErrCode InstalldClient::GetBundleStats(const std::string &bundleName, const int32_t userId,
     std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids, const int32_t appIndex,
-    const uint32_t statFlag, const std::vector<std::string> &moduleNameList)
+    const uint32_t statFlag, const std::vector<std::string> &moduleNameList, int64_t *inodeCount)
 {
     if (bundleName.empty()) {
         APP_LOGE("bundleName is empty");
@@ -379,28 +381,29 @@ ErrCode InstalldClient::GetBundleStats(const std::string &bundleName, const int3
     }
 
     return CallService(&IInstalld::GetBundleStats, bundleName, userId, bundleStats,
-        uids, appIndex, statFlag, moduleNameList);
+        uids, appIndex, statFlag, moduleNameList, inodeCount);
 }
 
 ErrCode InstalldClient::BatchGetBundleStats(const std::vector<std::string> &bundleNames,
     const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-    std::vector<BundleStorageStats> &bundleStats)
+    std::vector<BundleStorageStats> &bundleStats, const int32_t userId)
 {
     if (bundleNames.empty() || uidMap.empty()) {
         APP_LOGE("bundleNames or uidMap is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
-    return CallService(&IInstalld::BatchGetBundleStats, bundleNames, uidMap, bundleStats);
+    return CallService(&IInstalld::BatchGetBundleStats, bundleNames, uidMap, bundleStats, userId);
 }
 
-ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+ErrCode InstalldClient::GetAllBundleStats(std::vector<int64_t> &bundleStats,
+    const std::vector<int32_t> &uids, const std::vector<std::string> &bundleNames, const int32_t userId)
 {
     if (uids.empty()) {
         APP_LOGE("uids is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
-    return CallService(&IInstalld::GetAllBundleStats, bundleStats, uids);
+    return CallService(&IInstalld::GetAllBundleStats, bundleStats, uids, bundleNames, userId);
 }
 
 ErrCode InstalldClient::SetDirApl(const std::string &dir, const std::string &bundleName, const std::string &apl,
@@ -1198,6 +1201,51 @@ ErrCode InstalldClient::ClearSessionProvisionCache(int32_t sessionId)
 ErrCode InstalldClient::MigrateBundleDirsOwner(const CreateDirParam &createDirParam)
 {
     return CallService(&IInstalld::MigrateBundleDirsOwner, createDirParam);
+}
+
+ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+    const std::string &sha256, uint32_t &resultCode)
+{
+    return CallService(&IInstalld::LinkDedupedSo, bundleName, libraryPath, sha256, resultCode);
+}
+
+ErrCode InstalldClient::CreateReconcileCache(const ReconcileCacheParam &param)
+{
+    return CallService(&IInstalld::CreateReconcileCache, param);
+}
+
+ErrCode InstalldClient::RemoveReconcileCache(const std::string &bundleName)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::RemoveReconcileCache, bundleName);
+}
+
+ErrCode InstalldClient::ParseReconcileCache(const std::string &bundleName,
+    ReconcileCacheParam &param)
+{
+    if (bundleName.empty() || bundleName.size() > Constants::BMS_MAX_PATH_LENGTH) {
+        APP_LOGE("bundleName is empty or too long, size: %{public}zu", bundleName.size());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::ParseReconcileCache, bundleName, std::ref(param));
+}
+
+ErrCode InstalldClient::QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+{
+    // v13 batch query: no request payload — the walk covers the whole public
+    // directory.
+    return CallService(&IInstalld::QueryAllReconcileCache, std::ref(params));
+}
+
+ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount)
+{
+    // v15 batch create: the whole record list travels in one transfer — the
+    // per-record fan-out lives installd-side.
+    return CallService(&IInstalld::BatchCreateReconcileCache, params, std::ref(failedCount));
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

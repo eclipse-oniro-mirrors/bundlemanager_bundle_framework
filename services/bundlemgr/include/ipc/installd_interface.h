@@ -39,6 +39,7 @@
 #include "ipc/file_stat.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/install_hnp_param.h"
+#include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "ipc/verify_bin_param.h"
 #include "installd/installd_constants.h"
@@ -51,6 +52,11 @@ struct QuickFixTargetParam {
     QuickFixType type = QuickFixType::UNKNOWN;
     std::string targetPathSuffix;
 };
+
+// v15: the reconcile-cache record list bound of one batch transfer — shared
+// by the proxy's pre-send check (request side, invalid caller input) and the
+// host's read-side check (wire defense). Mirrors the batch-query reply bound.
+constexpr int32_t MAX_RECONCILE_CACHE_PARCEL_COUNT = 10000;
 
 class IInstalld : public IRemoteBroker {
 public:
@@ -307,9 +313,14 @@ public:
      * @brief Get bundle inode count for UID.
      * @param uid The user ID of the application.
      * @param inodeCount Output parameter for inode count.
-     * @return Returns ERR_OK if get bundle inode successfully; returns error code otherwise.
+     * @param bundleName Indicates the bundle name for the scan routing.
+     * @param userId Indicates the user Id for the scan routing.
+     * @param appIndex Indicates the app index for the scan routing.
+     * @return Returns ERR_OK if get bundle inode successfully; on scan
+     *         failure returns the error.
      */
-    virtual ErrCode GetBundleInodeCount(int32_t uid, uint64_t &inodeCount)
+    virtual ErrCode GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+        const std::string &bundleName = "", const int32_t userId = -1, const int32_t appIndex = 0)
     {
         return ERR_OK;
     }
@@ -349,19 +360,22 @@ public:
      */
     virtual ErrCode GetBundleStats(const std::string &bundleName, const int32_t userId,
         std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids, const int32_t appIndex = 0,
-        const uint32_t statFlag = 0, const std::vector<std::string> &moduleNameList = {})
+        const uint32_t statFlag = 0, const std::vector<std::string> &moduleNameList = {},
+        int64_t *inodeCount = nullptr)
     {
         return ERR_OK;
     }
 
     virtual ErrCode BatchGetBundleStats(const std::vector<std::string> &bundleNames,
         const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-        std::vector<BundleStorageStats> &bundleStats)
+        std::vector<BundleStorageStats> &bundleStats, const int32_t userId = -1)
     {
         return ERR_OK;
     }
 
-    virtual ErrCode GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids)
+    virtual ErrCode GetAllBundleStats(std::vector<int64_t> &bundleStats,
+        const std::vector<int32_t> &uids, const std::vector<std::string> &bundleNames = {},
+        const int32_t userId = -1)
     {
         return ERR_OK;
     }
@@ -1033,6 +1047,116 @@ public:
      *         failure otherwise (all steps are still tried).
      */
     virtual ErrCode MigrateBundleDirsOwner(const CreateDirParam &createDirParam)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Links a deduplicated shared library (so) into the bundle code dir:
+     *        installd creates a symbolic link at libraryPath pointing to a system
+     *        provisioned dedup source so selected by sha256.
+     * @param bundleName Indicates the bundle the link is created for; used with
+     *        libraryPath for the path domain validation.
+     * @param libraryPath Indicates the link position inside the bundle code dir.
+     * @param sha256 Indicates the SHA-256 of the original so removed from the
+     *        package at build time.
+     * @param resultCode Indicates the musl result code (the SO_DEDUP_RESULT_*
+     *        contract mirrored in bundle_dedup_so_helper.h).
+     * @return Returns ERR_OK when the musl result code was obtained; an error
+     *         code otherwise (IPC or validation failure).
+     */
+    virtual ErrCode LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+        const std::string &sha256, uint32_t &resultCode)
+    {
+        // fails closed on purpose: ERR_OK with the resultCode untouched
+        // would be misread as "linked" (do not "fix" this back to ERR_OK)
+        return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+    }
+
+    /**
+     * @brief Create the reconcile cache file for one bundle in the public
+     *        directory (install/update path). Persists the record into a tmp file first, then
+     *        renames it over the target file (atomic replace, never overwrites in
+     *        place). Failures never block the caller's main flow.
+     * @param param Indicates the bundle-level cache record to persist (single
+     *        shared copy per bundle, no user-dimension addressing).
+     * @return Returns ERR_OK if the cache file is persisted; returns error code otherwise.
+     */
+    virtual ErrCode CreateReconcileCache(const ReconcileCacheParam &param)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Remove the reconcile cache file of one bundle in the public
+     *        directory (exact file name, uninstall path).
+     * @param bundleName Indicates the effective bundle name (also the cache file name).
+     * @return Returns ERR_OK if removed successfully; returns error code otherwise.
+     */
+    virtual ErrCode RemoveReconcileCache(const std::string &bundleName)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Parse the reconcile cache record of one bundle in the public directory.
+     * @param bundleName Indicates the effective bundle name (also the cache file name).
+     * @param param Output parameter containing the parsed bundle-level record.
+     * @return Returns ERR_OK if parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST when no cache file
+     *         exists (v12: the state set is fully encoded in the error code, the
+     *         former isExist out-param is retired); returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED when the file
+     *         exists but cannot be parsed; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED on IO failure;
+     *         returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for param error.
+     */
+    virtual ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Parse every reconcile cache record under the public directory
+     *        (v13 batch query) — installd-only surface, no BMS relay: the
+     *        caller is the foundation process (host impl gate).
+     * @param params Output: all successfully parsed records, deterministic
+     *        ascending bundleName order.
+     * @return Returns ERR_OK when the walk completed — per-file failures
+     *         (corrupt or raced-removed records) are skipped and logged, a
+     *         missing or empty directory yields an empty list; returns
+     *         ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED when the
+     *         directory cannot be read; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for param error.
+     */
+    virtual ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Create the reconcile cache files for a batch of bundles in the
+     *        public directory (v15 batch create — the OTA rebuild passes the
+     *        whole settled-device record list in one transfer instead of one
+     *        IPC per bundle). installd fans the records out onto its worker
+     *        pool; each record is written with exactly the single-record
+     *        semantics (same bundleName stripe lock, tmp+fsync+rename atomic
+     *        replace, format v4 field set). installd-only surface, no BMS
+     *        relay: the caller is the foundation process (host impl gate).
+     * @param params Indicates the bundle-level records to persist; the list
+     *        size must be within the parcel count bound.
+     * @param failedCount Output: how many records failed (per-record
+     *        failures never block the batch — best-effort).
+     * @return Returns ERR_OK when the batch completed (per-record failures
+     *         are carried by failedCount, not by the return code); returns
+     *         ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED when the caller is
+     *         not the foundation process; returns
+     *         ERR_APPEXECFWK_INSTALLD_PARAM_ERROR for an out-of-bound list
+     *         size; returns parcel error on transfer failure.
+     */
+    virtual ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount)
     {
         return ERR_OK;
     }

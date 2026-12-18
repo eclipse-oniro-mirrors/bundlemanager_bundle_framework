@@ -351,6 +351,12 @@ ErrCode ExtendResourceManagerProxy::CopyFiles(
         APP_LOGE("CopyFiles CheckFilePath failed");
         return ERR_EXT_RESOURCE_MANAGER_COPY_FILE_FAILED;
     }
+    for (const auto &sourcePath : filePaths) {
+        if (!BundleFileUtil::CheckFileSize(sourcePath, BundleFileUtil::LEGACY_INSTALL_PACKAGE_SIZE_LIMIT)) {
+            APP_LOGE("extended resource file exceeds 4 GiB or cannot be read");
+            return ERR_EXT_RESOURCE_MANAGER_COPY_FILE_FAILED;
+        }
+    }
     for (const std::string &sourcePath : filePaths) {
         size_t pos = sourcePath.find_last_of(SEPARATOR);
         if (pos == std::string::npos) {

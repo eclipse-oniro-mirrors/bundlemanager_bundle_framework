@@ -661,6 +661,18 @@ public:
         const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
         int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) override;
 
+    /**
+     * @brief Clears cache data of a specified application and returns the cleaned size through the proxy object.
+     * @param bundleName Indicates the bundle name of the application whose cache data is to be cleared.
+     * @param cleanCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @param userId description the user id.
+     * @param appIndex Indicates the app index.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanBundleCacheFilesWithSize(
+        const std::string &bundleName, const sptr<ICleanCacheCallback> cleanCacheCallback,
+        int32_t userId = Constants::UNSPECIFIED_USERID, int32_t appIndex = 0) override;
+
     virtual ErrCode CleanBundleCacheFilesForSelf(const sptr<ICleanCacheCallback> cleanCacheCallback) override;
 
     /**
@@ -1138,6 +1150,13 @@ public:
 
     virtual ErrCode CleanAllBundleCache(const sptr<IProcessCacheCallback> processCacheCallback) override;
 
+    /**
+     * @brief Clears cache data of all applications and returns the cleaned size through the proxy object.
+     * @param processCacheCallback Indicates the callback for returning the operation result and the cleaned size.
+     * @return Returns ERR_OK if this function is successfully called; returns other ErrCode otherwise.
+     */
+    virtual ErrCode CleanAllBundleCacheWithSize(const sptr<IProcessCacheCallback> processCacheCallback) override;
+
     virtual sptr<IExtendResourceManager> GetExtendResourceManager() override;
 
     virtual bool CheckAbilityEnableInstall(
@@ -1318,6 +1337,9 @@ public:
 
     virtual ErrCode CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl) override;
 
+    virtual ErrCode CreateBundleDataDirByBundleName(
+        const std::string &bundleName, int32_t userId, int32_t appIndex) override;
+
     virtual ErrCode UpdateAppEncryptedStatus(const std::string &bundleName,
         bool isExisted, int32_t appIndex = 0) override;
 
@@ -1481,6 +1503,7 @@ public:
         std::string &dataDir) override;
 
     virtual ErrCode GetAllBundleDirs(int32_t userId, std::vector<BundleDir> &bundleDirs) override;
+    virtual ErrCode GetExtensionSandboxDataDir(const std::string &extensionName, std::string &dir) override;
 
     virtual ErrCode SetAppDistributionTypes(std::set<AppDistributionTypeEnum> &appDistributionTypeEnums) override;
 
@@ -1669,7 +1692,7 @@ private:
     template<typename T>
     ErrCode WriteVectorToParcel(const std::vector<T> &parcelVector, MessageParcel &reply);
 
-    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, void *&data);
+    ErrCode GetParcelInfoFromAshMem(MessageParcel &reply, size_t dataSize, void *&data);
 
     static void StopCache();
 };

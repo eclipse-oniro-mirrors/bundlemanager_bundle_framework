@@ -38,6 +38,18 @@ void CleanCacheCallback::OnCleanCacheFinished(bool err)
     }
 }
 
+void CleanCacheCallback::OnCleanCacheFinishedWithSize(int32_t result, uint64_t cleanedSize)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!complete_) {
+        complete_ = true;
+        ret_ = result;
+        err_ = (result == ERR_OK);
+        cleanSize_ = cleanedSize;
+        promise_.set_value();
+    }
+}
+
 bool CleanCacheCallback::WaitForCompletion()
 {
     if (future_.wait_for(std::chrono::seconds(TIMEOUT)) == std::future_status::ready) {

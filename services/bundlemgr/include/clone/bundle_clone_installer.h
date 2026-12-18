@@ -17,6 +17,7 @@
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_CLONE_INSTALLER_H
 
 #include <string>
+#include <vector>
 
 #include "bundle_app_spawn_client.h"
 #include "bundle_data_mgr.h"
@@ -101,6 +102,7 @@ private:
     bool isBundleCrossAppSharedConfig_ = false;
     std::string appId_;
     std::string appIdentifier_;
+    std::vector<std::string> oldAppIds_;
     std::shared_ptr<BundleDataMgr> dataMgr_ = nullptr;
     bool isKeepData_ = false;
     int64_t startTime_ = 0;

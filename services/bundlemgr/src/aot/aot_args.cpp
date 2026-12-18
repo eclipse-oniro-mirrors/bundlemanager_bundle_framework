@@ -35,8 +35,8 @@ bool HspInfo::ReadFromParcel(Parcel &parcel)
     std::u16string hapPathVal;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, hapPathVal);
     hapPath = Str16ToStr8(hapPathVal);
-    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, offset);
-    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, length);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, offset);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, length);
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(String, parcel, moduleArkTSMode);
     return true;
 }
@@ -47,8 +47,8 @@ bool HspInfo::Marshalling(Parcel &parcel) const
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(moduleName));
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, versionCode);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(hapPath));
-    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, offset);
-    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, length);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, offset);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, length);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String, parcel, moduleArkTSMode);
     return true;
 }
@@ -104,8 +104,8 @@ bool AOTArgs::ReadFromParcel(Parcel &parcel)
     std::u16string anFileNameVal;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, anFileNameVal);
     anFileName = Str16ToStr8(anFileNameVal);
-    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, offset);
-    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, length);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, offset);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, length);
     uint32_t hspVectorSize = 0;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, hspVectorSize);
     hspVectorSize = std::min(hspVectorSize, uint32_t(MAX_HSP_VECTOR_SIZE));
@@ -148,8 +148,8 @@ bool AOTArgs::Marshalling(Parcel &parcel) const
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(outputPath));
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(arkProfilePath));
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(String16, parcel, Str8ToStr16(anFileName));
-    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, offset);
-    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, length);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, offset);
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint64, parcel, length);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, parcel, hspVector.size());
     for (const auto &hspInfo : hspVector) {
         WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Parcelable, parcel, &hspInfo);

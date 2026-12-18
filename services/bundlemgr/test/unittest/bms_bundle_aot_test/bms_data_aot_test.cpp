@@ -1047,8 +1047,8 @@ HWTEST_F(BmsAOTMgrTest, AOTExecutor_1600, Function | SmallTest | Level1)
 HWTEST_F(BmsAOTMgrTest, AOTExecutor_1700, Function | SmallTest | Level1)
 {
     std::string hapPath = "";
-    uint32_t offset = OFFSET;
-    uint32_t length = LENGTH;
+    uint64_t offset = OFFSET;
+    uint64_t length = LENGTH;
     bool result = AOTExecutor::GetInstance().GetAbcFileInfo(hapPath, Constants::ARKTS_MODE_DYNAMIC, offset, length);
     EXPECT_FALSE(result);
     hapPath = HAP_PATH;

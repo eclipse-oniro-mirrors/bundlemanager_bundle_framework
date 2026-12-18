@@ -35,7 +35,9 @@ static const std::unordered_map<std::string, std::string> TYPE_MAPPING = {
     {"Word Viewer", "WORD"},
     {"Excel Viewer", "EXCEL"},
     {"PPT Viewer", "PPT"},
-    {"Email", "EMAIL"}
+    {"Email", "EMAIL"},
+    {"Text Viewer", "TEXT"},
+    {"Archive Viewer", "ARCHIVE"}
 };
 
 static bool ParseType(std::string& result)

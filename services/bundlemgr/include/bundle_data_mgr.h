@@ -1121,16 +1121,42 @@ public:
     bool GetBundleStats(const std::string &bundleName,
         const int32_t userId, std::vector<int64_t> &bundleStats,
         const int32_t appIndex = 0, const uint32_t statFlag = 0) const;
-    // Scan one bundle's stats for the idle scan; the cache layer persists
-    // what it returns. No cache read/write inside.
     bool ScanBundleStats(const std::string &bundleName,
         const int32_t userId, std::vector<int64_t> &bundleStats,
         const int32_t appIndex, int32_t &uid,
-        int64_t *inodeCount = nullptr) const;
+        int64_t *inodeCount = nullptr, const uint32_t statFlag = 0) const;
+    int32_t ResolveScanTarget(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex, int32_t &uid, std::string &effectiveName,
+        bool &isDualModeClone, std::vector<std::string> &moduleNameList) const;
+    void CollectSaUidsIfMainApp(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex, std::unordered_set<int32_t> &uids) const;
+    void ResolveStatsCacheUid(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex, int32_t &uid) const;
+    bool ReadStatsCacheOnHit(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex, const uint32_t statFlag, std::vector<int64_t> &bundleStats) const;
+    void WriteStatsCacheAfterMiss(const std::string &bundleName, const int32_t userId,
+        const int32_t appIndex, const int32_t uid, const uint32_t statFlag, const int64_t scannedInode,
+        const std::vector<int64_t> &bundleStats) const;
     ErrCode BatchGetBundleStats(const std::vector<std::string> &bundleNames, const int32_t userId,
         std::vector<BundleStorageStats> &bundleStats) const;
     void GetBundleModuleNames(const std::string &bundleName, std::vector<std::string> &moduleNameList) const;
     bool GetAllBundleStats(const int32_t userId, std::vector<int64_t> &bundleStats) const;
+    void CollectAllBundleUids(int32_t userId, int32_t requestUserId,
+        std::unordered_set<int32_t> &uids) const;
+    bool AssembleBatchResult(std::vector<int32_t> &uidVec,
+        std::vector<std::string> &bundleNamesVec, int32_t requestUserId,
+        int64_t cachedAppDataSize, int64_t cachedUserDataSize, bool anyCacheHit,
+        std::vector<int64_t> &bundleStats) const;
+    std::vector<std::string> BuildParallelBundleNames(
+        const std::vector<int32_t> &uidVec, int32_t requestUserId) const;
+    void FilterCachedEntriesFromBatch(std::vector<int32_t> &uidVec,
+        std::vector<std::string> &bundleNamesVec, int32_t requestUserId,
+        int64_t &cachedAppDataSize, int64_t &cachedUserDataSize, bool &anyCacheHit) const;
+    void PopulateCacheAfterBatchMiss(const std::vector<int32_t> &uidVec,
+        const std::vector<std::string> &bundleNamesVec, int32_t requestUserId) const;
+    void PopulateCacheAfterBatchMissWithStats(const std::vector<std::string> &bundleNameList,
+        const std::unordered_map<std::string, int32_t> &mainUidMap, int32_t userId,
+        const std::vector<BundleStorageStats> &bundleStats) const;
     bool GetAllUnisntallBundleUids(const int32_t requestUserId,
         const std::map<std::string, UninstallBundleInfo> &uninstallBundleInfos,
         std::unordered_set<int32_t> &uids) const;
@@ -1251,6 +1277,17 @@ public:
         return bundleInfos_;
     }
 
+    // dual-mode: counterpart of GetAllInnerBundleInfos over tempBundleInfos_
+    // (the other-mode hidden variants, keyed by the original bundle name).
+    // Empty on non-dual-mode devices (tempBundleInfos_ is never populated
+    // there). Used by the OTA reconcile-cache rebuild walk to cover the other
+    // mode's stock apps.
+    const std::map<std::string, InnerBundleInfo> GetAllTempInnerBundleInfos() const
+    {
+        std::shared_lock<std::shared_mutex> lock(bundleInfoMutex_);
+        return tempBundleInfos_;
+    }
+
     void DefragMemory();
 
     bool QueryOverlayInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &info);
@@ -1260,6 +1297,13 @@ public:
     ErrCode GetAppProvisionInfo(const std::string &bundleName, int32_t userId,
         AppProvisionInfo &appProvisionInfo);
     void GetBundleNameList(const int32_t userId, std::vector<std::string>& bundleNameList);
+    // Only bundleInfos_ (the visible mode) participates. Install state changes invalidate
+    // the name until this boot pass ends, including an uninstall followed by a reinstall.
+    std::shared_ptr<std::set<std::string>> BeginBootReconcile(std::vector<std::string> &names);
+    bool ReadBootReconcileInfo(const std::string &name, InnerBundleInfo &info) const;
+    bool IsBootReconcileEligible(const std::string &name) const;
+    bool SaveBootReconcileIdentity(const std::string &name, int32_t userId, const InnerBundleUserInfo &expected,
+        int32_t uid, int32_t appUid, Security::AccessToken::AccessTokenIDEx token);
     std::vector<std::string> GetSystemAppNames(int32_t userId) const;
     /**
      * @brief Collects PrintServiceDirInfo of all driver applications and their clones.
@@ -1407,6 +1451,7 @@ public:
     ErrCode GetAppServiceHspBundleInfo(const std::string &bundleName, BundleInfo &bundleInfo);
     ErrCode CreateBundleDataDir(int32_t userId);
     ErrCode CreateBundleDataDirWithEl(int32_t userId, DataDirEl dirEl);
+    ErrCode CreateBundleDataDirByBundleName(const std::string &bundleName, int32_t userId, int32_t appIndex);
     void GenerateOdid(const std::string &developerId, std::string &odid) const;
     std::string GenerateOdidNoLock(const std::string &developerId) const;
     ErrCode GetOdid(std::string &odid) const;
@@ -1574,6 +1619,8 @@ public:
     std::string GetDirForApp(const std::string &bundleName, const int32_t appIndex) const;
     ErrCode GetDirByBundleNameAndAppIndex(const std::string &bundleName, const int32_t appIndex,
         std::string &dataDir);
+    ErrCode GetExtensionSandboxDataDir(const std::string &bundleName,
+        const std::string &extensionName, int32_t appIndex, std::string &dir);
     std::vector<int32_t> GetCloneAppIndexesByInnerBundleInfo(const InnerBundleInfo &innerBundleInfo,
         int32_t userId) const;
     std::vector<int32_t> GetCliSandboxAppIndexesByInnerBundleInfo(const InnerBundleInfo &innerBundleInfo,
@@ -1868,16 +1915,18 @@ private:
         int32_t disableAppIndex, const std::string &caller, int32_t requestUserId,
         bool needSendEvent, bool skipDisableForbidden,
         std::vector<NotifyBundleEvents> &eventsToSend,
-        std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
+        std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
         std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend);
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend);
     ErrCode ProcessEnableForBundle(InnerBundleInfo &innerBundleInfo,
         const InnerBundleUserInfo *innerBundleUserInfoPtr, const std::string &bundleName,
         int32_t enableAppIndex, const std::string &caller, int32_t requestUserId,
         bool needSendEvent,
         std::vector<NotifyBundleEvents> &eventsToSend,
         std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend);
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend);
     ErrCode CheckDisableForbidden(const std::string &bundleName, int32_t requestUserId,
         int32_t disableAppIndex, bool skipDisableForbidden);
     NotifyBundleEvents BuildBatchNotifyEvent(const InnerBundleInfo &innerBundleInfo,
@@ -1885,19 +1934,22 @@ private:
         int32_t appIndex, int32_t userId);
     void RollbackBatchSetEnabled(
         const std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
-        int32_t userId);
+        int32_t userId,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend);
     ErrCode ValidateBatchSetAppIndex(int32_t enableAppIndex, int32_t disableAppIndex);
     void ReportErrorAndRollback(const std::string &bundleName, int32_t userId, bool isEnable,
-        int32_t appIndex, const std::string &caller,
-        std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList);
+        int32_t appIndex, const std::string &caller, int32_t deviceModeDistributionPolicy,
+        std::vector<std::tuple<std::string, int32_t, bool, std::string>> &rollbackList,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend);
     ErrCode ProcessBatchForAllBundles(int32_t requestUserId, int32_t enableAppIndex,
         int32_t disableAppIndex, const std::string &caller, bool needSendEvent,
         bool skipDisableForbidden,
         std::vector<NotifyBundleEvents> &eventsToSend,
-        std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
-        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string>> &sysEventsToSend);
+        std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &sysEventsToSend,
+        std::vector<std::tuple<std::string, int32_t, bool, int32_t, std::string, int32_t>> &exceptionEventsToSend);
     void KillDisabledBundleProcesses(
-        const std::vector<std::tuple<std::string, int32_t, int32_t>> &disabledBundles,
+        const std::vector<std::tuple<std::string, int32_t, int32_t, int32_t>> &disabledBundles,
         const std::string &caller);
     void SendBatchNotifyEventsAsync(std::vector<NotifyBundleEvents> &&eventsToSend);
     void GetCloneAppInfo(const InnerBundleInfo &info, int32_t userId, int32_t flags,
@@ -1919,6 +1971,15 @@ private:
     void SetEl5DirPolicy(const CreateDirParam &el5Param, bool needSaveStorage,
         bool toTempBundle = false);
     void SetEl5DirPolicy(const CreateDirParam &el5Param, InnerBundleInfo &info, std::string &keyId);
+
+    // helpers of CreateBundleDataDirByBundleName: validate and fetch the target,
+    // build the dir param, and create the el5 / data group dirs
+    ErrCode GetBundleDataDirInfo(const std::string &bundleName, int32_t userId, int32_t appIndex,
+        InnerBundleInfo &innerBundleInfo, int32_t &uid);
+    CreateDirParam MakeBundleDataDirParam(const InnerBundleInfo &innerBundleInfo, const std::string &bundleName,
+        int32_t userId, int32_t appIndex, int32_t uid);
+    void CreateEl5AndDataGroupDirs(const InnerBundleInfo &innerBundleInfo, const CreateDirParam &createDirParam,
+        int32_t userId, int32_t appIndex, int32_t uid);
 
     void FilterExtensionAbilityInfosByModuleName(const std::string &moduleName,
         std::vector<ExtensionAbilityInfo> &extensionInfos) const;
@@ -2094,7 +2155,7 @@ private:
         std::vector<BundleStorageStats> &bundleStats) const;
     ErrCode BatchGetBundleStatsDualMode(const std::vector<std::string> &bundleNames,
         const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-        std::vector<BundleStorageStats> &bundleStats) const;
+        std::vector<BundleStorageStats> &bundleStats, const int32_t userId) const;
     void GetAllInstallBundleUids(const int32_t userId, const int32_t requestUserId, int32_t &responseUserId,
         std::unordered_set<int32_t> &uids, std::vector<std::string> &bundleNames) const;
     bool ProcessUninstallBundle(std::vector<BundleOptionInfo> &bundleOptionInfos) const;
@@ -2138,6 +2199,7 @@ private:
     mutable std::mutex pluginCallbackMutex_;
     mutable std::mutex eventCallbackMutex_;
     mutable std::shared_mutex bundleInfoMutex_;
+    std::weak_ptr<std::set<std::string>> bootReconcileNames_; // protected by bundleInfoMutex_
     // === DUAL_MODE: switch <-> install/update/uninstall mutual exclusion ===
     // Switch takes the exclusive side with try_to_lock (BUSY fast-fail, 8519944); bundle
     // operations (queued tasks via the BundleInstallerManager::AddTask wrapper, plus the

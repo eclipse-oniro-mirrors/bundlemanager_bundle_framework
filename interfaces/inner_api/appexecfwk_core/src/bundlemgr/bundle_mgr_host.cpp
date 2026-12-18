@@ -22,6 +22,7 @@
 #include <set>
 
 #include "app_clone_preference.h"
+#include "app_log_tag_wrapper.h"
 #include "app_log_wrapper.h"
 #include "bundle_constants.h"
 #include "bundle_file_util.h"
@@ -279,11 +280,17 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES):
             errCode = this->HandleCleanBundleCacheFiles(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_CACHE_FILES_WITH_SIZE):
+            errCode = this->HandleCleanBundleCacheFilesWithSize(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR):
             errCode = this->HandleCreateBundleDataDir(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_WITH_EL):
             errCode = HandleCreateBundleDataDirWithEl(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CREATE_BUNDLE_DATA_DIR_BY_BUNDLE_NAME):
+            errCode = HandleCreateBundleDataDirByBundleName(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_BUNDLE_DATA_FILES):
             errCode = this->HandleCleanBundleDataFiles(data, reply);
@@ -532,6 +539,9 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALTERNATE_MODULE_STATE):
             errCode = HandleGetAlternateModuleState(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::QUERY_RECONCILE_CACHE):
+            errCode = HandleQueryReconcileCache(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_SHARED_BUNDLE_INFO):
             errCode = this->HandleGetSharedBundleInfo(data, reply);
             break;
@@ -763,11 +773,17 @@ int BundleMgrHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePa
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALL_BUNDLE_DIRS):
             errCode = HandleGetAllBundleDirs(data, reply);
             break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_EXTENSION_SANDBOX_DATA_DIR):
+            errCode = HandleGetExtensionSandboxDataDir(data, reply);
+            break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::GET_ALL_BUNDLE_CACHE):
             errCode = HandleGetAllBundleCacheStat(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE):
             errCode = HandleCleanAllBundleCache(data, reply);
+            break;
+        case static_cast<uint32_t>(BundleMgrInterfaceCode::CLEAN_ALL_BUNDLE_CACHE_WITH_SIZE):
+            errCode = HandleCleanAllBundleCacheWithSize(data, reply);
             break;
         case static_cast<uint32_t>(BundleMgrInterfaceCode::SET_APP_DISTRIBUTION_TYPES):
             errCode = HandleSetAppDistributionTypes(data, reply);
@@ -2168,6 +2184,31 @@ ErrCode BundleMgrHost::HandleCleanBundleCacheFiles(MessageParcel &data, MessageP
     int32_t appIndex = data.ReadInt32();
 
     ErrCode ret = CleanBundleCacheFiles(bundleName, cleanCacheCallback, userId, appIndex);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCleanBundleCacheFilesWithSize(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string bundleName = data.ReadString();
+    sptr<IRemoteObject> object = data.ReadRemoteObject();
+    if (object == nullptr) {
+        APP_LOGE("read failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    sptr<ICleanCacheCallback> cleanCacheCallback = iface_cast<ICleanCacheCallback>(object);
+    if (cleanCacheCallback == nullptr) {
+        APP_LOGE("params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    int32_t userId = data.ReadInt32();
+    int32_t appIndex = data.ReadInt32();
+
+    ErrCode ret = CleanBundleCacheFilesWithSize(bundleName, cleanCacheCallback, userId, appIndex);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("write failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
@@ -4159,6 +4200,21 @@ ErrCode BundleMgrHost::HandleGetAlternateModuleState(MessageParcel &data, Messag
     return ERR_OK;
 }
 
+ErrCode BundleMgrHost::HandleQueryReconcileCache(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName;
+    if (!data.ReadString(bundleName)) {
+        APP_LOGE("read reconcile cache query request failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    APP_LOGD("query reconcile cache, bundleName: %{public}s", bundleName.c_str());
+    ErrCode result = QueryReconcileCache(bundleName, reply);
+    // Business results (permission denial and installd transfer errors) have already
+    // been written into the reply by the implementation; only parcel failures need
+    // to propagate as transport errors, mirroring the alternate module contract.
+    return (result == ERR_APPEXECFWK_PARCEL_ERROR) ? ERR_APPEXECFWK_PARCEL_ERROR : ERR_OK;
+}
+
 ErrCode BundleMgrHost::HandleGetSharedBundleInfo(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -4729,6 +4785,25 @@ ErrCode BundleMgrHost::HandleCreateBundleDataDirWithEl(MessageParcel &data, Mess
     ErrCode ret = CreateBundleDataDirWithEl(userId, dirEl);
     if (!reply.WriteInt32(ret)) {
         APP_LOGE("Write reply failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleCreateBundleDataDirByBundleName(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    LOG_I(BMS_TAG_INSTALLER, "CreateBundleDataDirByBundleName called");
+    std::string bundleName = data.ReadString();
+    int32_t userId = data.ReadInt32();
+    int32_t appIndex = data.ReadInt32();
+    if (bundleName.empty()) {
+        LOG_E(BMS_TAG_INSTALLER, "Invalid param, bundleName is empty");
+        return ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST;
+    }
+    ErrCode ret = CreateBundleDataDirByBundleName(bundleName, userId, appIndex);
+    if (!reply.WriteInt32(ret)) {
+        LOG_E(BMS_TAG_INSTALLER, "Write reply failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;
@@ -5741,6 +5816,27 @@ ErrCode BundleMgrHost::HandleCleanAllBundleCache(MessageParcel &data, MessagePar
     return ERR_OK;
 }
 
+ErrCode BundleMgrHost::HandleCleanAllBundleCacheWithSize(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    sptr<IRemoteObject> object = data.ReadRemoteObject();
+    if (object == nullptr) {
+        APP_LOGE("read failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    sptr<IProcessCacheCallback> processCacheCallback = iface_cast<IProcessCacheCallback>(object);
+    if (processCacheCallback == nullptr) {
+        APP_LOGE("params error");
+        return ERR_BUNDLE_MANAGER_PARAM_ERROR;
+    }
+    ErrCode ret = CleanAllBundleCacheWithSize(processCacheCallback);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    return ERR_OK;
+}
+
 ErrCode BundleMgrHost::HandleGetAllPluginInfo(MessageParcel &data, MessageParcel &reply)
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
@@ -5855,6 +5951,27 @@ ErrCode BundleMgrHost::HandleGetAllBundleDirs(MessageParcel &data, MessageParcel
             APP_LOGE("write failed");
             return ERR_APPEXECFWK_PARCEL_ERROR;
         }
+    }
+    return ERR_OK;
+}
+
+ErrCode BundleMgrHost::HandleGetExtensionSandboxDataDir(MessageParcel &data, MessageParcel &reply)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    std::string extensionName;
+    if (!data.ReadString(extensionName)) {
+        APP_LOGE("read extension sandbox dir query failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    std::string dir;
+    auto ret = GetExtensionSandboxDataDir(extensionName, dir);
+    if (!reply.WriteInt32(ret)) {
+        APP_LOGE("write result failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (ret == ERR_OK && !reply.WriteString(dir)) {
+        APP_LOGE("write dir failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     return ERR_OK;
 }

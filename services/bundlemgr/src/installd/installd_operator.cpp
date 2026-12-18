@@ -16,6 +16,7 @@
 #include "installd/installd_operator.h"
 
 #include <algorithm>
+#include <atomic>
 #include <openssl/asn1.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -26,16 +27,21 @@
 #include "linux/code_decrypt.h"
 #endif
 #include <cerrno>
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdint>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <ftw.h>
 #include <iostream>
 #include <map>
+#include <mutex>
+#include <limits>
 #include <unordered_set>
 #include <regex>
 #include <sstream>
@@ -45,6 +51,7 @@
 #include <sys/quota.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <ctime>
 #include <unistd.h>
 
 #include "app_log_tag_wrapper.h"
@@ -63,6 +70,7 @@
 #include "ffrt.h"
 #include "ipc/critical_manager.h"
 #include "parameters.h"
+#include "permission_bitmap_helper.h"
 #include "provision/provision_verify.h"
 #include "securec.h"
 #include "hnp_api.h"
@@ -70,12 +78,21 @@
 #include "bundle_extractor.h"
 #include "ipc/skills_package_param.h"
 #include "inner_bundle_clone_common.h"
+#include "so_dedup/so_dedup.h"
 #ifdef WITH_SELINUX
 #include <selinux/selinux.h>
 #endif
 
 namespace OHOS {
 namespace AppExecFwk {
+
+// The hnp installer's HapInfo and BMS's InstallHnpParam/VerifyBinParam must
+// agree on the permission bitmap width. Both constants are visible in this
+// TU (permission_bitmap_helper.h and hnp_api.h), so a drift between the two
+// ends breaks here at compile time instead of surfacing as a runtime
+// memcpy_s mismatch inside the installs process.
+static_assert(BMS_PERMISSION_BITMAP_WORD_NUM == HNP_PERMISSION_BITMAP_WORD_NUM,
+    "bms and hnp disagree on the permission bitmap word count");
 
 struct SoFileInfo {
     std::string filename;
@@ -1137,6 +1154,24 @@ bool InstalldOperator::ProcessBundleInstallNative(const InstallHnpParam &param)
     hapInfo.count = static_cast<int32_t>(count);
     hapInfo.independentSignHnpPaths = independentSignHnps.data();
     hapInfo.isSideloadApp = param.isSideloadApp;
+    if (param.permissionBitmapLen > HNP_PERMISSION_BITMAP_WORD_NUM) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid permissionBitmapLen: %{public}u -n %{public}s -u %{public}s",
+            param.permissionBitmapLen, param.packageName.c_str(), param.userId.c_str());
+        return false;
+    }
+    // Copy the whole fixed-width array, not just the [0, len) prefix: HapInfo
+    // is zero-initialized above and appspawn only consumes
+    // [0, permissionBitmapLen), so a full copy keeps every unconsumed word
+    // deterministic without a len-driven partial copy that could tear the
+    // struct across the FFI boundary.
+    errno_t memcpyRet = memcpy_s(hapInfo.permissionBitmap, sizeof(hapInfo.permissionBitmap),
+        param.permissionBitmap, sizeof(param.permissionBitmap));
+    if (memcpyRet != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "memcpy_s permissionBitmap failed: %{public}d -n %{public}s -u %{public}s",
+            memcpyRet, param.packageName.c_str(), param.userId.c_str());
+        return false;
+    }
+    hapInfo.permissionBitmapLen = param.permissionBitmapLen;
 
     int ret = NativeInstallHnp(param.userId.c_str(), param.hnpRootPath.c_str(), &hapInfo, 1, param.sessionId);
     LOG_I(BMS_TAG_INSTALLD, "NativeInstallHnp ret: %{public}d", ret);
@@ -1506,8 +1541,8 @@ bool InstalldOperator::ChangeModeFile(const ExtractParam &param, const std::stri
 bool InstalldOperator::FakeDecompression(const BundleExtractor &extractor, const std::string &entryName,
     const ExtractParam &param, const std::string &targetPath)
 {
-    uint32_t offset = 0;
-    uint32_t length = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
     if (!extractor.GetFileInfo(entryName, offset, length)) {
         LOG_E(BMS_TAG_INSTALLD, "GetFileInfo failed, retry entryName : %{public}s", entryName.c_str());
         return false;
@@ -1516,16 +1551,16 @@ bool InstalldOperator::FakeDecompression(const BundleExtractor &extractor, const
         (param.extractFileType == ExtractFileType::SO ? FileManagement::Decompress::FileType::SO_FILE
                                                       : FileManagement::Decompress::FileType::RESOURCE_FILE);
     FileManagement::Decompress::CreateInnerFileParam innerFileParam = {
-        param.srcPath, targetPath, offset, length, param.isSystemApp, param.bundleName, fileType,
-        param.hasBuildHash};
+        param.srcPath, targetPath, offset, length,
+        param.isSystemApp, param.bundleName, fileType, param.hasBuildHash};
     if (!FileManagement::Decompress::CreateInnerFile(innerFileParam)) {
-        LOG_NOFUNC_W(BMS_TAG_INSTALLD,
-            "CreateInnerFile failed %{public}s %{public}s %{public}s %{public}d %{public}d %{public}d %{public}d",
+        LOG_D(BMS_TAG_INSTALLD,
+            "CreateInnerFile failed %{public}s %{public}s %{public}s %{public}llu %{public}llu %{public}d %{public}d",
             entryName.c_str(),
             param.srcPath.c_str(),
             targetPath.c_str(),
-            offset,
-            length,
+            static_cast<unsigned long long>(offset),
+            static_cast<unsigned long long>(length),
             param.hasBuildHash,
             fileType);
         return false;
@@ -2039,12 +2074,17 @@ int64_t InstalldOperator::GetDiskUsage(const std::string &dir, bool isRealPath)
         LOG_D(BMS_TAG_INSTALLD, "GetDiskUsage path invalid");
         return 0;
     }
-    char tmpPath[PATH_MAX] = {0};
-    if (!isRealPath && realpath(dir.c_str(), tmpPath) == nullptr) {
-        LOG_D(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", dir.c_str());
-        return 0;
+    std::string filePath;
+    if (isRealPath) {
+        filePath = dir;
+    } else {
+        char tmpPath[PATH_MAX] = {0};
+        if (realpath(dir.c_str(), tmpPath) == nullptr) {
+            LOG_D(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", dir.c_str());
+            return 0;
+        }
+        filePath = tmpPath;
     }
-    std::string filePath = tmpPath;
     uint64_t size = OHOS::GetFolderDiskUsage(filePath);
     if (size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
         LOG_E(BMS_TAG_INSTALLD, "GetFolderDiskUsage overflow:%{public}s", filePath.c_str());
@@ -2200,6 +2240,128 @@ int64_t InstalldOperator::GetBundleInodeCount(int32_t uid)
     return dq->dqb_curinodes;
 }
 
+namespace {
+// Single-threaded nftw(FTW_PHYS) walk: every entry below the roots counts
+// as one inode (hard links count per name); the roots themselves are not counted.
+/* musl's nftw treats the fd limit as the maximum descent depth; 128 covers
+ * realistic app-data trees while keeping held fds bounded. */
+constexpr int DATA_SCAN_NFTW_FDS = 128;
+constexpr int64_t DATA_SCAN_BLOCK_SIZE = 512;
+
+struct DataScanStat {
+    uint64_t totalBlocks = 0;
+    uint64_t totalEntries = 0;
+};
+
+/* nftw has no user-data parameter: the walk state rides a thread-local
+ * pointer, so concurrent scans on different installd threads stay isolated */
+static thread_local DataScanStat *g_dataScanStat = nullptr;
+
+class DataScanStatGuard {
+public:
+    explicit DataScanStatGuard(DataScanStat *stat)
+    {
+        g_dataScanStat = stat;
+    }
+    ~DataScanStatGuard()
+    {
+        g_dataScanStat = nullptr;
+    }
+    DataScanStatGuard(const DataScanStatGuard &) = delete;
+    DataScanStatGuard &operator=(const DataScanStatGuard &) = delete;
+};
+
+static int DataStatNftwCallback(const char *path, const struct stat *sb, int typeflag, struct FTW *ftwbuf)
+{
+    (void)path;
+    DataScanStat *stat = g_dataScanStat;
+    if (stat == nullptr) {
+        return 1; /* no active walk on this thread: stop traversal */
+    }
+    /* the roots themselves are walked but not counted */
+    if (ftwbuf->level == 0) {
+        return 0;
+    }
+    /* an lstat failure leaves the sb contents unreliable: skip the entry */
+    if (typeflag == FTW_NS || sb == nullptr) {
+        return 0;
+    }
+    stat->totalBlocks += static_cast<uint64_t>(sb->st_blocks);
+    stat->totalEntries++;
+    return 0;
+}
+} // namespace
+
+ErrCode InstalldOperator::GetDiskUsageForUid(const int32_t uid, const std::string &bundleName,
+    const int32_t userId, const int32_t appIndex, int64_t &dataSize, int64_t *inodeCount)
+{
+    dataSize = 0;
+    // Shared-uid app (uid == userId with a real user id): scan the bundle's
+    // own data dirs; other uids (SA binding, nameless, system user) keep the
+    // quota path, matching the ShouldWriteCache gate.
+    bool forceScan = OHOS::system::GetBoolParameter(
+        ServiceConstants::BMS_TEST_SHARED_UID_PARAM, false);
+    if (bundleName.empty() || (!forceScan && (uid != userId ||
+        userId < Constants::START_USERID))) {
+        // quota path: never fails (0 when no quota record), also reports the
+        // quota inode count when requested
+        if (inodeCount != nullptr) {
+            *inodeCount = GetBundleInodeCount(uid);
+        }
+        dataSize = GetDiskUsageFromQuota(uid);
+        return ERR_OK;
+    }
+    std::vector<std::string> dataDirPaths;
+    if (!GetBundleUserDataPaths(bundleName, appIndex, userId, dataDirPaths)) {
+        LOG_NOFUNC_W(BMS_TAG_INSTALLD, "GetDiskUsageForUid get user data paths failed, bundle: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    int64_t scannedInode = 0;
+    ErrCode ret = GetBundleDataStatByScan(dataDirPaths, dataSize, scannedInode);
+    if (ret != ERR_OK) {
+        LOG_NOFUNC_E(BMS_TAG_INSTALLD, "GetDiskUsageForUid scan failed, bundle: %{public}s, ret: %{public}d",
+            bundleName.c_str(), ret);
+        return ret;
+    }
+    if (inodeCount != nullptr) {
+        *inodeCount = scannedInode;
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::GetBundleDataStatByScan(const std::vector<std::string> &paths,
+    int64_t &dataSize, int64_t &inodeCount)
+{
+    dataSize = 0;
+    inodeCount = 0;
+    DataScanStat stat;
+    DataScanStatGuard guard(&stat);
+    for (const auto &path : paths) {
+        if (path.empty()) {
+            continue;
+        }
+        /* a root that cannot be walked (not yet created for an uninstalled
+         * bundle) is skipped; the remaining roots keep scanning */
+        int ret = nftw(path.c_str(), DataStatNftwCallback, DATA_SCAN_NFTW_FDS, FTW_PHYS);
+        if (ret != 0) {
+            if (errno == ENOENT) {
+                LOG_NOFUNC_D(BMS_TAG_INSTALLD, "GetBundleDataStatByScan root not present, path: %{public}s",
+                    path.c_str());
+            } else {
+                LOG_NOFUNC_W(BMS_TAG_INSTALLD,
+                    "GetBundleDataStatByScan nftw stopped, path: %{public}s, errno: %{public}d",
+                    path.c_str(), errno);
+            }
+        }
+    }
+    dataSize = static_cast<int64_t>(stat.totalBlocks) * DATA_SCAN_BLOCK_SIZE;
+    inodeCount = static_cast<int64_t>(stat.totalEntries);
+    LOG_NOFUNC_D(BMS_TAG_INSTALLD, "GetBundleDataStatByScan roots: %{public}zu size: %{public}" PRId64
+        " inode: %{public}" PRId64, paths.size(), dataSize, inodeCount);
+    return ERR_OK;
+}
+
 std::optional<struct dqblk> InstalldOperator::GetQuotaData(int32_t uid)
 {
     std::string device = "";
@@ -2321,6 +2483,16 @@ bool InstalldOperator::ScanSoFiles(const std::string &newSoPath, const std::stri
                 closedir(dir);
                 return false;
             }
+        }
+        if (ptr->d_type == DT_LNK) {
+            // a link entry is not a patchable so base: the so dedup flow links
+            // shared so into the bundle libs dir (the linked content belongs to
+            // the dedup store, not this bundle), and the scan must not follow a
+            // link out of the scanned tree; skip the entry explicitly instead
+            // of silently falling through the type dispatch
+            LOG_W(BMS_TAG_INSTALLD, "ScanSoFiles skip link entry(%{private}s)",
+                (filePath + std::string(ptr->d_name)).c_str());
+            continue;
         }
     }
     closedir(dir);
@@ -2706,7 +2878,8 @@ ErrCode InstalldOperator::CheckEncryption(const CheckEncryptionParam &checkEncry
     hapInfo.versionCode = checkEncryptionParam.versionCode;
     hapInfo.type = installBundleType;
     hapInfo.libCompressed = isCompressNativeLibrary;
-    if (auto ret = EnforceEncryption(entryMap, hapInfo, isEncryption) != ERR_OK) {
+    ErrCode ret = EnforceEncryption(entryMap, hapInfo, isEncryption);
+    if (ret != ERR_OK) {
         return ret;
     }
 #endif
@@ -2812,8 +2985,10 @@ bool InstalldOperator::MoveFiles(const std::string &srcDir, const std::string &d
         std::string curPath = realPath + ServiceConstants::PATH_SEPARATOR + currentName;
         std::string innerDesStr = realDesDir + ServiceConstants::PATH_SEPARATOR + currentName;
         struct stat s;
-        if (stat(curPath.c_str(), &s) != 0) {
-            LOG_D(BMS_TAG_INSTALLD, "MoveFiles stat %{public}s failed, errno:%{public}d", curPath.c_str(), errno);
+        // lstat, never stat: a symlink must not be followed (chmod would go
+        // through a dedup so link to its target, a dangling link would be dropped)
+        if (lstat(curPath.c_str(), &s) != 0) {
+            LOG_D(BMS_TAG_INSTALLD, "MoveFiles lstat %{private}s failed, errno:%{public}d", curPath.c_str(), errno);
             continue;
         }
         if (!MoveFileOrDir(curPath, innerDesStr, s.st_mode)) {
@@ -2827,10 +3002,19 @@ bool InstalldOperator::MoveFiles(const std::string &srcDir, const std::string &d
 
 bool InstalldOperator::MoveFileOrDir(const std::string &srcPath, const std::string &destPath, mode_t mode)
 {
-    if (mode & S_IFREG) {
+    // dispatch order matters: S_ISLNK must run before S_ISREG (S_IFLNK shares
+    // bits with S_IFREG); the S_IS* macros are exact where the legacy bit test
+    // would misclassify a socket as a file and a block device as a directory;
+    // other types fall through
+    if (S_ISLNK(mode)) {
+        // move the link inode itself, never chmod through it (read-only dedup target)
+        LOG_D(BMS_TAG_INSTALLD, "srcPath(%{private}s) is a symlink", srcPath.c_str());
+        return RenameFile(srcPath, destPath);
+    }
+    if (S_ISREG(mode)) {
         LOG_D(BMS_TAG_INSTALLD, "srcPath(%{public}s) is a file", srcPath.c_str());
         return MoveFile(srcPath, destPath);
-    } else if (mode & S_IFDIR) {
+    } else if (S_ISDIR(mode)) {
         LOG_D(BMS_TAG_INSTALLD, "srcPath(%{public}s) is a dir", srcPath.c_str());
         return MoveFiles(srcPath, destPath, true);
     }
@@ -3108,14 +3292,14 @@ ErrCode InstalldOperator::ExtractSoFilesToTmpHapPath(const std::string &hapPath,
             continue;
         }
         LOG_D(BMS_TAG_INSTALLD, "so file is %{public}s", soFileName.c_str());
-        uint32_t offset = 0;
-        uint32_t length = 0;
+        uint64_t offset = 0;
+        uint64_t length = 0;
         if (!extractor.GetFileInfo(entry, offset, length) || length == 0) {
             LOG_W(BMS_TAG_INSTALLD, "GetFileInfo failed or invalid so file");
             continue;
         }
-        LOG_D(BMS_TAG_INSTALLD, "so file %{public}s has offset %{public}d and file size %{public}d",
-            entry.c_str(), offset, length);
+        LOG_D(BMS_TAG_INSTALLD, "so file %{public}s has offset %{public}llu and file size %{public}llu",
+            entry.c_str(), static_cast<unsigned long long>(offset), static_cast<unsigned long long>(length));
 
         /* mmap so to ram and write so file to temp path */
         ErrCode res = ERR_OK;
@@ -3193,71 +3377,108 @@ ErrCode InstalldOperator::ExtractSoFilesToTmpSoPath(const std::string &hapPath, 
     return ERR_OK;
 }
 
+namespace {
+int32_t OpenDecryptInput(const std::string &filePath)
+{
+    std::string realPath;
+    if (!PathToRealPath(filePath, realPath)) {
+        LOG_E(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", filePath.c_str());
+        return INVALID_FILE_DESCRIPTOR;
+    }
+    int32_t fd = open(realPath.c_str(), O_RDONLY | O_UNCACHE);
+    if (fd < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "open hap failed errno:%{public}d", errno);
+        return fd;
+    }
+    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
+    return fd;
+}
+
+bool GetDecryptRange(int32_t fd, uint64_t fileSize, uint64_t offset, uint64_t &innerFileSize)
+{
+    struct stat st;
+    if (fstat(fd, &st) == INVALID_RETURN_VALUE) {
+        LOG_E(BMS_TAG_INSTALLD, "obtain hap file status faield errno:%{public}d", errno);
+        return false;
+    }
+    uint64_t available = st.st_size < 0 ? 0 : static_cast<uint64_t>(st.st_size);
+    innerFileSize = fileSize == 0 ? available : fileSize;
+    return offset <= available && innerFileSize <= available - offset &&
+        offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max());
+}
+
+bool CopyDecryptedRange(int32_t inputFd, int32_t outputFd, uint64_t innerFileSize, uint64_t offset)
+{
+    long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0 || innerFileSize == 0 ||
+        innerFileSize > static_cast<uint64_t>(std::numeric_limits<ssize_t>::max())) {
+        return false;
+    }
+
+    size_t delta = static_cast<size_t>(offset % static_cast<uint64_t>(pageSize));
+    if (innerFileSize > std::numeric_limits<size_t>::max() - delta) {
+        return false;
+    }
+
+    size_t length = static_cast<size_t>(innerFileSize);
+    size_t mapLength = length + delta;
+    off_t alignedOffset = static_cast<off_t>(offset - delta);
+    void *addr = mmap(nullptr, mapLength, PROT_READ, MAP_PRIVATE, inputFd, alignedOffset);
+    if (addr == MAP_FAILED) {
+        LOG_E(BMS_TAG_INSTALLD, "mmap hap file failed errno:%{public}d", errno);
+        return false;
+    }
+
+    ssize_t written = write(outputFd, static_cast<const char *>(addr) + delta, length);
+    munmap(addr, mapLength);
+    if (written != static_cast<ssize_t>(length)) {
+        LOG_E(BMS_TAG_INSTALLD, "write decrypted range failed, written:%{public}zd, expected:%{public}zu",
+            written, length);
+        return false;
+    }
+    return fsync(outputFd) == 0;
+}
+} // namespace
+
 ErrCode InstalldOperator::DecryptSoFile(const std::string &filePath, const std::string &tmpPath, int32_t uid,
-    uint32_t fileSize, uint32_t offset)
+    uint64_t fileSize, uint64_t offset)
 {
     LOG_D(BMS_TAG_INSTALLD, "src file is %{public}s, temp path is %{public}s, bundle uid is %{public}d",
         filePath.c_str(), tmpPath.c_str(), uid);
     ErrCode result = ERR_BUNDLEMANAGER_QUICK_FIX_DECRYPTO_SO_FAILED;
-
-    /* call CallIoctl */
-    int32_t dev_fd = INVALID_FILE_DESCRIPTOR;
-    auto ret = CallIoctl(CODE_DECRYPT_CMD_SET_KEY, CODE_DECRYPT_CMD_SET_ASSOCIATE_KEY, uid, dev_fd);
-    if (ret != 0) {
+    int32_t devFd = INVALID_FILE_DESCRIPTOR;
+    if (CallIoctl(CODE_DECRYPT_CMD_SET_KEY, CODE_DECRYPT_CMD_SET_ASSOCIATE_KEY, uid, devFd) != 0) {
         LOG_E(BMS_TAG_INSTALLD, "CallIoctl failed");
         return result;
     }
-
-    /* mmap hap or so file to ram */
-    std::string newfilePath;
-    if (!PathToRealPath(filePath, newfilePath)) {
-        LOG_E(BMS_TAG_INSTALLD, "file is not real path, file path: %{public}s", filePath.c_str());
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    int32_t inputFd = OpenDecryptInput(filePath);
+    if (inputFd < 0) {
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
         return result;
     }
-    auto fd = open(newfilePath.c_str(), O_RDONLY | O_UNCACHE);
-    if (fd < 0) {
-        LOG_E(BMS_TAG_INSTALLD, "open hap failed errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    uint64_t innerFileSize = 0;
+    if (!GetDecryptRange(inputFd, fileSize, offset, innerFileSize)) {
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+        fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
         return result;
     }
-    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
-    struct stat st;
-    if (fstat(fd, &st) == INVALID_RETURN_VALUE) {
-        LOG_E(BMS_TAG_INSTALLD, "obtain hap file status faield errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        return result;
-    }
-    off_t innerFileSize = fileSize;
-    if (fileSize == 0) {
-        innerFileSize = st.st_size;
-    }
-    void *addr = mmap(NULL, innerFileSize, PROT_READ, MAP_PRIVATE, fd, offset);
-    if (addr == MAP_FAILED) {
-        LOG_E(BMS_TAG_INSTALLD, "mmap hap file status faield errno:%{public}d", errno);
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        return result;
-    }
-
-    /* write hap file to the temp path */
-    auto outPutFd = BundleUtil::CreateFileDescriptor(tmpPath, 0);
-    if (outPutFd < 0) {
+    int32_t outputFd = BundleUtil::CreateFileDescriptor(tmpPath, 0);
+    if (outputFd < 0) {
         LOG_E(BMS_TAG_INSTALLD, "create fd for tmp hap file failed");
-        fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-        munmap(addr, innerFileSize);
+        fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+        fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
         return result;
     }
-    if (write(outPutFd, addr, innerFileSize) != INVALID_RETURN_VALUE) {
+    if (CopyDecryptedRange(inputFd, outputFd, innerFileSize, offset)) {
         result = ERR_OK;
         LOG_D(BMS_TAG_INSTALLD, "write hap to temp path successfully");
     }
-    fdsan_close_with_tag(dev_fd, BMS_FDSAN_CODE_DECRYPT_TAG);
-    fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
-    fdsan_close_with_tag(outPutFd, BMS_FDSAN_TEMP_TAG);
-    munmap(addr, innerFileSize);
+    fdsan_close_with_tag(outputFd, BMS_FDSAN_TEMP_TAG);
+    fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
+    fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
+    if (result != ERR_OK) {
+        (void)unlink(tmpPath.c_str());
+    }
     return result;
 }
 
@@ -4224,9 +4445,47 @@ bool InstalldOperator::CopyDir(const std::string &sourceDir, const std::string &
             }
             continue;
         }
+        // lstat, never stat: a dedup so link must be rebuilt as a link, not
+        // copied as the content of its system target
         struct stat fileStat;
-        if (stat(curPath.c_str(), &fileStat) != 0) {
-            LOG_E(BMS_TAG_INSTALLD, "Failed to get file info: %s", curPath.c_str());
+        if (lstat(curPath.c_str(), &fileStat) != 0) {
+            LOG_E(BMS_TAG_INSTALLD, "Failed to get file info: %{private}s", curPath.c_str());
+            return false;
+        }
+        if (S_ISLNK(fileStat.st_mode)) {
+            // rebuild the link itself, never chmod or chown through it (the
+            // MoveFileOrDir symlink branch keeps the same rule)
+            char linkTarget[PATH_MAX] = {0};
+            auto linkSize = readlink(curPath.c_str(), linkTarget, sizeof(linkTarget) - 1);
+            if (linkSize < 0 || linkSize >= PATH_MAX - 1) {
+                // a buffer filled to the cap means the target may have been
+                // silently truncated, and a truncated rebuild would point
+                // somewhere else: refuse fail-closed (an exactly-max-length
+                // target is rejected with it, a tolerated false positive)
+                LOG_E(BMS_TAG_INSTALLD, "Failed to read link(%{private}s)", curPath.c_str());
+                return false;
+            }
+            linkTarget[linkSize] = '\0';
+            // an existing dest entry yields to the rebuild, keeping the
+            // overwrite symmetry with the file branch below (its ofstream
+            // truncates an existing dest, while a bare symlink() would fail
+            // with EEXIST); unlink never follows the entry, and a directory
+            // dest fails closed here
+            if (unlink(destPath.c_str()) != 0 && errno != ENOENT) {
+                LOG_E(BMS_TAG_INSTALLD, "Failed to remove dest(%{private}s), errno: %{public}d",
+                    destPath.c_str(), errno);
+                return false;
+            }
+            if (symlink(linkTarget, destPath.c_str()) != 0) {
+                LOG_E(BMS_TAG_INSTALLD, "Failed to create link(%{private}s) to (%{private}s)",
+                    destPath.c_str(), linkTarget);
+                return false;
+            }
+            // align the link inode owner without following it; non-fatal on failure
+            if (fchownat(AT_FDCWD, destPath.c_str(), fileStat.st_uid, fileStat.st_gid,
+                AT_SYMLINK_NOFOLLOW) != 0) {
+                LOG_W(BMS_TAG_INSTALLD, "Failed to change link owner(%{private}s)", destPath.c_str());
+            }
             continue;
         }
         if (CopyFile(curPath, destPath)) {
@@ -4461,7 +4720,7 @@ bool InstalldOperator::GetOriginalBundleName(const std::string &bundleName,
         return false;
     }
     char head = tempBundleName.at(0);
-    if (!isalpha(head)) {
+    if (!isalpha(static_cast<unsigned char>(head))) {
         LOG_NOFUNC_E(BMS_TAG_INSTALLD, "invalid name -n %{public}s isalpha false", tempBundleName.c_str());
         return false;
     }
@@ -5250,12 +5509,12 @@ bool InstalldOperator::GetLargestFilesRecursive(const std::vector<std::string> &
 bool InstalldOperator::GetBundleDataDirPaths(const std::string &bundleName, const int32_t appIndex,
     const int32_t userId, std::vector<std::string> &dataDirPaths)
 {
-    LOG_D(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: bundleName=%{public}s, appIndex=%{public}d, userId=%{public}d",
-        bundleName.c_str(), appIndex, userId);
+    LOG_NOFUNC_D(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: bundleName=%{public}s, "
+        "appIndex=%{public}d, userId=%{public}d", bundleName.c_str(), appIndex, userId);
 
     // Validate input parameters
     if (bundleName.empty() || userId < 0) {
-        LOG_E(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: bundleName is empty or invalid user");
+        LOG_NOFUNC_E(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: bundleName is empty or invalid user");
         return false;
     }
     // Clear output parameter
@@ -5293,8 +5552,10 @@ bool InstalldOperator::GetBundleDataDirPaths(const std::string &bundleName, cons
     // /data/app/el1/<userId>/system_optimize/<bundleName>
     std::string el1ArkStartupCachePath = ServiceConstants::SYSTEM_OPTIMIZE_PATH +
         bundleNameDir + ServiceConstants::ARK_STARTUP_CACHE_DIR;
-    el1ArkStartupCachePath = el1ArkStartupCachePath.replace(el1ArkStartupCachePath.find("%"), 1,
-        std::to_string(userId));
+    size_t arkCachePos = el1ArkStartupCachePath.find("%");
+    if (arkCachePos != std::string::npos) {
+        el1ArkStartupCachePath.replace(arkCachePos, 1, std::to_string(userId));
+    }
     dataDirPaths.push_back(el1ArkStartupCachePath);
     // service
     std::string servicePath = std::string("/data/service/el1/") + std::to_string(userId) +
@@ -5312,7 +5573,38 @@ bool InstalldOperator::GetBundleDataDirPaths(const std::string &bundleName, cons
     servicePath = std::string("/data/service/el2/") + std::to_string(userId) +
         std::string("/backup/bundles/") + bundleNameDir;
     dataDirPaths.emplace_back(servicePath);
-    LOG_D(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: collected %{public}zu data directory paths",
+    LOG_NOFUNC_D(BMS_TAG_INSTALLD, "GetBundleDataDirPaths: collected %{public}zu data directory paths",
+        dataDirPaths.size());
+    return true;
+}
+
+bool InstalldOperator::GetBundleUserDataPaths(const std::string &bundleName, const int32_t appIndex,
+    const int32_t userId, std::vector<std::string> &dataDirPaths)
+{
+    if (!GetBundleDataDirPaths(bundleName, appIndex, userId, dataDirPaths)) {
+        return false;
+    }
+    std::string bundleNameDir = bundleName;
+    if (appIndex > 0) {
+        bundleNameDir = BundleCloneCommonHelper::GetCloneDataDir(bundleName, appIndex);
+    }
+    std::string shaderCachePath = ServiceConstants::SYSTEM_OPTIMIZE_PATH + bundleNameDir +
+        ServiceConstants::SHADER_CACHE_SUBDIR;
+    size_t shaderCachePos = shaderCachePath.find("%");
+    if (shaderCachePos != std::string::npos) {
+        shaderCachePath.replace(shaderCachePos, 1, std::to_string(userId));
+    }
+    dataDirPaths.push_back(shaderCachePath);
+    dataDirPaths.push_back(std::string("/data/app/el1/") + std::to_string(userId) +
+        "/aot_compiler/ark_profile/" + bundleNameDir);
+    dataDirPaths.push_back(std::string("/data/service/el2/") + std::to_string(userId) +
+        "/hmdfs/non_account/data/" + bundleNameDir);
+    dataDirPaths.push_back(std::string("/data/service/el1/") + std::to_string(userId) +
+        "/print_service/data/" + bundleNameDir);
+    dataDirPaths.push_back(std::string(ServiceConstants::BUNDLE_ASAN_LOG_DIR) +
+        ServiceConstants::PATH_SEPARATOR + std::to_string(userId) + ServiceConstants::PATH_SEPARATOR +
+        bundleNameDir + ServiceConstants::PATH_SEPARATOR + "log");
+    LOG_NOFUNC_D(BMS_TAG_INSTALLD, "GetBundleUserDataPaths: collected %{public}zu user data paths",
         dataDirPaths.size());
     return true;
 }
@@ -6883,6 +7175,709 @@ std::string InstalldOperator::GetAbcRealPath(const std::string &bundleName, int3
         .append(ServiceConstants::PATH_SEPARATOR).append(std::to_string(userId)).append(baseType)
         .append(bundleName).append(ServiceConstants::PATH_SEPARATOR).append(suffix);
     return filePath;
+}
+
+// pin the musl so_dedup.h result contract at compile time: this TU consumes
+// the raw uint32_t resultCode over IPC without linking musl
+static_assert(SO_DEDUP_LINKED == 0, "musl so_dedup result contract drifted");
+static_assert(SO_DEDUP_NO_MATCH == 1, "musl so_dedup result contract drifted");
+static_assert(SO_DEDUP_ALREADY_LINKED == 2, "musl so_dedup result contract drifted");
+static_assert(SO_DEDUP_CONFIG_UNAVAILABLE == 3, "musl so_dedup result contract drifted");
+static_assert(SO_DEDUP_VERSION_MISMATCH == 4, "musl so_dedup result contract drifted");
+static_assert(SO_DEDUP_ERROR == UINT32_MAX, "musl so_dedup result contract drifted");
+
+// The rotate backup slot token: the pid plus a monotonic nanosecond reading
+// cannot be predicted by a HAP packed before the install (a zip-carried entry
+// cannot occupy the slot by name), and the process-local sequence keeps two
+// rapid calls from sharing a token
+static std::string BuildDedupBackupToken()
+{
+    static std::atomic<uint64_t> sequence = 1;
+    struct timespec ts = {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t nanoseconds = static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL +
+        static_cast<uint64_t>(ts.tv_nsec);
+    return std::to_string(getpid()) + "-" + std::to_string(nanoseconds) + "-" +
+        std::to_string(sequence.fetch_add(1));
+}
+
+ErrCode InstalldOperator::LinkDedupedSo(const std::string &libraryPath, const std::string &sha256,
+    uint32_t &resultCode)
+{
+    // a fully deduped package extracts no so entries: create the parent dir on demand
+    std::string parentDir = GetPathDir(libraryPath);
+    if (!IsExistDir(parentDir) && !MkRecursiveDir(parentDir, true)) {
+        LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo create parent dir %{private}s failed", parentDir.c_str());
+        return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+    }
+    // musl requires a free link position: a stale placeholder is rotated to
+    // <position> + DEDUP_SO_BACKUP_SUFFIX + "." + an unpredictable token,
+    // restored on an abnormal code and deleted on success. The token makes
+    // the slot name unguessable for a HAP packed before the install (a
+    // zip-carried entry cannot occupy it) and makes a leftover backup of an
+    // interrupted attempt an inert orphan the next attempt cannot recognize:
+    // the position links fresh and the orphan waits for the directory-level
+    // cleanup, so nothing is adopted, clobbered or assumed
+    std::string backupPath = libraryPath + ServiceConstants::DEDUP_SO_BACKUP_SUFFIX + "." +
+        BuildDedupBackupToken();
+    bool hasPositionBackup = false;
+    struct stat linkStat = {};
+    if (lstat(libraryPath.c_str(), &linkStat) == 0) {
+        if (S_ISDIR(linkStat.st_mode)) {
+            LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo path %{private}s is occupied by a directory",
+                libraryPath.c_str());
+            return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+        }
+        // the backup slot appends the suffix and token to the position path:
+        // a slot at or over PATH_MAX can never be created (the kernel bound
+        // includes the terminator), and the rotate below would only fail with
+        // an opaque ENAMETOOLONG, so reject here with the cause in the log
+        if (backupPath.size() >= PATH_MAX) {
+            LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo backup slot for %{private}s exceeds PATH_MAX, size: %{public}zu",
+                libraryPath.c_str(), backupPath.size());
+            return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+        }
+        if (rename(libraryPath.c_str(), backupPath.c_str()) != 0) {
+            LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo rotate stale placeholder %{private}s failed, errno: %{public}d",
+                libraryPath.c_str(), errno);
+            return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+        }
+        hasPositionBackup = true;
+    } else if (errno != ENOENT) {
+        LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo lstat %{private}s failed, errno: %{public}d",
+            libraryPath.c_str(), errno);
+        return ERR_APPEXECFWK_INSTALLD_DEDUP_SO_LINK_FAILED;
+    }
+    resultCode = ::OH_LinkDedupedSo(libraryPath.c_str(), sha256.c_str());
+    if (resultCode == SO_DEDUP_ERROR) {
+        // only the error state carries a meaningful errno, never print it on success
+        LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo path: %{private}s, ret: %{public}u, errno: %{public}d",
+            libraryPath.c_str(), resultCode, errno);
+    } else {
+        LOG_D(BMS_TAG_INSTALLD, "LinkDedupedSo path: %{private}s, ret: %{public}u",
+            libraryPath.c_str(), resultCode);
+    }
+    if (resultCode == SO_DEDUP_LINKED || resultCode == SO_DEDUP_ALREADY_LINKED) {
+        if (hasPositionBackup && unlink(backupPath.c_str()) != 0 && errno != ENOENT) {
+            // best effort: a leftover backup is an inert orphan for the directory-level cleanup
+            LOG_W(BMS_TAG_INSTALLD, "LinkDedupedSo unlink backup %{private}s failed, errno: %{public}d",
+                backupPath.c_str(), errno);
+        }
+    } else if (hasPositionBackup) {
+        if (rename(backupPath.c_str(), libraryPath.c_str()) != 0) {
+            // fail-closed through the mapped code; the backup stays as an inert
+            // orphan for the directory-level cleanup
+            LOG_E(BMS_TAG_INSTALLD, "LinkDedupedSo restore backup %{private}s failed, errno: %{public}d",
+                backupPath.c_str(), errno);
+        }
+    }
+    return ERR_OK;
+}
+
+bool InstalldOperator::IsValidDedupSoPath(const std::string &bundleName, const std::string &libraryPath)
+{
+    if (!IsValidBundleName(bundleName)) {
+        return false;
+    }
+    std::string bundlePrefix = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR;
+    // the +new- staging rotate dir of the same bundle is an accepted domain
+    std::string stagingPrefix = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::BUNDLE_NEW_CODE_DIR + bundleName + ServiceConstants::PATH_SEPARATOR;
+    bool inBundleDir = BundleUtil::StartWith(libraryPath, bundlePrefix);
+    bool inStagingDir = BundleUtil::StartWith(libraryPath, stagingPrefix);
+    if (!inBundleDir && !inStagingDir) {
+        return false;
+    }
+    std::string relativePath =
+        libraryPath.substr(inBundleDir ? bundlePrefix.length() : stagingPrefix.length());
+    if (!IsFileNameValid(relativePath)) {
+        return false;
+    }
+    // the domain root must exist; the so dir may be absent (created on demand)
+    struct stat s;
+    // lstat must judge the domain root WITHOUT the trailing separator: with it a
+    // bundleName-level symlink placeholder would pass the S_ISDIR gate through its target
+    std::string domainRoot = OHOS::ExcludeTrailingPathDelimiter(
+        inBundleDir ? bundlePrefix : stagingPrefix);
+    if (lstat(domainRoot.c_str(), &s) != 0 || !S_ISDIR(s.st_mode)) {
+        return false;
+    }
+    return true;
+}
+
+bool InstalldOperator::IsValidDedupSoSha256(const std::string &sha256)
+{
+    static std::regex sha256Pattern("^[0-9a-fA-F]{64}$");
+    return std::regex_match(sha256, sha256Pattern);
+}
+
+// ===== Reconcile cache (per-user <rootDir>/<userId>/<effectiveBundleName>.cache) =====
+namespace {
+// Binary layout: "BCAC" magic + u32 formatVersion + u32 payloadSize + length
+// prefixed fields (little endian). See design.md ADR-5 / CacheFileLayout.
+// v3 (2026-11-26): entryBundleName removed (always identical to bundleName);
+// v2 (2026-11-26): +u32 bundleType between isSystemApp and the module count;
+// v1/v2 files are rejected by the format version check (strict read, by decision).
+constexpr uint8_t RECONCILE_CACHE_MAGIC[] = {'B', 'C', 'A', 'C'};
+// v13: format 4 appends the userIds set (sorted unique ascending; the empty
+// array for shared-bundle HSPs) after the module list. No format-3 payload
+// exists on any device: the cache feature ships with this change, so the
+// version check stays exact — any other version is a corrupt record.
+constexpr uint32_t RECONCILE_CACHE_FORMAT_VERSION = 4;
+constexpr uint32_t RECONCILE_CACHE_HEADER_SIZE = sizeof(RECONCILE_CACHE_MAGIC) + sizeof(uint32_t) * 2;
+constexpr uint32_t MAX_RECONCILE_CACHE_STRING_BYTES = 64 * 1024;
+constexpr uint32_t MAX_RECONCILE_CACHE_MODULE_COUNT = 1024;
+constexpr uint32_t MAX_RECONCILE_CACHE_USER_COUNT = 1024;
+// Defensive upper bound of a whole cache file (normal record is about 1KB);
+// a larger file is treated as corrupt data, never parsed.
+constexpr uint32_t MAX_RECONCILE_CACHE_FILE_BYTES = 1024 * 1024;
+constexpr mode_t RECONCILE_CACHE_DIR_MODE = 0700;
+constexpr mode_t RECONCILE_CACHE_FILE_MODE = 0600;
+// v11: single shared copy per bundle — the public sub-directory under the
+// root replaces the per-user <userId> sub-directory.
+constexpr char RECONCILE_CACHE_PUBLIC_DIR[] = "public";
+// Striped record-lifecycle locks: the same bundleName always maps to the
+// same stripe (deterministic in-process hash), so the fixed-tmp-name
+// write-then-rename and the two-stage remove of one record stay strictly
+// serialized (R3 review CC-001: a peer writer's O_TRUNC used to truncate an
+// in-flight tmp; a remove could resurrect a just-unlinked record). Different
+// bundles hash to different stripes and proceed concurrently — the batch
+// windows (first-boot preinstall, post-OTA app updates) run installs on a
+// hardware-concurrency-wide pool, so one process-wide mutex would serialize
+// every install's cache write behind the previous fsync. The mutating
+// entries arrive on IPC worker threads with no caller-side exclusion, and
+// the post-OTA rebuild walk (detached thread) adds one more writer inside
+// exactly that window. v11: the record file is a single shared copy per
+// bundle under <rootDir>/public (no per-user dimension), so the stripe key
+// is the bundleName alone — same key shape as the record file name; the v10
+// (bundleName, userId) fold was dropped together with the per-user
+// directories. Readers (ParseReconcileCacheFile) stay lock free: rename
+// replaces the target atomically and an fd opened before an unlink keeps
+// reading the complete old record, so a reader only ever sees a complete
+// old or new record.
+constexpr size_t RECONCILE_CACHE_LOCK_COUNT = 16;
+std::mutex g_reconcileCacheLocks[RECONCILE_CACHE_LOCK_COUNT];
+
+size_t GetReconcileCacheLockIndex(const std::string &bundleName)
+{
+    return std::hash<std::string>{}(bundleName) % RECONCILE_CACHE_LOCK_COUNT;
+}
+
+// Create the directory via c_utils ForceCreateDirectory (recursive; missing
+// intermediate levels get the c_utils default mode) and re-assert the 0700
+// bits on the target level. The stat check stays: ForceCreateDirectory
+// reports success for an existing non-directory placeholder. ChangeModeFile
+// works on directories too (chmod does not distinguish inode types).
+ErrCode EnsureCacheDirLevel(const std::string &dir)
+{
+    if (!OHOS::ForceCreateDirectory(dir)) {
+        LOG_E(BMS_TAG_INSTALLD, "create cache dir failed");
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    struct stat st = {};
+    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        LOG_E(BMS_TAG_INSTALLD, "cache path is not a directory");
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    if (!OHOS::ChangeModeFile(dir, RECONCILE_CACHE_DIR_MODE)) {
+        LOG_E(BMS_TAG_INSTALLD, "chmod cache dir failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    return ERR_OK;
+}
+}  // namespace
+
+std::string InstalldOperator::GetReconcileCacheDir(const std::string &rootDir)
+{
+    // v11: single shared public sub-directory — no per-user dimension.
+    return rootDir + ServiceConstants::PATH_SEPARATOR + RECONCILE_CACHE_PUBLIC_DIR;
+}
+
+std::string InstalldOperator::GetReconcileCacheFilePath(const std::string &bundleName,
+    const std::string &rootDir)
+{
+    return GetReconcileCacheDir(rootDir) + ServiceConstants::PATH_SEPARATOR + bundleName +
+        ServiceConstants::RECONCILE_CACHE_FILE_SUFFIX;
+}
+
+ErrCode InstalldOperator::EnsureCacheDir(const std::string &rootDir)
+{
+    if (rootDir.empty()) {
+        LOG_E(BMS_TAG_INSTALLD, "cache root dir is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    ErrCode ret = EnsureCacheDirLevel(rootDir);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    return EnsureCacheDirLevel(GetReconcileCacheDir(rootDir));
+}
+
+ErrCode InstalldOperator::WriteReconcileCache(const ReconcileCacheParam &param, const std::string &rootDir)
+{
+    // Effective bundle name is accepted here: clone/dual-mode prefixed names
+    // pass IsValidBundleName, raw names keep the whitelist charset (no "/"/"..").
+    if (!IsValidBundleName(param.bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            param.bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    // Hold the record's stripe lock from the first on-disk effect (mkdir):
+    // the EnsureCacheDir -> write tmp -> fsync -> rename sequence must be
+    // atomic against RemoveReconcileCacheFiles on the same bundleName — a
+    // remove landing inside the sequence could otherwise resurrect a
+    // just-removed record (CC-001). Other bundles hash to other stripes and
+    // never wait on this one.
+    // v13: the encode runs before the lock and before the first on-disk
+    // effect — it is a pure transform, and an invalid derived record (e.g. a
+    // negative user id) is refused with zero disk effects.
+    std::vector<uint8_t> payload;
+    if (!EncodeReconcileCacheRecord(param, payload)) {
+        LOG_E(BMS_TAG_INSTALLD, "encode reconcile cache record failed, bundleName: %{public}s",
+            param.bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    std::lock_guard<std::mutex> lock(
+        g_reconcileCacheLocks[GetReconcileCacheLockIndex(param.bundleName)]);
+    ErrCode ret = EnsureCacheDir(rootDir);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    return WriteFileAtomically(GetReconcileCacheFilePath(param.bundleName, rootDir), payload);
+}
+
+ErrCode InstalldOperator::BatchWriteReconcileCache(const std::vector<ReconcileCacheParam> &params,
+    int32_t &failedCount, const std::string &rootDir)
+{
+    failedCount = 0;
+    if (params.empty()) {
+        // An empty list is a legal no-op (ERR_OK, zero failures).
+        return ERR_OK;
+    }
+    // v15 batch create: fan the records out onto the FFRT pool — the same
+    // pattern as ExtractFiles (per-entry submit_h + wait drain). Each task
+    // runs the unchanged single-record path (encode, stripe lock, atomic
+    // replace), so a concurrent single write/removal of the same bundleName
+    // stays mutually exclusive (CC-001 — the striped locks are
+    // process-globals) while different bundles proceed in parallel. param is
+    // captured by value (ExtractFiles precedent): the loop iterator is dead
+    // by the time the task runs.
+    std::atomic<int32_t> failed(0);
+    std::vector<ffrt::dependence> handles;
+    // Capacity is reserved before the first submit so push_back never
+    // reallocates and the loop body is non-throwing: a bad_alloc between
+    // submit_h and push_back would unwind this frame while the task is
+    // already running — task handles only drop their reference on
+    // destruction (only ffrt::wait joins), so the worker's ++failed would
+    // hit the dead stack atomic (UB). A failed reserve throws before any
+    // task exists, so nothing dangles.
+    handles.reserve(params.size());
+    for (const auto &param : params) {
+        ffrt::task_handle handle = ffrt::submit_h(
+            [param, &failed, rootDir]() {
+                if (WriteReconcileCache(param, rootDir) != ERR_OK) {
+                    ++failed;
+                }
+            }, {}, {});
+        handles.push_back(std::move(handle));
+    }
+    ffrt::wait(handles);
+    failedCount = failed.load();
+    // Best-effort (INV-3): the batch completed; per-record failures are
+    // carried by failedCount, never by the return code.
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::RemoveReconcileCacheFiles(const std::string &bundleName, const std::string &rootDir)
+{
+    if (!IsValidBundleName(bundleName) || rootDir.empty()) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    // The record's stripe lock, same one a writer of this bundleName holds:
+    // a writer renaming between the two removes below would resurrect the
+    // just-removed record (CC-001).
+    std::lock_guard<std::mutex> lock(
+        g_reconcileCacheLocks[GetReconcileCacheLockIndex(bundleName)]);
+    // Idempotent remove: a missing record is a success (AC-3.1 no-record case).
+    // DeleteDir tolerates ENOENT the same way the previous direct unlinks did.
+    const std::string cachePath = GetReconcileCacheFilePath(bundleName, rootDir);
+    if (!DeleteDir(cachePath)) {
+        LOG_E(BMS_TAG_INSTALLD, "remove cache file failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    const std::string tmpPath = cachePath + ServiceConstants::RECONCILE_CACHE_TMP_SUFFIX;
+    if (!DeleteDir(tmpPath)) {
+        LOG_E(BMS_TAG_INSTALLD, "remove cache tmp file failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::ParseReconcileCacheFile(const std::string &bundleName,
+    ReconcileCacheParam &param, const std::string &rootDir)
+{
+    if (!IsValidBundleName(bundleName) || rootDir.empty()) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid params, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string cachePath = GetReconcileCacheFilePath(bundleName, rootDir);
+    struct stat st = {};
+    if (stat(cachePath.c_str(), &st) != 0) {
+        if (errno == ENOENT) {
+            // v12: the no-record state carries its own code, so callers tell a
+            // missing file from a failure without the retired isExist
+            // out-param.
+            LOG_I(BMS_TAG_INSTALLD, "reconcile cache file not exist, bundleName: %{public}s",
+                bundleName.c_str());
+            return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST;
+        }
+        LOG_E(BMS_TAG_INSTALLD, "stat cache file failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        static_cast<uint64_t>(st.st_size) > MAX_RECONCILE_CACHE_FILE_BYTES) {
+        LOG_E(BMS_TAG_INSTALLD, "cache file is not a regular file or size abnormal, size: %{public}lld",
+            static_cast<long long>(st.st_size));
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED;
+    }
+    int fd = open(cachePath.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ENOENT) {
+            // The record was removed between the stat above and this open: for
+            // the lock-free reader a concurrent remove turns the record into
+            // the normal no-record state (v12), not an IO failure.
+            LOG_I(BMS_TAG_INSTALLD, "reconcile cache file removed before open, bundleName: %{public}s",
+                bundleName.c_str());
+            return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_NOT_EXIST;
+        }
+        LOG_E(BMS_TAG_INSTALLD, "open cache file failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
+    auto size = static_cast<size_t>(st.st_size);
+    std::vector<uint8_t> buffer(size);
+    size_t totalRead = 0;
+    while (totalRead < size) {
+        ssize_t readSize = read(fd, buffer.data() + totalRead, size - totalRead);
+        if (readSize < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (readSize == 0) {
+            break;
+        }
+        totalRead += static_cast<size_t>(readSize);
+    }
+    fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+    if (totalRead != size) {
+        LOG_E(BMS_TAG_INSTALLD, "read cache file incomplete, expect: %{public}zu, actual: %{public}zu",
+            size, totalRead);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    if (!DecodeReconcileCacheRecord(buffer, param)) {
+        LOG_E(BMS_TAG_INSTALLD, "decode reconcile cache record failed, bundleName: %{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_PARSE_FAILED;
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::QueryAllReconcileCacheFiles(std::vector<ReconcileCacheParam> &params,
+    const std::string &rootDir)
+{
+    // v13 batch query: walk the public directory and parse every finished
+    // record. Installd-only surface (no BMS relay): the caller is the
+    // foundation process (gate at the host impl layer).
+    params.clear();
+    if (rootDir.empty()) {
+        LOG_E(BMS_TAG_INSTALLD, "cache root dir is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string cacheDir = GetReconcileCacheDir(rootDir);
+    DIR *dir = opendir(cacheDir.c_str());
+    if (dir == nullptr) {
+        if (errno == ENOENT) {
+            // No records yet: nothing was ever written (or the directory was
+            // wiped) — the normal empty state, an empty list.
+            return ERR_OK;
+        }
+        LOG_E(BMS_TAG_INSTALLD, "opendir cache dir failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    const std::string suffix = ServiceConstants::RECONCILE_CACHE_FILE_SUFFIX;
+    std::vector<ReconcileCacheParam> records;
+    while (true) {
+        struct dirent *entry = readdir(dir);
+        if (entry == nullptr) {
+            break;
+        }
+        const std::string name = entry->d_name;
+        // Only finished records: the fixed tmp path ("<name>.cache.tmp")
+        // never ends with the record suffix, and dot entries are skipped.
+        if (name.size() <= suffix.size() ||
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+            continue;
+        }
+        const std::string bundleName = name.substr(0, name.size() - suffix.size());
+        if (!IsValidBundleName(bundleName)) {
+            LOG_W(BMS_TAG_INSTALLD, "skip cache entry with invalid bundle name: %{public}s",
+                name.c_str());
+            continue;
+        }
+        // Cheap skip of non-regular entries when the filesystem fills d_type;
+        // the stat below covers the DT_UNKNOWN case.
+        if (entry->d_type != DT_UNKNOWN && entry->d_type != DT_REG) {
+            continue;
+        }
+        struct stat st = {};
+        const std::string entryPath = cacheDir + ServiceConstants::PATH_SEPARATOR + name;
+        if (stat(entryPath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            LOG_W(BMS_TAG_INSTALLD, "skip non-regular cache entry: %{public}s", name.c_str());
+            continue;
+        }
+        // Per-file failures are skipped, never failing the whole walk: a
+        // raced removal surfaces as NOT_EXIST, a corrupt record as
+        // PARSE_FAILED — the remaining records stay usable. Readers are lock
+        // free (the atomic rename/unlink contract), so the walk can run
+        // against concurrent writers and removers.
+        ReconcileCacheParam param;
+        if (ParseReconcileCacheFile(bundleName, param, rootDir) != ERR_OK) {
+            LOG_W(BMS_TAG_INSTALLD, "skip unparsable cache entry: %{public}s", name.c_str());
+            continue;
+        }
+        records.push_back(std::move(param));
+    }
+    closedir(dir);
+    // Deterministic observable order: directory iteration order is
+    // filesystem-defined, the contract is ascending bundleName.
+    std::sort(records.begin(), records.end(),
+        [](const ReconcileCacheParam &lhs, const ReconcileCacheParam &rhs) {
+            return lhs.bundleName < rhs.bundleName;
+        });
+    params = std::move(records);
+    return ERR_OK;
+}
+
+ErrCode InstalldOperator::WriteFileAtomically(const std::string &targetPath, const std::vector<uint8_t> &payload)
+{
+    const std::string tmpPath = targetPath + ServiceConstants::RECONCILE_CACHE_TMP_SUFFIX;
+    // O_TRUNC: a crash-residue tmp file is cleared right here, no directory
+    // scan needed. O_NOFOLLOW: refuse a pre-created symlink at the tmp path.
+    int fd = open(tmpPath.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW,
+        RECONCILE_CACHE_FILE_MODE);
+    if (fd < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "open tmp cache file failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
+    size_t written = 0;
+    while (written < payload.size()) {
+        ssize_t writeSize = write(fd, payload.data() + written, payload.size() - written);
+        if (writeSize < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            LOG_E(BMS_TAG_INSTALLD, "write tmp cache file failed, errno: %{public}d", errno);
+            fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+            unlink(tmpPath.c_str());
+            return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+        }
+        written += static_cast<size_t>(writeSize);
+    }
+    if (fsync(fd) != 0) {
+        LOG_E(BMS_TAG_INSTALLD, "fsync tmp cache file failed, errno: %{public}d", errno);
+        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+        unlink(tmpPath.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    if (fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG) != 0) {
+        LOG_E(BMS_TAG_INSTALLD, "close tmp cache file failed, errno: %{public}d", errno);
+        unlink(tmpPath.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    // The rename is the atomic replace point: before it the target keeps its
+    // old complete content, after it the new complete content (INV-2).
+    if (rename(tmpPath.c_str(), targetPath.c_str()) != 0) {
+        LOG_E(BMS_TAG_INSTALLD, "rename tmp cache file failed, errno: %{public}d", errno);
+        unlink(tmpPath.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RECONCILE_CACHE_RW_FAILED;
+    }
+    // Persist the rename itself (best effort).
+    int dirFd = open(GetPathDir(targetPath).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirFd >= 0) {
+        fsync(dirFd);
+        close(dirFd);
+    }
+    return ERR_OK;
+}
+
+void InstalldOperator::AppendU32(std::vector<uint8_t> &buffer, uint32_t value)
+{
+    for (uint32_t i = 0; i < sizeof(uint32_t); ++i) {
+        buffer.push_back(static_cast<uint8_t>((value >> (i * 8)) & 0xFF));
+    }
+}
+
+bool InstalldOperator::AppendStringField(std::vector<uint8_t> &buffer, const std::string &value)
+{
+    if (value.size() > MAX_RECONCILE_CACHE_STRING_BYTES) {
+        return false;
+    }
+    AppendU32(buffer, static_cast<uint32_t>(value.size()));
+    buffer.insert(buffer.end(), value.begin(), value.end());
+    return true;
+}
+
+bool InstalldOperator::ReadU32(const uint8_t *&cursor, const uint8_t *end, uint32_t &value)
+{
+    if (cursor == nullptr || end == nullptr || static_cast<size_t>(end - cursor) < sizeof(uint32_t)) {
+        return false;
+    }
+    value = 0;
+    for (uint32_t i = 0; i < sizeof(uint32_t); ++i) {
+        value |= static_cast<uint32_t>(cursor[i]) << (i * 8);
+    }
+    cursor += sizeof(uint32_t);
+    return true;
+}
+
+bool InstalldOperator::ReadStringField(const uint8_t *&cursor, const uint8_t *end, std::string &value)
+{
+    uint32_t length = 0;
+    if (!ReadU32(cursor, end, length) || length > MAX_RECONCILE_CACHE_STRING_BYTES ||
+        static_cast<uint32_t>(end - cursor) < length) {
+        return false;
+    }
+    value.assign(reinterpret_cast<const char *>(cursor), length);
+    cursor += length;
+    return true;
+}
+
+bool InstalldOperator::EncodeReconcileCacheRecord(const ReconcileCacheParam &param,
+    std::vector<uint8_t> &payload)
+{
+    payload.clear();
+    if (param.modules.size() > MAX_RECONCILE_CACHE_MODULE_COUNT) {
+        return false;
+    }
+    std::vector<uint8_t> fields;
+    if (!AppendStringField(fields, param.bundleName) ||
+        !AppendStringField(fields, param.entryModuleName) ||
+        !AppendStringField(fields, param.entryAbilityName)) {
+        return false;
+    }
+    AppendU32(fields, param.versionCode);
+    fields.push_back(param.entryVisible ? 1 : 0);
+    fields.push_back(param.isSystemApp ? 1 : 0);
+    AppendU32(fields, static_cast<uint32_t>(param.bundleType));
+    AppendU32(fields, static_cast<uint32_t>(param.modules.size()));
+    for (const auto &module : param.modules) {
+        if (!AppendStringField(fields, module.moduleName) ||
+            !AppendStringField(fields, module.hapPath)) {
+            return false;
+        }
+    }
+    // v13: the user set rides after the module list. Non-negative userIds
+    // only — a negative value is an invalid derived record, refused here
+    // instead of persisting garbage.
+    if (param.userIds.size() > MAX_RECONCILE_CACHE_USER_COUNT) {
+        return false;
+    }
+    AppendU32(fields, static_cast<uint32_t>(param.userIds.size()));
+    for (int32_t userId : param.userIds) {
+        if (userId < 0) {
+            return false;
+        }
+        AppendU32(fields, static_cast<uint32_t>(userId));
+    }
+    if (fields.size() > MAX_RECONCILE_CACHE_FILE_BYTES) {
+        return false;
+    }
+    payload.reserve(RECONCILE_CACHE_HEADER_SIZE + fields.size());
+    payload.insert(payload.end(), RECONCILE_CACHE_MAGIC,
+        RECONCILE_CACHE_MAGIC + sizeof(RECONCILE_CACHE_MAGIC));
+    AppendU32(payload, RECONCILE_CACHE_FORMAT_VERSION);
+    AppendU32(payload, static_cast<uint32_t>(fields.size()));
+    payload.insert(payload.end(), fields.begin(), fields.end());
+    return true;
+}
+
+bool InstalldOperator::DecodeReconcileCacheRecord(const std::vector<uint8_t> &payload,
+    ReconcileCacheParam &param)
+{
+    if (payload.size() < RECONCILE_CACHE_HEADER_SIZE ||
+        memcmp(payload.data(), RECONCILE_CACHE_MAGIC, sizeof(RECONCILE_CACHE_MAGIC)) != 0) {
+        return false;
+    }
+    const uint8_t *cursor = payload.data() + sizeof(RECONCILE_CACHE_MAGIC);
+    const uint8_t *end = payload.data() + payload.size();
+    uint32_t formatVersion = 0;
+    uint32_t payloadSize = 0;
+    if (!ReadU32(cursor, end, formatVersion) || !ReadU32(cursor, end, payloadSize) ||
+        formatVersion != RECONCILE_CACHE_FORMAT_VERSION ||
+        payloadSize != static_cast<uint32_t>(end - cursor)) {
+        return false;
+    }
+    if (!ReadStringField(cursor, end, param.bundleName) ||
+        !ReadStringField(cursor, end, param.entryModuleName) ||
+        !ReadStringField(cursor, end, param.entryAbilityName)) {
+        return false;
+    }
+    uint32_t versionCode = 0;
+    if (!ReadU32(cursor, end, versionCode)) {
+        return false;
+    }
+    param.versionCode = versionCode;
+    if (cursor >= end) {
+        return false;
+    }
+    param.entryVisible = (*cursor != 0);
+    ++cursor;
+    if (cursor >= end) {
+        return false;
+    }
+    param.isSystemApp = (*cursor != 0);
+    ++cursor;
+    uint32_t bundleType = 0;
+    if (!ReadU32(cursor, end, bundleType)) {
+        return false;
+    }
+    param.bundleType = static_cast<int32_t>(bundleType);
+    uint32_t moduleCount = 0;
+    if (!ReadU32(cursor, end, moduleCount) || moduleCount > MAX_RECONCILE_CACHE_MODULE_COUNT) {
+        return false;
+    }
+    param.modules.resize(moduleCount);
+    for (uint32_t i = 0; i < moduleCount; ++i) {
+        if (!ReadStringField(cursor, end, param.modules[i].moduleName) ||
+            !ReadStringField(cursor, end, param.modules[i].hapPath)) {
+            return false;
+        }
+    }
+    // v13: the user set rides after the module list (empty array = no user
+    // dimension). Values beyond int32 are corrupt records, not user ids.
+    uint32_t userIdCount = 0;
+    if (!ReadU32(cursor, end, userIdCount) || userIdCount > MAX_RECONCILE_CACHE_USER_COUNT) {
+        return false;
+    }
+    param.userIds.resize(userIdCount);
+    for (uint32_t i = 0; i < userIdCount; ++i) {
+        uint32_t userId = 0;
+        if (!ReadU32(cursor, end, userId)) {
+            return false;
+        }
+        if (userId > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+            return false;
+        }
+        param.userIds[i] = static_cast<int32_t>(userId);
+    }
+    return cursor == end;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

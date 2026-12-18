@@ -124,11 +124,15 @@ public:
         BundleDirScene scene, int64_t &statSize, int64_t timeoutMs = -1);
     /**
      * @brief Get bundle inode count for UID.
-     * @param uid The user ID of the application).
+     * @param uid The uid of the application.
      * @param inodeCount Output parameter for inode count.
-     * @return Returns ERR_OK if successfully; returns false otherwise.
+     * @param bundleName The bundle name for the scan routing.
+     * @param userId The user Id for the scan routing.
+     * @param appIndex The app index for the scan routing.
+     * @return Returns ERR_OK if successfully; on scan failure returns the error.
      */
-    ErrCode GetBundleInodeCount(int32_t uid, uint64_t &inodeCount);
+    ErrCode GetBundleInodeCount(int32_t uid, uint64_t &inodeCount,
+        const std::string &bundleName = "", const int32_t userId = -1, const int32_t appIndex = 0);
 
     /**
      * @brief Clean all files in a bundle data directory.
@@ -155,13 +159,15 @@ public:
     ErrCode GetBundleStats(const std::string &bundleName, const int32_t userId,
         std::vector<int64_t> &bundleStats, const std::unordered_set<int32_t> &uids,
         const int32_t appIndex = 0, const uint32_t statFlag = 0,
-        const std::vector<std::string> &moduleNameList = {});
+        const std::vector<std::string> &moduleNameList = {},
+        int64_t *inodeCount = nullptr);
 
     ErrCode BatchGetBundleStats(const std::vector<std::string> &bundleNames,
         const std::unordered_map<std::string, std::unordered_set<int32_t>> &uidMap,
-        std::vector<BundleStorageStats> &bundleStats);
+        std::vector<BundleStorageStats> &bundleStats, const int32_t userId = -1);
 
-    ErrCode GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids);
+    ErrCode GetAllBundleStats(std::vector<int64_t> &bundleStats, const std::vector<int32_t> &uids,
+        const std::vector<std::string> &bundleNames = {}, const int32_t userId = -1);
 
     ErrCode MigrateData(const std::vector<std::string> &sourcePaths, const std::string &destinationPath);
 
@@ -542,6 +548,76 @@ public:
      * @return Returns ERR_OK when every step succeeded.
      */
     ErrCode MigrateBundleDirsOwner(const CreateDirParam &createDirParam);
+
+    /**
+     * @brief Link a deduplicated so into the bundle code dir through installd.
+     * @param bundleName Indicates the bundle the link is created for.
+     * @param libraryPath Indicates the link position inside the bundle code dir.
+     * @param sha256 Indicates the SHA-256 of the original so removed at build time.
+     * @param resultCode Indicates the musl result code (the SO_DEDUP_RESULT_* contract
+     *        of bundle_dedup_so_helper.h; 4 means a fallback symlink already exists,
+     *        the caller fails closed and rolls back).
+     * @return Returns ERR_OK when the musl result code was obtained; error otherwise.
+     */
+    ErrCode LinkDedupedSo(const std::string &bundleName, const std::string &libraryPath,
+        const std::string &sha256, uint32_t &resultCode);
+
+    /**
+     * @brief Create the shared reconcile cache file for one bundle in the
+     *        installd process (install/update path, atomic replace).
+     * @param param Indicates the bundle-level cache record.
+     * @return Returns ERR_OK on success; returns error code otherwise.
+     */
+    ErrCode CreateReconcileCache(const ReconcileCacheParam &param);
+
+    /**
+     * @brief Remove the reconcile cache file of one bundle from the public
+     *        directory in the installd process (uninstall path, idempotent).
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @return Returns ERR_OK on success; returns error code otherwise.
+     */
+    ErrCode RemoveReconcileCache(const std::string &bundleName);
+
+    /**
+     * @brief Parse the reconcile cache record of one bundle from the public
+     *        directory in the installd process.
+     * @param bundleName Indicates the effective bundle name (file name stem).
+     * @param isExist Output: false when no cache file exists for the bundle.
+     * @param param Output: the parsed bundle-level record (valid when isExist=true).
+     * @return Returns ERR_OK on success (including the no-record case); returns
+     *         error code for param error or IO failure.
+     */
+    ErrCode ParseReconcileCache(const std::string &bundleName,
+        ReconcileCacheParam &param);
+
+    /**
+     * @brief Parse every reconcile cache record under the public directory
+     *        in the installd process (v13 batch query) — installd-only
+     *        surface, no BMS relay: the caller runs in the foundation
+     *        process.
+     * @param params Output: all successfully parsed records, deterministic
+     *        ascending bundleName order (per-file failures are skipped in
+     *        the installd walk; a missing/empty directory yields an empty
+     *        list).
+     * @return Returns ERR_OK when the walk completed; returns error code
+     *         for param error or IO failure.
+     */
+    ErrCode QueryAllReconcileCache(std::vector<ReconcileCacheParam> &params);
+
+    /**
+     * @brief Create the reconcile cache files for the whole settled-device
+     *        record list in one installd transfer (v15 batch create — the
+     *        OTA rebuild path). installd-only surface, no BMS relay: the
+     *        caller runs in the foundation process.
+     * @param params Indicates the bundle-level records to persist (list
+     *        size bounded by the parcel count bound).
+     * @param failedCount Output: how many records failed (per-record
+     *        failures never block the batch — best-effort).
+     * @return Returns ERR_OK when the batch transfer completed; returns
+     *         error code otherwise.
+     */
+    ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
+        int32_t &failedCount);
 
 private:
     sptr<IInstalld> GetInstalldProxy();

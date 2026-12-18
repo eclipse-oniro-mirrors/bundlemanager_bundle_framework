@@ -15,17 +15,23 @@
 
 #include "inner_shared_bundle_installer.h"
 
+#include <set>
+#include <tuple>
+
 #include <algorithm>
 #include <fcntl.h>
 
 #include "aot/aot_handler.h"
 #include "app_provision_info_manager.h"
+#include "bundle_dedup_so_helper.h"
 #include "bundle_mgr_service.h"
 #include "bundle_util.h"
+#include "dual_mode_helper.h"
 #include "installd_client.h"
 #include "ipc/extract_module_files_param.h"
 #include "ipc_skeleton.h"
 #include "patch_data_mgr.h"
+#include "reconcile_cache_helper.h"
 
 namespace OHOS {
 namespace AppExecFwk {
@@ -49,15 +55,27 @@ InnerSharedBundleInstaller::~InnerSharedBundleInstaller()
     BundleUtil::DeleteTempDirs(toDeleteTempHspPath_);
 }
 
+ErrCode InnerSharedBundleInstaller::PrepareFiles(int64_t &totalSize, bool isPreInstallApp, bool checkTotalSize)
+{
+    inputPaths_.clear();
+    const auto mode = isPreInstallApp ? PackageCheckMode::PREINSTALL : PackageCheckMode::INSTALL;
+    ErrCode result = BundleUtil::CheckFilePath({sharedBundlePath_}, inputPaths_, checkTotalSize, mode);
+    CHECK_RESULT(result, "hsp files check failed %{public}d");
+    return checkTotalSize ? BundleUtil::AccumulateInstallPackageSize(inputPaths_, totalSize) : ERR_OK;
+}
+
 ErrCode InnerSharedBundleInstaller::ParseFiles(const InstallCheckParam &checkParam)
 {
     APP_LOGD("parsing shared bundle files, path : %{private}s", sharedBundlePath_.c_str());
-    ErrCode result = ERR_OK;
-
-    // check file paths
+    if (inputPaths_.empty()) {
+        int64_t totalSize = 0;
+        ErrCode result = PrepareFiles(totalSize, checkParam.isPreInstallApp, false);
+        CHECK_RESULT(result, "prepare shared bundle files failed %{public}d");
+    }
+    isLargeInstall_ = checkParam.isLargeInstall;
     std::vector<std::string> inBundlePaths;
-    result = BundleUtil::CheckFilePath({sharedBundlePath_}, inBundlePaths);
-    CHECK_RESULT(result, "hsp files check failed %{public}d");
+    inBundlePaths.swap(inputPaths_);
+    ErrCode result = ERR_OK;
 
     if (!checkParam.isPreInstallApp) {
         // copy the haps to the dir which cannot be accessed from caller
@@ -252,6 +270,10 @@ ErrCode InnerSharedBundleInstaller::Install(const InstallParam &installParam)
     result = CheckWithInstalledInfo();
     isSoFakeDecompression_ = false;
     CHECK_RESULT(result, "CheckWithInstalledInfo failed %{public}d");
+    if (isLargeInstall_ && isBundleExist_) {
+        result = CheckRetainedPcModules();
+        CHECK_RESULT(result, "large shared bundle update requires PC-only modules, err=%{public}d");
+    }
     installStarted_ = true;
     AddAppProvisionInfo(bundleName_, hapVerifyResults_[0].GetProvisionInfo());
     for (auto &item : parsedBundles_) {
@@ -314,6 +336,13 @@ void InnerSharedBundleInstaller::RollBack()
 
     // rollback database
     if (!isBundleExist_) {
+        // Reconcile cache (v10, ADR-13/R-15): drop the cache the attempt
+        // pre-wrote BEFORE the fresh record's DB delete below
+        // (delete-then-rollback, no rebuild). The batch rollback
+        // (SharedBundleInstaller ScopeGuard) replays this on already-finished
+        // sibling bundles after another bundle in the batch failed; the record
+        // just written by the install must not survive it. Best-effort (INV-3).
+        RemoveCacheForBundle(newBundleInfo_);
         if (!dataMgr->DeleteSharedBundleInfo(bundleName_)) {
             APP_LOGE("rollback new bundle failed : %{public}s", bundleName_.c_str());
         }
@@ -323,6 +352,14 @@ void InnerSharedBundleInstaller::RollBack()
         return;
     }
 
+    // Reconcile cache (v12, R-15): update-failure rollback — restore the
+    // record from the pre-update info BEFORE the DB restore below brings
+    // the old record back (INV-8: the cache-side action precedes the
+    // DB-side action; the atomic same-name replace is the rollback mirror
+    // of the pre-commit write). A failed restore falls back to removal —
+    // DB-old + cache-missing stays reconcile-repairable; a stale record of
+    // the failed update must not survive. Best-effort (INV-3).
+    ReconcileCacheHelper::RestoreCache(oldBundleInfo_);
     if (!dataMgr->UpdateInnerBundleInfo(oldBundleInfo_)) {
         if (!dataMgr->UpdateInnerBundleInfo(oldBundleInfo_, false)) {
             APP_LOGE("rollback old bundle failed : %{public}s", bundleName_.c_str());
@@ -330,6 +367,21 @@ void InnerSharedBundleInstaller::RollBack()
     }
 
     PatchDataMgr::GetInstance().DeleteInnerPatchInfo(bundleName_);
+}
+
+void InnerSharedBundleInstaller::RemoveCacheForBundle(const InnerBundleInfo &info)
+{
+    // Effective cache bundle name derivation mirrors
+    // ReconcileCacheHelper::BuildParam (persisted clone-app flag wins).
+    const std::string cacheBundleName = info.IsDualModeCloneApp()
+        ? DualModeHelper::GetDualModeBundleName(info.GetBundleName()) : info.GetBundleName();
+    // v11: single shared copy per bundle under the public directory — the
+    // removal carries no user-dimension addressing. Best-effort (INV-3).
+    ErrCode ret = InstalldClient::GetInstance()->RemoveReconcileCache(cacheBundleName);
+    if (ret != ERR_OK) {
+        APP_LOGW("remove reconcile cache failed, errCode=%{public}d, bundleName: %{public}s",
+            ret, cacheBundleName.c_str());
+    }
 }
 
 bool InnerSharedBundleInstaller::CheckDependency(const Dependency &dependency) const
@@ -514,6 +566,10 @@ ErrCode InnerSharedBundleInstaller::ExtractSharedBundles(const std::string &bund
     if (alternateModule) {
         isPreInstalledBundle_ = newInfo.IsPreInstallApp();
     }
+    // The dedup step below reads dedupfiles.json from the hsp package: the
+    // preinstall flow keeps the source file at bundlePath, the normal flow
+    // moves the hsp to realHspPath, so read where it actually lives after the save.
+    std::string installedHspPath = bundlePath;
     if (newInfo.IsPreInstallApp()) {
         if (alternateModule) {
             result = VerifyCodeSignatureForHsp(bundlePath, appIdentifier_, isEnterpriseBundle_,
@@ -529,12 +585,30 @@ ErrCode InnerSharedBundleInstaller::ExtractSharedBundles(const std::string &bund
         result = SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, realHspPath, versionCode);
         CHECK_RESULT(result, "save hsp file failed %{public}d");
         newInfo.SetModuleHapPath(realHspPath);
+        installedHspPath = realHspPath;
     }
-    if (newInfo.IsCompressNativeLibs(moduleName)) {
+    bool isCompressNativeLibs = newInfo.IsCompressNativeLibs(moduleName);
+    if (isCompressNativeLibs) {
         // move so to real path
         result = MoveSoToRealPath(moduleName, versionDir);
         CHECK_RESULT(result, "move so to real path failed %{public}d");
     }
+    // dedup so: link the so files recorded in the HSP dedupfiles.json into
+    // the real so path, still inside the install transaction (the links live
+    // in the version dir the transaction owns; a failure returns through the
+    // existing rollback). The call runs for the uncompressed form and for an
+    // empty native library path (the abi-derivation-failure fallback) too:
+    // the helper fails both closed with 8519951 instead of installing a
+    // shared bundle whose so is missing at runtime. A manifest with no entry
+    // matching the module abi is the trusted zero-match case: the helper only
+    // WARNs and the install continues.
+    std::string realSoPath;
+    if (isCompressNativeLibs && !nativeLibraryPath_.empty()) {
+        realSoPath = versionDir + ServiceConstants::PATH_SEPARATOR + nativeLibraryPath_ +
+            ServiceConstants::PATH_SEPARATOR;
+    }
+    result = DedupSoHelper::ProcessDedupSoFiles(installedHspPath, newInfo, realSoPath, cpuAbi_);
+    CHECK_RESULT(result, "fail to ProcessDedupSoFiles, error is %{public}d");
     newInfo.AddModuleSrcDir(moduleDir);
     newInfo.AddModuleResPath(moduleDir);
     newInfo.UpdateSharedModuleInfo();
@@ -557,6 +631,28 @@ void InnerSharedBundleInstaller::UpdateInnerModuleInfo(const std::string package
     } else {
         APP_LOGW("update path failed %{public}s %{public}d", moduleDir.c_str(), result);
     }
+}
+
+ErrCode InnerSharedBundleInstaller::CheckRetainedPcModules() const
+{
+    std::set<std::tuple<std::string, uint32_t, bool>> incomingModules;
+    for (const auto &item : parsedBundles_) {
+        for (const auto &entry : item.second.GetInnerSharedModuleInfos()) {
+            if (!entry.second.empty()) {
+                const auto &module = entry.second.front();
+                incomingModules.emplace(module.modulePackage, module.versionCode, module.alternateModule);
+            }
+        }
+    }
+    for (const auto &entry : oldBundleInfo_.GetInnerSharedModuleInfos()) {
+        for (const auto &module : entry.second) {
+            if (incomingModules.count({entry.first, module.versionCode, module.alternateModule}) == 0 &&
+                !BundleInstallChecker::IsPcModule(module.deviceTypes)) {
+                return ERR_APPEXECFWK_INSTALL_INVALID_HAP_SIZE;
+            }
+        }
+    }
+    return ERR_OK;
 }
 
 void InnerSharedBundleInstaller::MergeBundleInfos()
@@ -648,6 +744,11 @@ ErrCode InnerSharedBundleInstaller::SaveBundleInfoToStorage()
     }
 
     if (isBundleExist_) {
+        // Reconcile cache (v10, ADR-13/INV-8): write the cache BEFORE the
+        // record-level DB update below. Cross-user type (SHARED): the record
+        // carries the empty user set (v14 — shared HSPs have no user
+        // dimension). Best-effort (INV-3): a write failure only logs.
+        ReconcileCacheHelper::CreateCache(newBundleInfo_);
         if (!dataMgr->UpdateInnerBundleInfo(newBundleInfo_, false)) {
             APP_LOGE("save bundle failed : %{public}s", bundleName_.c_str());
             return ERR_APPEXECFWK_UPDATE_BUNDLE_ERROR;
@@ -655,6 +756,10 @@ ErrCode InnerSharedBundleInstaller::SaveBundleInfoToStorage()
         return ERR_OK;
     }
 
+    // Reconcile cache (v10, ADR-13/INV-8): same pre-DB ordering for the fresh
+    // record insert below (SHARED record: empty user set, v14). Best-effort
+    // (INV-3).
+    ReconcileCacheHelper::CreateCache(newBundleInfo_);
     dataMgr->UpdateBundleInstallState(bundleName_, InstallState::INSTALL_START);
     if (!dataMgr->AddInnerBundleInfo(bundleName_, newBundleInfo_)) {
         dataMgr->UpdateBundleInstallState(bundleName_, InstallState::INSTALL_FAIL);
@@ -1027,6 +1132,12 @@ ErrCode InnerSharedBundleInstaller::MarkInstallFinish()
     info.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
     info.SetBundleCheckBySpm(true);
     info.SetInstallMark(bundleName_, info.GetCurModuleName(), InstallExceptionStatus::INSTALL_FINISH);
+    // Reconcile cache (v10, ADR-13/INV-8): the record-level DB commit of this
+    // pipeline (needSaveStorage=true) — the cache write precedes it with the
+    // fetched final record content. Cross-user type (SHARED): the fan-out
+    // derivation resolves to the base-user dimension (user 0). Best-effort
+    // (INV-3): a write failure only logs.
+    ReconcileCacheHelper::CreateCache(info);
     if (!dataMgr->UpdateInnerBundleInfo(info, true)) {
         if (!dataMgr->UpdateInnerBundleInfo(info, true)) {
             APP_LOGE("save mark failed, -n %{public}s", bundleName_.c_str());

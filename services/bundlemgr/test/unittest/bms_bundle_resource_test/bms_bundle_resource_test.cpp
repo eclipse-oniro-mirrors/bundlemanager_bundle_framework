@@ -205,6 +205,57 @@ std::string GetBundleNameForSpmPath(const std::string &bundlePath)
     }
     return BUNDLE_NAME;
 }
+
+constexpr const char* MOCK_RESOURCE_EXT_NAME = "MockBundleMgrExtForResource";
+ErrCode g_mockResourceExtRet = ERR_OK;
+
+class MockBundleMgrExtForResource : public BundleMgrExt {
+public:
+    bool CheckApiInfo(const BundleInfo &bundleInfo) override
+    {
+        return true;
+    }
+    ErrCode AddResourceInfoByBundleName(const std::string &bundleName, const int32_t userId) override
+    {
+        return g_mockResourceExtRet;
+    }
+    ErrCode AddResourceInfoByAbility(const std::string &bundleName, const std::string &moduleName,
+        const std::string &abilityName, const int32_t userId) override
+    {
+        return g_mockResourceExtRet;
+    }
+    ErrCode DeleteResourceInfo(const std::string &key) override
+    {
+        return g_mockResourceExtRet;
+    }
+};
+
+class MockExtGuard {
+public:
+    MockExtGuard()
+    {
+        origHandler_ = BmsExtensionDataMgr::handler_;
+        origExtensionName_ = BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName;
+    }
+    ~MockExtGuard()
+    {
+        BmsExtensionDataMgr::handler_ = origHandler_;
+        BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = origExtensionName_;
+        g_mockResourceExtRet = ERR_OK;
+    }
+    void Setup(ErrCode mockRet)
+    {
+        static int16_t mockHandle = 1;
+        BmsExtensionDataMgr::handler_ = &mockHandle;
+        BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = MOCK_RESOURCE_EXT_NAME;
+        BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(MOCK_RESOURCE_EXT_NAME,
+            []() -> std::shared_ptr<BundleMgrExt> { return std::make_shared<MockBundleMgrExtForResource>(); });
+        g_mockResourceExtRet = mockRet;
+    }
+private:
+    void* origHandler_ = nullptr;
+    std::string origExtensionName_;
+};
 }  // namespace
 
 class BmsBundleResourceTest : public testing::Test {
@@ -2599,7 +2650,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0111, Function | SmallTest
  * Function: BundleResourceManager
  * @tc.name: test BundleResourceManager
  * @tc.desc: 1. system running normally
- *           2. test OnApplicationThemeChanged
+ *           2. test OnApplicationThemeChanged, theme is empty no need to change
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0112, Function | SmallTest | Level0)
 {
@@ -2613,7 +2664,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0112, Function | SmallTest
  * Function: BundleResourceManager
  * @tc.name: test BundleResourceManager
  * @tc.desc: 1. system running normally
- *           2. test OnApplicationThemeChanged
+ *           2. test OnApplicationThemeChanged, theme is invalid json no need to change
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0113, Function | SmallTest | Level0)
 {
@@ -2627,19 +2678,19 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0113, Function | SmallTest
  * Function: BundleResourceManager
  * @tc.name: test BundleResourceManager
  * @tc.desc: 1. system running normally
- *           2. test OnApplicationThemeChanged
+ *           2. test OnApplicationThemeChanged, themeIcon is 0 no need to change
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0114, Function | SmallTest | Level0)
 {
     BundleResourceCallback callback;
     nlohmann::json theme = R"(
         {
-            "icons": 0,
+            "icons": 1,
             "skin": 0,
             "font": 0
         }
     )"_json;
-    bool ans = callback.OnApplicationThemeChanged(theme.dump());
+    bool ans = callback.OnApplicationThemeChanged(theme.dump(), 1, 0);
     EXPECT_FALSE(ans);
 }
 
@@ -2648,7 +2699,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0114, Function | SmallTest
  * Function: BundleResourceManager
  * @tc.name: test BundleResourceManager
  * @tc.desc: 1. system running normally
- *           2. test OnApplicationThemeChanged
+ *           2. test OnApplicationThemeChanged, themeIcon more than 0 need to change
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0115, Function | SmallTest | Level0)
 {
@@ -2660,7 +2711,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0115, Function | SmallTest
             "font": 0
         }
     )"_json;
-    bool ans = callback.OnApplicationThemeChanged(theme.dump());
+    bool ans = callback.OnApplicationThemeChanged(theme.dump(), 1, 1);
     EXPECT_TRUE(ans);
 }
 
@@ -2669,7 +2720,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0115, Function | SmallTest
  * Function: BundleResourceManager
  * @tc.name: test BundleResourceManager
  * @tc.desc: 1. system running normally
- *           2. test OnApplicationThemeChanged
+ *           2. test OnApplicationThemeChanged, themeIcon more than 0 need to change
  */
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0116, Function | SmallTest | Level0)
 {
@@ -2681,9 +2732,25 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0116, Function | SmallTest
             "font": 1
         }
     )"_json;
-    bool ans = callback.OnApplicationThemeChanged(theme.dump());
+    bool ans = callback.OnApplicationThemeChanged(theme.dump(), 1, 1);
     EXPECT_NO_THROW(BundleResourceRegister::RegisterConfigurationObserver());
     EXPECT_TRUE(ans);
+}
+
+/**
+ * @tc.number: OnApplicationThemeChanged_Uint32ThemeIcon
+ * Function: BundleResourceCallback
+ * @tc.name: test OnApplicationThemeChanged with uint32_t themeIcon
+ * @tc.desc: 1. system running normally
+ *           2. themeIcon is uint32_t, value larger than INT32_MAX also need to change
+ */
+HWTEST_F(BmsBundleResourceTest, OnApplicationThemeChanged_Uint32ThemeIcon, Function | SmallTest | Level0)
+{
+    BundleResourceCallback callback;
+    bool ans = callback.OnApplicationThemeChanged(R"({"icons":1})", 1, 0x80000001);
+    EXPECT_TRUE(ans);
+    bool ansZero = callback.OnApplicationThemeChanged(R"({"icons":1})", 1, 0);
+    EXPECT_FALSE(ansZero);
 }
 
 /**
@@ -3494,12 +3561,19 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0166, Function | SmallTest
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INVALID_PARAMETER);
     ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, "", USERID);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INVALID_PARAMETER);
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, ABILITY_NAME, USERID);
     auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
     if (isEnableHmos) {
         EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR);
     } else {
         EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
     }
 }
 
@@ -3517,12 +3591,175 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0167, Function | SmallTest
     std::string key = "test_key";
     auto ret = bundleResourceHostImpl->DeleteResourceInfo("");
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INVALID_PARAMETER);
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
     ret = bundleResourceHostImpl->DeleteResourceInfo(key);
     auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
     if (isEnableHmos) {
         EXPECT_EQ(ret, ERR_OK);
     } else {
         EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+}
+
+/**
+ * @tc.number: BmsBundleResourceTest_0168_Vm
+ * Function: AddResourceInfoByAbility
+ * @tc.name: test AddResourceInfoByAbility with VM enabled and mock extension success
+ * @tc.desc: 1. system running normally
+ *           2. test AddResourceInfoByAbility when only VM is true and extension returns success
+ */
+HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0168_Vm, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleResourceHostImpl> bundleResourceHostImpl = std::make_shared<BundleResourceHostImpl>();
+    ASSERT_NE(bundleResourceHostImpl, nullptr);
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    MockExtGuard guard;
+    guard.Setup(ERR_OK);
+    auto ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, ABILITY_NAME, USERID);
+    EXPECT_EQ(ret, ERR_OK);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: BmsBundleResourceTest_0169_Vm
+ * Function: DeleteResourceInfo
+ * @tc.name: test DeleteResourceInfo with all brokers disabled
+ * @tc.desc: 1. system running normally
+ *           2. test DeleteResourceInfo when HMOS and VM are both false
+ */
+HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0169_Vm, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleResourceHostImpl> bundleResourceHostImpl = std::make_shared<BundleResourceHostImpl>();
+    ASSERT_NE(bundleResourceHostImpl, nullptr);
+    std::string key = "test_key";
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+    auto ret = bundleResourceHostImpl->DeleteResourceInfo(key);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+}
+
+/**
+ * @tc.number: BmsBundleResourceTest_0170_Vm
+ * Function: AddResourceInfoByBundleName
+ * @tc.name: test AddResourceInfoByBundleName with VM enabled and mock extension failure
+ * @tc.desc: 1. system running normally
+ *           2. test AddResourceInfoByBundleName when only VM is true and extension returns failure
+ */
+HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0170_Vm, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleResourceHostImpl> bundleResourceHostImpl = std::make_shared<BundleResourceHostImpl>();
+    ASSERT_NE(bundleResourceHostImpl, nullptr);
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    MockExtGuard guard;
+    guard.Setup(ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    auto ret = bundleResourceHostImpl->AddResourceInfoByBundleName(BUNDLE_NAME, USERID);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_EXTENSION_DEFAULT_ERR);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+}
+
+/**
+ * @tc.number: BmsBundleResourceTest_0171_Vm
+ * Function: AddResourceInfoByBundleName
+ * @tc.name: test AddResourceInfoByBundleName with both brokers disabled
+ * @tc.desc: 1. system running normally
+ *           2. test AddResourceInfoByBundleName when HMOS and VM are both false
+ */
+HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0171_Vm, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleResourceHostImpl> bundleResourceHostImpl = std::make_shared<BundleResourceHostImpl>();
+    ASSERT_NE(bundleResourceHostImpl, nullptr);
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
+    }
+    auto ret = bundleResourceHostImpl->AddResourceInfoByBundleName(BUNDLE_NAME, USERID);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    if (isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    if (isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+}
+
+/**
+ * @tc.number: BmsBundleResourceTest_0172_Vm
+ * Function: AddResourceInfoByBundleName / AddResourceInfoByAbility / DeleteResourceInfo
+ * @tc.name: test dual mode with HMOS and VM both enabled and mock extension success
+ * @tc.desc: 1. system running normally
+ *           2. test resource interfaces when HMOS and VM are both true and extension returns success
+ */
+HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0172_Vm, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleResourceHostImpl> bundleResourceHostImpl = std::make_shared<BundleResourceHostImpl>();
+    ASSERT_NE(bundleResourceHostImpl, nullptr);
+    auto isEnableHmos = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, false);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true");
+    }
+    auto isEnableVm = OHOS::system::GetBoolParameter(ServiceConstants::ENABLE_VM, false);
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "true");
+    }
+    MockExtGuard guard;
+    guard.Setup(ERR_OK);
+    auto ret = bundleResourceHostImpl->AddResourceInfoByBundleName(BUNDLE_NAME, USERID);
+    EXPECT_EQ(ret, ERR_OK);
+    ret = bundleResourceHostImpl->AddResourceInfoByAbility(BUNDLE_NAME, MODULE_NAME, ABILITY_NAME, USERID);
+    EXPECT_EQ(ret, ERR_OK);
+    ret = bundleResourceHostImpl->DeleteResourceInfo("test_key");
+    EXPECT_EQ(ret, ERR_OK);
+    if (!isEnableHmos) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false");
+    }
+    if (!isEnableVm) {
+        OHOS::system::SetParameter(ServiceConstants::ENABLE_VM, "false");
     }
 }
 
@@ -3612,7 +3849,7 @@ HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0172, Function | SmallTest
 HWTEST_F(BmsBundleResourceTest, BmsBundleResourceTest_0173, Function | SmallTest | Level0)
 {
     int32_t themeId = 0;
-    int32_t themeIcon = 0;
+    uint32_t themeIcon = 0;
     BundleResourceCallback bundleResourceCallback;
     bool ret = bundleResourceCallback.SetThemeParamForThemeChanged(themeId, themeIcon);
     EXPECT_FALSE(ret);
@@ -9603,9 +9840,9 @@ HWTEST_F(BmsBundleResourceTest, ThemeTimestamp_NoRefreshPreservesRecord, TestSiz
     ASSERT_TRUE(manager->SaveThemeTimestamp(userId, 1234));
     BundleResourceCallback callback;
     const uint32_t type = static_cast<uint32_t>(BundleResourceChangeType::SYSTEM_THEME_CHANGE);
-    EXPECT_FALSE(callback.OnApplicationThemeChanged("", 1, 1, type));
-    EXPECT_FALSE(callback.OnApplicationThemeChanged("invalid", 1, 1, type));
-    EXPECT_FALSE(callback.OnApplicationThemeChanged(R"({"icons":0})", 1, 1, type));
+    EXPECT_FALSE(callback.OnApplicationThemeChanged("", 1, 0, type));
+    EXPECT_FALSE(callback.OnApplicationThemeChanged("invalid", 1, 0, type));
+    EXPECT_FALSE(callback.OnApplicationThemeChanged(R"({"icons":0})", 1, 0, type));
     int64_t timestamp = 0;
     ASSERT_TRUE(manager->GetThemeTimestamp(userId, timestamp));
     EXPECT_EQ(timestamp, 1234);
@@ -9908,7 +10145,7 @@ HWTEST_F(BmsBundleResourceTest, ThemeTimestamp_ProcessingFailureDoesNotSave, Tes
     });
     service->dataMgr_.reset();
     BundleResourceCallback callback;
-    EXPECT_FALSE(callback.OnApplicationThemeChanged(R"({"icons":1})", -1, -1,
+    EXPECT_FALSE(callback.OnApplicationThemeChanged(R"({"icons":1})", -1, 1,
         static_cast<uint32_t>(BundleResourceChangeType::SYSTEM_THEME_CHANGE)));
     service->dataMgr_ = dataMgr;
     int64_t timestamp = 0;
@@ -9968,7 +10205,7 @@ HWTEST_F(BmsBundleResourceTest, ThemeTimestamp_StorageFailureStillRefreshesAndNo
     const auto before = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     BundleResourceCallback callback;
-    ASSERT_TRUE(callback.OnApplicationThemeChanged(R"({"icons":1})", -1, -1, 16));
+    ASSERT_TRUE(callback.OnApplicationThemeChanged(R"({"icons":1})", -1, 1, 16));
     const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     CheckThemeFaultEvent(subscriber, before, after);
@@ -10014,7 +10251,7 @@ HWTEST_F(BmsBundleResourceTest, ThemeTimestamp_RefreshQueryAndOtherParamConcurre
     std::thread config([&] { CheckOtherParamUntilDone(param, otherKey, done, valid, configChecks); });
     BundleResourceCallback callback;
     for (int i = 0; i < 3; ++i) {
-        if (!callback.OnApplicationThemeChanged(R"({"icons":1})", -1, -1, 16)) valid = false;
+        if (!callback.OnApplicationThemeChanged(R"({"icons":1})", -1, 1, 16)) valid = false;
         usleep(200000);
     }
     done = true;

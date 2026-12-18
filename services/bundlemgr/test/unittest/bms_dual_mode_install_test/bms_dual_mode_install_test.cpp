@@ -33,6 +33,7 @@
 #include "appexecfwk_errors.h"
 #include "application_info.h"
 #include "accesstoken_kit.h"
+#include "asset_dl_wrapper.h"
 #include "bundle_info.h"
 #include "preinstall_data_storage_interface.h"
 #include "base_bundle_installer.h"
@@ -40,6 +41,7 @@
 #include "bundle_data_storage_rdb.h"
 #include "bundle_installer.h"
 #include "bundle_mgr_service.h"
+#include "bms_param.h"
 #include "bundle_mgr_service_event_handler.h"
 #include "bundle_permission_mgr.h"
 #include "bundle_service_constants.h"
@@ -87,6 +89,12 @@ constexpr int32_t TEST_SPM_UID = TEST_USERID * Constants::BASE_USER_RANGE + 102;
 constexpr const char *TEST_DUAL_MODE_PARAM = "persist.bms.test_dual_mode";
 constexpr const char *TEST_ISPCMODE_PARAM = "persist.bms.ispcmode";
 constexpr const char *TEST_MAINMODE_PARAM = "persist.bms.mainmode";
+
+// Forward declaration of EnsureBmsParam (defined later at :3256): SetUp calls it to
+// reset the dual-mode policy key, so it must be visible here. The definition stays
+// in its original location (it uses DelayedSingleton<BundleMgrService> which is
+// fully declared by the includes above).
+std::shared_ptr<BmsParam> EnsureBmsParam();
 }  // namespace
 
 class BmsDualModeInstallTest : public testing::Test {
@@ -106,6 +114,12 @@ void BmsDualModeInstallTest::SetUp()
         std::to_string(ServiceConstants::DUAL_MODE_VALUE_INVALID));
     OHOS::system::SetParameter(TEST_MAINMODE_PARAM,
         std::to_string(ServiceConstants::DUAL_MODE_VALUE_INVALID));
+    // Reset the persisted dual-mode policy set per case: IsPolicyVisibleInCurrentMode
+    // (the install-time routing and boot classification source) reads it from the
+    // BmsParam singleton — a leftover value from a prior case (or a null bmsParam_)
+    // would flip the gate and break the policy-shape assertions.
+    EnsureBmsParam()->DeleteBmsParam(
+        ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY);
     // Feed the mocked AT boundary the identity knobs before every case (some
     // flows call CheckSignAndInitSession too, and the shared session id keeps
     // them on the same session).
@@ -132,6 +146,36 @@ static void EnableSecondaryMode()
 static void EnablePrimaryMode()
 {
     SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_TABLET, ServiceConstants::DUAL_MODE_VALUE_TABLET);
+}
+
+// Current-mode policy-set fixtures for the IsPolicyVisibleInCurrentMode-driven paths (the set is
+// persisted in the in-memory BmsParam mock). FULL displays every policy type; NO_MAIN_ONLY /
+// NO_SUB_ONLY drop exactly one single-mode policy while staying valid (4/6/8 all present).
+constexpr const char *FULL_POLICY_SET_CSV = "0,1,2,3,4,5,6,7,8";
+constexpr const char *NO_MAIN_ONLY_SET_CSV = "0,2,3,4,5,6,7,8";
+constexpr const char *NO_SUB_ONLY_SET_CSV = "0,1,3,4,5,6,7,8";
+
+// Persist the current mode's DualModeDeviceModeDistributionPolicies (lazily installs the BmsParam
+// mock, mirroring EnsureBmsParam below — declared later in this file, hence the inline install).
+static void SaveCurrentModePolicySet(const std::string &csv)
+{
+    auto service = DelayedSingleton<BundleMgrService>::GetInstance();
+    if (service->bmsParam_ == nullptr) {
+        service->bmsParam_ = std::make_shared<BmsParam>();
+    }
+    (void)service->bmsParam_->SaveBmsParam(
+        ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY, csv);
+}
+
+// Drop the persisted policy set: IsPolicyVisibleInCurrentMode then reports "not displayed",
+// matching the mode-based classification fallback direction.
+static void ClearCurrentModePolicySet()
+{
+    auto service = DelayedSingleton<BundleMgrService>::GetInstance();
+    if (service->bmsParam_ != nullptr) {
+        (void)service->bmsParam_->DeleteBmsParam(
+            ServiceConstants::DUAL_MODE_DEVICE_MODE_DISTRIBUTION_POLICIES_KEY);
+    }
 }
 
 // Build a different-package (UNIVERSAL_DIFFERENT_PACKAGE) InnerBundleInfo; mark as dual-mode clone if needed.
@@ -486,6 +530,79 @@ HWTEST_F(BmsDualModeInstallTest, IsSingleModePolicy_0100, Function | SmallTest |
     // Single-mode policies: the app belongs to exactly one device mode (MAIN_ONLY/SUB_ONLY).
     EXPECT_TRUE(DualModeHelper::IsSingleModePolicy(DeviceModeDistributionPolicy::MAIN_ONLY));
     EXPECT_TRUE(DualModeHelper::IsSingleModePolicy(DeviceModeDistributionPolicy::SUB_ONLY));
+}
+
+// ====================== DualModeHelper::IsPolicyVisibleInCurrentMode ======================
+// The single source of the set-driven visibility rule: the persisted current-mode policy set
+// decides per single-mode policy whether the type is displayed; every other input (non-dual-mode
+// device, non-single-mode policy, missing/corrupted set, null BmsParam) reports not displayed.
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_SetMember_0100, Function | SmallTest | Level0)
+{
+    // Full set displays both single-mode types.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    EXPECT_TRUE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+    EXPECT_TRUE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::SUB_ONLY));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_SetDropsPolicy_0200, Function | SmallTest | Level0)
+{
+    // Set without 1: MAIN_ONLY hidden, SUB_ONLY still displayed.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(NO_MAIN_ONLY_SET_CSV);
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+    EXPECT_TRUE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::SUB_ONLY));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_SetAbsent_0300, Function | SmallTest | Level0)
+{
+    // No persisted set: not displayed (fallback direction of the classification).
+    EnableSecondaryMode();
+    ClearCurrentModePolicySet();
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_SetInvalid_0400, Function | SmallTest | Level0)
+{
+    // Corrupted set (non-numeric token): ParsePersistedPolicies rejects -> not displayed.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet("abc");
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_NonDualModeDevice_0500, Function | SmallTest | Level0)
+{
+    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_INVALID, ServiceConstants::DUAL_MODE_VALUE_INVALID);
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_NonSingleModePolicy_0600,
+    Function | SmallTest | Level0)
+{
+    // Non-single-mode policies are out of scope for the set rule: not displayed.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::UNSPECIFIED));
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(
+        DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE));
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(
+        DeviceModeDistributionPolicy::UNIVERSAL_IDENTICAL_PACKAGE));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsPolicyVisibleInCurrentMode_NullBmsParam_0700, Function | SmallTest | Level0)
+{
+    // bmsParam null (service not Init()ed): defensive false; restored afterwards.
+    EnableSecondaryMode();
+    auto service = DelayedSingleton<BundleMgrService>::GetInstance();
+    auto saved = service->bmsParam_;
+    service->bmsParam_ = nullptr;
+    EXPECT_FALSE(DualModeHelper::IsPolicyVisibleInCurrentMode(DeviceModeDistributionPolicy::MAIN_ONLY));
+    service->bmsParam_ = saved;
 }
 
 HWTEST_F(BmsDualModeInstallTest, IsSingleModePolicy_0200, Function | SmallTest | Level0)
@@ -1117,7 +1234,9 @@ HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_PrimaryRoleInSecondary_0400,
 
 HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_MainOnlyInSecondary_0500, Function | SmallTest | Level0)
 {
+    // MAIN_ONLY while the current mode's set does not display it (set absent): cross.
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     BaseBundleInstaller installer;
     installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
     installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::MAIN_ONLY;
@@ -1126,11 +1245,40 @@ HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_MainOnlyInSecondary_0500, Fu
 
 HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_SubOnlyInPrimary_0600, Function | SmallTest | Level0)
 {
+    // SUB_ONLY while the current mode's set does not display it (set absent): cross.
     EnablePrimaryMode();
+    ClearCurrentModePolicySet();
     BaseBundleInstaller installer;
     installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
     installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::SUB_ONLY;
     EXPECT_TRUE(installer.IsCrossModeInstall());
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_MainOnlyInSecondarySetVisible_0650,
+    Function | SmallTest | Level0)
+{
+    // PC secondary mode displaying MAIN_ONLY (set contains 1): NOT a cross-mode install —
+    // the app installs into bundleInfos_ and stays queryable in the PC mode.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    BaseBundleInstaller installer;
+    installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
+    installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::MAIN_ONLY;
+    EXPECT_FALSE(installer.IsCrossModeInstall());
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_SubOnlyInSecondarySetHidden_0660,
+    Function | SmallTest | Level0)
+{
+    // Secondary mode whose set drops SUB_ONLY (no 2): still cross despite matching the shape.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(NO_SUB_ONLY_SET_CSV);
+    BaseBundleInstaller installer;
+    installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
+    installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::SUB_ONLY;
+    EXPECT_TRUE(installer.IsCrossModeInstall());
+    ClearCurrentModePolicySet();
 }
 
 // ====================== BaseBundleInstaller::SetDualModeAppInfo ======================
@@ -3108,7 +3256,7 @@ HWTEST_F(BmsDualModeInstallTest, UpdateAppCategoryAndPersist_TempPersistSuccess_
 // the mock; RefreshHandler is process-lifetime; each case clears the process-global marker key.
 
 namespace {
-const std::string STOCK_CATEGORY_MARKER = "dualModeStockCategoryRefreshed";
+const std::string STOCK_CATEGORY_MARKER = "dualModeStockCategoryRefreshedV2";
 const int64_t REFRESH_WAIT_MS = 5000;      // generous poll deadline for the detached thread
 const int64_t REFRESH_SETTLE_MS = 500;     // bounded wait on the "must NOT run" paths
 
@@ -3960,7 +4108,9 @@ HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_DiffNonCloneInPrimary_0500,
 
 HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_MainOnlyInSecondary_0600, Function | SmallTest | Level0)
 {
+    // MAIN_ONLY not displayed by the current mode's set (absent): to-temp.
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     InnerBundleInfo info;
     info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::MAIN_ONLY);
     EXPECT_TRUE(BaseBundleInstaller::ComputeToTempBundle(info));
@@ -3968,15 +4118,20 @@ HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_MainOnlyInSecondary_0600, F
 
 HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_MainOnlyInPrimary_0700, Function | SmallTest | Level0)
 {
+    // MAIN_ONLY displayed by the current mode's set: not to-temp.
     EnablePrimaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     InnerBundleInfo info;
     info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::MAIN_ONLY);
     EXPECT_FALSE(BaseBundleInstaller::ComputeToTempBundle(info));
+    ClearCurrentModePolicySet();
 }
 
 HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_SubOnlyInPrimary_0800, Function | SmallTest | Level0)
 {
+    // SUB_ONLY not displayed by the current mode's set (absent): to-temp.
     EnablePrimaryMode();
+    ClearCurrentModePolicySet();
     InnerBundleInfo info;
     info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::SUB_ONLY);
     EXPECT_TRUE(BaseBundleInstaller::ComputeToTempBundle(info));
@@ -3984,30 +4139,67 @@ HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_SubOnlyInPrimary_0800, Func
 
 HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_SubOnlyInSecondary_0900, Function | SmallTest | Level0)
 {
+    // SUB_ONLY displayed by the current mode's set: not to-temp.
     EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     InnerBundleInfo info;
     info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::SUB_ONLY);
     EXPECT_FALSE(BaseBundleInstaller::ComputeToTempBundle(info));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, ComputeToTempBundle_MainOnlyInSecondarySetVisible_1000,
+    Function | SmallTest | Level0)
+{
+    // PC secondary mode displaying MAIN_ONLY (set contains 1): not to-temp — the truth table
+    // mirrors IsCrossModeInstall's set-driven routing.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    InnerBundleInfo info;
+    info.SetDeviceModeDistributionPolicy(DeviceModeDistributionPolicy::MAIN_ONLY);
+    EXPECT_FALSE(BaseBundleInstaller::ComputeToTempBundle(info));
+    ClearCurrentModePolicySet();
 }
 
 // ====================== IsCrossModeInstall supplementary (P1: false-return combos) ======================
 
 HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_MainOnlyInPrimary_0700, Function | SmallTest | Level0)
 {
+    // MAIN_ONLY displayed by the current mode's set: visible, not cross.
     EnablePrimaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     BaseBundleInstaller installer;
     installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
     installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::MAIN_ONLY;
     EXPECT_FALSE(installer.IsCrossModeInstall());
+    ClearCurrentModePolicySet();
 }
 
 HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_SubOnlyInSecondary_0800, Function | SmallTest | Level0)
 {
+    // SUB_ONLY displayed by the current mode's set: visible, not cross.
     EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     BaseBundleInstaller installer;
     installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
     installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::SUB_ONLY;
     EXPECT_FALSE(installer.IsCrossModeInstall());
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_SetMissingDegradesToCross_0750,
+    Function | SmallTest | Level0)
+{
+    // Missing set (lazily-installed BmsParam without the key): not displayed -> cross, on both
+    // single-mode policies and both mode shapes (fallback direction of the classification).
+    EnablePrimaryMode();
+    ClearCurrentModePolicySet();
+    BaseBundleInstaller installer;
+    installer.dualModeInstallRole_ = DualModeInstallRole::NONE;
+    installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::MAIN_ONLY;
+    EXPECT_TRUE(installer.IsCrossModeInstall());
+    installer.resolvedDeviceModeDistributionPolicy_ = DeviceModeDistributionPolicy::SUB_ONLY;
+    EXPECT_TRUE(installer.IsCrossModeInstall());
 }
 
 HWTEST_F(BmsDualModeInstallTest, IsCrossModeInstall_PrimaryRoleInPrimary_0900, Function | SmallTest | Level0)
@@ -4539,6 +4731,119 @@ HWTEST_F(BmsDualModeInstallTest, FillDualModeEventFields_0500, Function | SmallT
     installRes.appIndex = 7;  // pre-set marker to prove it is not overwritten
     installer.FillDualModeEventFields(installParam, installRes);
     EXPECT_EQ(installRes.appIndex, 7);
+}
+
+// ====================== BaseBundleInstaller::FillDualModeSysEventFields ======================
+// HiSysEvent counterpart of FillDualModeEventFields: the install/uninstall/update behavior and
+// fault events carry CURRENT_MODE + DEVICE_MODE_DISTRIBUTION_POLICY and mark the secondary (clone)
+// variant with APP_INDEX=10000 so the same-name-different-package app's primary/secondary package
+// body is distinguishable; on a non-dual-mode device the fields reset to the non-dual-mode defaults
+// so a reused installer instance never leaks a previous dual-mode report.
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0100, Function | SmallTest | Level0)
+{
+    // non-dual-mode device (cache invalid) -> reset arm: pre-set markers are cleared, no stale leak
+    SetDualModeCache(ServiceConstants::DUAL_MODE_VALUE_INVALID, ServiceConstants::DUAL_MODE_VALUE_INVALID);
+    BaseBundleInstaller installer;
+    installer.sysEventInfo_.appIndex = 5;
+    installer.sysEventInfo_.currentMode = 9;
+    installer.sysEventInfo_.deviceModeDistributionPolicy = 7;
+    InstallParam installParam;
+    installer.FillDualModeSysEventFields(BundleEventType::INSTALL, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.appIndex, 0);
+    EXPECT_EQ(installer.sysEventInfo_.currentMode, -1);
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNSPECIFIED));
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0200, Function | SmallTest | Level0)
+{
+    // dual-mode device + install + non-clone (primary pass) -> mode/policy filled, appIndex main (0)
+    EnableSecondaryMode();
+    BaseBundleInstaller installer;
+    InstallParam installParam;
+    installParam.deviceModeDistributionPolicy = DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE;
+    installer.FillDualModeSysEventFields(BundleEventType::INSTALL, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.currentMode, DualModeHelper::GetSysMode());
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE));
+    EXPECT_EQ(installer.sysEventInfo_.appIndex, 0);
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0300, Function | SmallTest | Level0)
+{
+    // dual-mode device + clone variant (dualModeBundleName_ set) -> event marks APP_INDEX=10000
+    EnableSecondaryMode();
+    BaseBundleInstaller installer;
+    installer.dualModeBundleName_ = PREFIXED_NAME;  // dual-mode clone variant present
+    InstallParam installParam;
+    installParam.deviceModeDistributionPolicy = DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE;
+    installer.FillDualModeSysEventFields(BundleEventType::UPDATE, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.appIndex, ServiceConstants::DUAL_MODE_CLONE_APP_INDEX);
+    EXPECT_EQ(installer.sysEventInfo_.currentMode, DualModeHelper::GetSysMode());
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE));
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0400, Function | SmallTest | Level0)
+{
+    // uninstall: policy comes from the record captured by SaveDualModeUninstallEventFields,
+    // not from InstallParam (uninstall requests normally carry an UNSPECIFIED policy)
+    EnablePrimaryMode();
+    BaseBundleInstaller installer;
+    installer.uninstallDeviceModeDistributionPolicy_ =
+        DeviceModeDistributionPolicy::FULL_COMPATIBLE_DIFFERENT_PACKAGE;
+    installer.dualModeBundleName_ = PREFIXED_NAME;  // uninstalling the secondary clone variant
+    InstallParam installParam;
+    installer.FillDualModeSysEventFields(BundleEventType::UNINSTALL, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::FULL_COMPATIBLE_DIFFERENT_PACKAGE));
+    EXPECT_EQ(installer.sysEventInfo_.appIndex, ServiceConstants::DUAL_MODE_CLONE_APP_INDEX);
+    EXPECT_EQ(installer.sysEventInfo_.currentMode, DualModeHelper::GetSysMode());
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0500, Function | SmallTest | Level0)
+{
+    // preinstall with caller policy UNSPECIFIED -> ERMS-resolved policy is reported
+    // (GetEffectiveDualModePolicy: resolvedDeviceModeDistributionPolicy_ branch)
+    EnableSecondaryMode();
+    BaseBundleInstaller installer;
+    installer.resolvedDeviceModeDistributionPolicy_ =
+        DeviceModeDistributionPolicy::PARTIAL_COMPATIBLE_DIFFERENT_PACKAGE;
+    InstallParam installParam;
+    installParam.isPreInstallApp = true;
+    installer.FillDualModeSysEventFields(BundleEventType::INSTALL, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::PARTIAL_COMPATIBLE_DIFFERENT_PACKAGE));
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0600, Function | SmallTest | Level0)
+{
+    // recover with request policy UNSPECIFIED -> the record-resolved policy filled by
+    // GetInstallEventInfo is preserved instead of being overwritten with UNSPECIFIED
+    EnableSecondaryMode();
+    BaseBundleInstaller installer;
+    installer.sysEventInfo_.deviceModeDistributionPolicy =
+        static_cast<int32_t>(DeviceModeDistributionPolicy::FULL_COMPATIBLE_DIFFERENT_PACKAGE);
+    InstallParam installParam;
+    installer.FillDualModeSysEventFields(BundleEventType::RECOVER, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::FULL_COMPATIBLE_DIFFERENT_PACKAGE));
+}
+
+HWTEST_F(BmsDualModeInstallTest, FillDualModeSysEventFields_0700, Function | SmallTest | Level0)
+{
+    // recover with caller-carried policy (e.g. UninstallAndRecover) -> caller policy wins
+    // over the record-resolved value
+    EnableSecondaryMode();
+    BaseBundleInstaller installer;
+    installer.sysEventInfo_.deviceModeDistributionPolicy =
+        static_cast<int32_t>(DeviceModeDistributionPolicy::FULL_COMPATIBLE_DIFFERENT_PACKAGE);
+    InstallParam installParam;
+    installParam.deviceModeDistributionPolicy = DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE;
+    installer.FillDualModeSysEventFields(BundleEventType::RECOVER, installParam);
+    EXPECT_EQ(installer.sysEventInfo_.deviceModeDistributionPolicy,
+        static_cast<int32_t>(DeviceModeDistributionPolicy::UNIVERSAL_DIFFERENT_PACKAGE));
 }
 
 // ====================== BaseBundleInstaller sandbox policy & reset (Sync-27) ======================
@@ -6132,8 +6437,10 @@ HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_DiffPackageNoCurrentHa
 
 HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_MainOnlyMatchCurrent_0400, Function | SmallTest | Level0)
 {
-    // MAIN_ONLY in primary mode: direct current-mode install with the scan path, no cross task.
+    // MAIN_ONLY displayed by the current mode's set: direct current-mode install with the scan
+    // path, no cross task.
     EnablePrimaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
@@ -6147,13 +6454,36 @@ HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_MainOnlyMatchCurrent_0
         std::vector<std::string>({ OTA_SCAN_PATH }));  // the directory itself is the hap
     EXPECT_EQ(policyMap[BUNDLE_NAME], DeviceModeDistributionPolicy::MAIN_ONLY);
     EXPECT_TRUE(crossTasks.empty());
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_MainOnlyVisibleInSecondary_0450,
+    Function | SmallTest | Level0)
+{
+    // PC secondary mode displaying MAIN_ONLY (set contains 1): current-mode install into
+    // needInstallSysMap — the stock-upgrade visibility rule; no cross task is queued.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    BMSEventHandler handler;
+    DualModePackageInfo pkgInfo;
+    pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
+    std::unordered_map<std::string, std::pair<std::vector<std::string>, bool>> needInstallSysMap;
+    std::unordered_map<std::string, DeviceModeDistributionPolicy> policyMap;
+    std::unordered_map<std::string, CrossModeOtaTask> crossTasks;
+    handler.HandleDualModeNewInstall(pkgInfo, BUNDLE_NAME, OTA_SCAN_PATH, true,
+        needInstallSysMap, policyMap, crossTasks);
+    ASSERT_EQ(needInstallSysMap.count(BUNDLE_NAME), 1u);
+    EXPECT_EQ(policyMap[BUNDLE_NAME], DeviceModeDistributionPolicy::MAIN_ONLY);
+    EXPECT_TRUE(crossTasks.empty());
+    ClearCurrentModePolicySet();
 }
 
 HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_SubOnlyMismatchCross_0500, Function | SmallTest | Level0)
 {
-    // SUB_ONLY in primary mode (policy matches the other mode): the whole package becomes a cross task,
-    // nothing is installed in the current mode.
+    // SUB_ONLY not displayed by the current mode's set (absent): the whole package becomes a
+    // cross task, nothing is installed in the current mode.
     EnablePrimaryMode();
+    ClearCurrentModePolicySet();
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::SUB_ONLY;
@@ -6193,7 +6523,9 @@ HWTEST_F(BmsDualModeInstallTest, HandleDualModeNewInstall_IdenticalPackage_0600,
 
 HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_MainOnlyInSecondary_0100, Function | SmallTest | Level0)
 {
+    // MAIN_ONLY not displayed by the current mode's set (absent): the normal flow is skipped.
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
@@ -6202,7 +6534,9 @@ HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_MainOnlyInSecondary_0100, F
 
 HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_SubOnlyInPrimary_0200, Function | SmallTest | Level0)
 {
+    // SUB_ONLY not displayed by the current mode's set (absent): the normal flow is skipped.
     EnablePrimaryMode();
+    ClearCurrentModePolicySet();
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::SUB_ONLY;
@@ -6211,7 +6545,8 @@ HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_SubOnlyInPrimary_0200, Func
 
 HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_SingleModeMatch_0300, Function | SmallTest | Level0)
 {
-    // MAIN_ONLY in primary mode / SUB_ONLY in secondary mode: normal OTA update flow continues.
+    // MAIN_ONLY / SUB_ONLY displayed by the current mode's set: normal OTA update flow continues.
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     EnablePrimaryMode();
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
@@ -6222,6 +6557,34 @@ HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_SingleModeMatch_0300, Funct
     DualModePackageInfo subOnlyInfo;
     subOnlyInfo.policy = DeviceModeDistributionPolicy::SUB_ONLY;
     EXPECT_FALSE(handler.IsSkipNormalOtaFlow(subOnlyInfo));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_MainOnlyVisibleInSecondary_0350,
+    Function | SmallTest | Level0)
+{
+    // PC secondary mode displaying MAIN_ONLY (set contains 1): the normal OTA update flow runs —
+    // the MAIN_ONLY app updates in the current mode into bundleInfos_.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    BMSEventHandler handler;
+    DualModePackageInfo pkgInfo;
+    pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
+    EXPECT_FALSE(handler.IsSkipNormalOtaFlow(pkgInfo));
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_SubOnlyInSecondarySetHidden_0360,
+    Function | SmallTest | Level0)
+{
+    // Secondary mode whose set drops SUB_ONLY: skipped despite matching the mode shape.
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(NO_SUB_ONLY_SET_CSV);
+    BMSEventHandler handler;
+    DualModePackageInfo pkgInfo;
+    pkgInfo.policy = DeviceModeDistributionPolicy::SUB_ONLY;
+    EXPECT_TRUE(handler.IsSkipNormalOtaFlow(pkgInfo));
+    ClearCurrentModePolicySet();
 }
 
 HWTEST_F(BmsDualModeInstallTest, IsSkipNormalOtaFlow_DiffPackageAndIdentical_0400, Function | SmallTest | Level0)
@@ -6282,9 +6645,10 @@ HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_IdenticalSkipped_020
 
 HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeMatch_0300, Function | SmallTest | Level0)
 {
-    // MAIN_ONLY matching the current mode: normal current-mode update, no cross task.
+    // MAIN_ONLY displayed by the current mode's set: normal current-mode update, no cross task.
     auto dataMgr = InstallOtaTestDataMgr();
     EnablePrimaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
@@ -6293,14 +6657,38 @@ HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeMatch_0300
     std::unordered_map<std::string, CrossModeOtaTask> crossTasks;
     handler.ProcessDualModeCrossUpdateIfNeeded(pkgInfo, infos, BUNDLE_NAME, true, HAP_VERSION, crossTasks);
     EXPECT_TRUE(crossTasks.empty());
+    ClearCurrentModePolicySet();
+}
+
+HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_MainOnlyVisibleInSecondary_0350,
+    Function | SmallTest | Level0)
+{
+    // PC secondary mode displaying MAIN_ONLY (set contains 1): even a hidden temp-side record of
+    // an older version gets NO cross task — the current-mode flow updates bundleInfos_ and the
+    // hidden record is left to the next mode switch / explicit switch to converge.
+    auto dataMgr = InstallOtaTestDataMgr();
+    EnableSecondaryMode();
+    SaveCurrentModePolicySet(FULL_POLICY_SET_CSV);
+    dataMgr->tempBundleInfos_[BUNDLE_NAME] = MakeHiddenSideInfo(CROSS_VERSION_OLDER, "hashA");
+    BMSEventHandler handler;
+    DualModePackageInfo pkgInfo;
+    pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
+    std::unordered_map<std::string, InnerBundleInfo> infos;
+    infos[OTA_SCAN_PATH] = MakeParsedInfoWithHash("hashB");
+    std::unordered_map<std::string, CrossModeOtaTask> crossTasks;
+    handler.ProcessDualModeCrossUpdateIfNeeded(pkgInfo, infos, BUNDLE_NAME, true, HAP_VERSION, crossTasks);
+    EXPECT_TRUE(crossTasks.empty());
+    ClearCurrentModePolicySet();
 }
 
 HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeNoHiddenSide_0400, Function | SmallTest | Level0)
 {
-    // Mismatched MAIN_ONLY in secondary mode with no hidden variant installed: the current-mode flow
-    // (IsCrossModeInstall) will store it cross-mode; no cross task is queued.
+    // MAIN_ONLY not displayed by the current mode's set (absent) with no hidden variant
+    // installed: the current-mode flow (IsCrossModeInstall) will store it cross-mode; no cross
+    // task is queued.
     auto dataMgr = InstallOtaTestDataMgr();
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     BMSEventHandler handler;
     DualModePackageInfo pkgInfo;
     pkgInfo.policy = DeviceModeDistributionPolicy::MAIN_ONLY;
@@ -6314,10 +6702,11 @@ HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeNoHiddenSi
 HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeHiddenOlderVersion_0500,
     Function | SmallTest | Level0)
 {
-    // Mismatched MAIN_ONLY in secondary mode with a hidden variant of an older version: a cross-mode
-    // update task is queued with the whole parsed package as haps.
+    // MAIN_ONLY not displayed by the current mode's set (absent) with a hidden variant of an
+    // older version: a cross-mode update task is queued with the whole parsed package as haps.
     auto dataMgr = InstallOtaTestDataMgr();
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     dataMgr->tempBundleInfos_[BUNDLE_NAME] = MakeHiddenSideInfo(CROSS_VERSION_OLDER, "hashA");
 
     BMSEventHandler handler;
@@ -6340,6 +6729,7 @@ HWTEST_F(BmsDualModeInstallTest, ProcessDualModeCrossUpdate_SingleModeHiddenSame
     // non-zero accessTokenIdEx): no cross task. This pins the full no-update path of the comparison.
     auto dataMgr = InstallOtaTestDataMgr();
     EnableSecondaryMode();
+    ClearCurrentModePolicySet();
     dataMgr->tempBundleInfos_[BUNDLE_NAME] = MakeHiddenSideInfo(CROSS_VERSION_SAME, "hashA");
 
     BMSEventHandler handler;
@@ -6979,5 +7369,145 @@ HWTEST_F(BmsDualModeInstallTest, ProcessRecover_DualModeMutexKey_0800, Function 
     recoverThread.join();
     EXPECT_TRUE(finished.load());
     EXPECT_EQ(ret, ERR_APPEXECFWK_RECOVER_INVALID_BUNDLE_NAME);
+}
+
+namespace {
+// Test-seam support for the NotifyAssetAppIdUpdate cross-mode cases: one
+// record per call that reached the injected asset function.
+struct AssetUpdateAppIdCall {
+    int32_t userId = 0;
+    int32_t appIndex = 0;
+};
+std::vector<AssetUpdateAppIdCall> g_assetCalls;
+
+int32_t MockAssetUpdateAppId(const char *newAppId, const AssetOldAppIdList *oldAppIds,
+    int32_t userId, const char *bundleName, int32_t appIndex)
+{
+    AssetUpdateAppIdCall call;
+    call.userId = userId;
+    call.appIndex = appIndex;
+    g_assetCalls.push_back(call);
+    return 0;
+}
+
+// A temp/committed record shape for NotifyAssetAppIdUpdate: appId history plus
+// per-user records and the record's own app index.
+InnerBundleInfo MakeAssetMigrationRecord(const std::vector<int32_t> &userIds, int32_t appIndex,
+    bool dualModeClone)
+{
+    InnerBundleInfo info;
+    ApplicationInfo appInfo;
+    appInfo.bundleName = BUNDLE_NAME;
+    info.SetBaseApplicationInfo(appInfo);
+    BundleInfo bundleInfo;
+    bundleInfo.appId = "oldAppId";
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetAppIndex(appIndex);
+    info.AddOldAppId("histAppId");
+    if (dualModeClone) {
+        info.SetDualModeCloneApp(true);
+    }
+    for (int32_t userId : userIds) {
+        InnerBundleUserInfo userInfo;
+        userInfo.bundleUserInfo.userId = userId;
+        info.AddInnerBundleUserInfo(userInfo);
+    }
+    return info;
+}
+} // namespace
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_CrossModeUsers_0100
+ * @tc.name: test NotifyAssetAppIdUpdate takes users from the fetched record in cross mode
+ * @tc.desc: 1.crossModeFetchTruth_ is true, users come from the temp record, not GetUserIds
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_CrossModeUsers_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    // The regular table carries a different user set; a GetUserIds-based source
+    // would migrate the wrong users.
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID + 1}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({TEST_USERID}, 0, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].userId, TEST_USERID);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_SeedAppIndex_0100
+ * @tc.name: test NotifyAssetAppIdUpdate seeds with the record's own app index
+ * @tc.desc: 1.a dual-mode clone variant record seeds the migration with DUAL_MODE_CLONE_APP_INDEX
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_SeedAppIndex_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({}, Constants::DUAL_MODE_CLONE_APP_INDEX, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    // GetUserIds returns the seeded user; the record has no users of its own.
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DUAL_MODE_CLONE_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_FalsePathCloneRecord_0100
+ * @tc.name: test NotifyAssetAppIdUpdate with a clone record fetched from bundleInfos_
+ * @tc.desc: 1.a same-mode secondary update fetches a clone record with fetch truth false, the
+ *           migration still runs on the record's own app index
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_FalsePathCloneRecord_0100,
+    Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = false;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    InnerBundleInfo cloneRecord = MakeAssetMigrationRecord({TEST_USERID}, Constants::DUAL_MODE_CLONE_APP_INDEX, true);
+    dataMgr->bundleInfos_[BUNDLE_NAME] = cloneRecord;
+    installer.NotifyAssetAppIdUpdate(cloneRecord, "oldAppId", "newAppId");
+    ASSERT_EQ(g_assetCalls.size(), static_cast<size_t>(1));
+    EXPECT_EQ(g_assetCalls[0].appIndex, Constants::DUAL_MODE_CLONE_APP_INDEX);
+}
+
+/**
+ * @tc.number: NotifyAssetAppIdUpdate_CrossModeNoUsers_0100
+ * @tc.name: test NotifyAssetAppIdUpdate with an empty cross-mode user list
+ * @tc.desc: 1.the fetched record has no users, nothing is migrated even though GetUserIds is non-empty
+ */
+HWTEST_F(BmsDualModeInstallTest, NotifyAssetAppIdUpdate_CrossModeNoUsers_0100, Function | SmallTest | Level0)
+{
+    g_assetCalls.clear();
+    AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(&MockAssetUpdateAppId);
+    ScopeGuard restoreSeam([] { AssetDlWrapper::GetInstance().SetUpdateAppIdFuncForTest(nullptr); });
+    BaseBundleInstaller installer;
+    installer.bundleName_ = BUNDLE_NAME;
+    installer.isAppExist_ = true;
+    installer.crossModeFetchTruth_ = true;
+    auto dataMgr = std::make_shared<BundleDataMgr>();
+    installer.dataMgr_ = dataMgr;
+    dataMgr->bundleInfos_[BUNDLE_NAME] = MakeAssetMigrationRecord({TEST_USERID + 1}, 0, false);
+    InnerBundleInfo oldInfo = MakeAssetMigrationRecord({}, 0, false);
+    installer.NotifyAssetAppIdUpdate(oldInfo, "oldAppId", "newAppId");
+    EXPECT_TRUE(g_assetCalls.empty());
 }
 } // OHOS

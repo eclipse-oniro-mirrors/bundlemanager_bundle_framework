@@ -156,6 +156,7 @@ constexpr const char* IS_DELAY_AGING = "isDelayAging";
 constexpr const char* IS_DUAL_MODE_CLONE_APP = "isDualModeCloneApp";
 constexpr const char* CHECK_BY_SPM = "checkBySpm_";
 constexpr const char* IS_COMPRESSED_PRELOAD = "isCompressedPreload";
+constexpr const char* RECORD_USER_ID = "recordUserId";
 const std::map<std::string, IsolationMode> ISOLATION_MODE_MAP = {
     {"isolationOnly", IsolationMode::ISOLATION_ONLY},
     {"nonisolationOnly", IsolationMode::NONISOLATION_ONLY},
@@ -224,6 +225,28 @@ const std::string NameAndUserIdToKey(const std::string &bundleName, int32_t user
     return bundleName + Constants::FILE_UNDERLINE + std::to_string(userId);
 }
 }  // namespace
+
+bool InnerBundleInfo::ReplacePersistedIdentity(nlohmann::json &record, const InnerBundleUserInfo &expected,
+    const InnerBundleUserInfo &replacement)
+{
+    auto users = record.find(INNER_BUNDLE_USER_INFOS);
+    if (users == record.end() || !users->is_object()) {
+        return false;
+    }
+    auto userId = expected.bundleUserInfo.userId;
+    auto entry = users->find(NameAndUserIdToKey(expected.bundleName, userId));
+    if (entry == users->end() || !entry->is_object()) {
+        return false;
+    }
+    auto current = entry->get<InnerBundleUserInfo>();
+    if (current.bundleName != expected.bundleName || current.bundleUserInfo.userId != userId ||
+        !current.HasSameInstalledIdentity(expected)) {
+        return false;
+    }
+    current.ReplaceIdentity(replacement);
+    current.WriteIdentityFields(*entry);
+    return true;
+}
 
 void from_json(const nlohmann::json &jsonObject, InnerAbilityInfo &innerAbilityInfo)
 {
@@ -536,6 +559,7 @@ InnerBundleInfo &InnerBundleInfo::operator=(const InnerBundleInfo &info)
     this->isSandboxApp_ = info.isSandboxApp_;
     this->isDualModeCloneApp_ = info.isDualModeCloneApp_;
     this->isCompressedPreload_ = info.isCompressedPreload_;
+    this->recordUserId_ = info.recordUserId_;
     this->currentPackage_ = info.currentPackage_;
     this->onlyCreateBundleUser_ = info.onlyCreateBundleUser_;
     this->innerModuleInfos_ = info.innerModuleInfos_;
@@ -769,6 +793,7 @@ void InnerBundleInfo::ToJson(nlohmann::json &jsonObject) const
     jsonObject[IS_DUAL_MODE_CLONE_APP] = isDualModeCloneApp_;
     jsonObject[CHECK_BY_SPM] = checkBySpm_;
     jsonObject[IS_COMPRESSED_PRELOAD] = isCompressedPreload_;
+    jsonObject[RECORD_USER_ID] = recordUserId_;
 }
 
 void from_json(const nlohmann::json &jsonObject, InnerModuleInfo &info)
@@ -1910,6 +1935,15 @@ int32_t InnerBundleInfo::FromJson(const nlohmann::json &jsonObject)
             isCompressedPreload_,
             false,
             parseResult);
+        // Non-required field: legacy records without the key keep INVALID_USERID (shared).
+        GetValueIfFindKey<int32_t>(jsonObject,
+            jsonObjectEnd,
+            RECORD_USER_ID,
+            recordUserId_,
+            JsonType::NUMBER,
+            false,
+            parseResult,
+            ArrayType::NOT_ARRAY);
     if (parseResult != ERR_OK) {
         APP_LOGE_NOFUNC("read InnerBundleInfo from database error code : %{public}d", parseResult);
     }
@@ -5981,6 +6015,24 @@ std::vector<std::string> InnerBundleInfo::GetAllExtensionDirs() const
         dirVec.emplace_back(dir);
     }
     return dirVec;
+}
+
+ErrCode InnerBundleInfo::GetExtensionSandboxDataDir(const std::string &extensionName,
+    const std::string &dataDir, std::string &dir) const
+{
+    dir.clear();
+    for (const auto &[key, extensionInfo] : baseExtensionInfos_) {
+        if (extensionInfo.type != ExtensionAbilityType::INPUTMETHOD ||
+            extensionInfo.name != extensionName || !extensionInfo.needCreateSandbox ||
+            extensionInfo.moduleName.empty() || extensionInfo.bundleName.empty()) {
+            continue;
+        }
+        dir = ServiceConstants::EXTENSION_DIR + extensionInfo.moduleName +
+            ServiceConstants::FILE_SEPARATOR_LINE + extensionInfo.name +
+            ServiceConstants::FILE_SEPARATOR_PLUS + dataDir;
+        return ERR_OK;
+    }
+    return ERR_BUNDLE_MANAGER_EXTENSION_SANDBOX_DIR_NOT_EXIST;
 }
 
 void InnerBundleInfo::SetApplicationFlags(ApplicationInfoFlag flag)
