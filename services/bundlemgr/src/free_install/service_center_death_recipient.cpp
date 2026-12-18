@@ -28,7 +28,7 @@ void ServiceCenterDeathRecipient::OnRemoteDied(const wptr<IRemoteObject> &wptrDe
         LOG_E(BMS_TAG_DEFAULT, "mgr pointer is nullptr");
         return;
     }
-    mgr->DeathRecipientSendCallback();
+    mgr->DeathRecipientSendCallback(active_);
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

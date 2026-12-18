@@ -4885,26 +4885,6 @@ HWTEST_F(BmsBundleAppControlTest, DeleteAppRunningControlRule_0200, Function | S
 }
 
 /**
- * @tc.number: SetAppRunningControlRuleCache_0100
- * @tc.name: Test SetAppRunningControlRuleCache by AppControlManager
- * @tc.desc: 1.SetAppRunningControlRuleCache test
- */
-HWTEST_F(BmsBundleAppControlTest, SetAppRunningControlRuleCache_0100, Function | SmallTest | Level1)
-{
-    auto appControlManager = DelayedSingleton<AppControlManager>::GetInstance();
-    ASSERT_NE(appControlManager, nullptr);
-    AppRunningControlRuleResult ruleParam;
-    ruleParam.controlMessage = CONTROL_MESSAGE;
-    std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
-    AppRunningControlRuleResult rule;
-    auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
-    EXPECT_TRUE(ret);
-    EXPECT_EQ(rule.controlMessage, ruleParam.controlMessage);
-    appControlManager->appRunningControlRuleResult_.clear();
-}
-
-/**
  * @tc.number: DeleteAppRunningControlRuleCache_0100
  * @tc.name: Test DeleteAppRunningControlRuleCache by AppControlManager
  * @tc.desc: 1.DeleteAppRunningControlRuleCache test
@@ -4916,7 +4896,7 @@ HWTEST_F(BmsBundleAppControlTest, DeleteAppRunningControlRuleCache_0100, Functio
     AppRunningControlRuleResult ruleParam;
     ruleParam.controlMessage = CONTROL_MESSAGE;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     appControlManager->DeleteAppRunningControlRuleCache(key);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
@@ -4935,7 +4915,7 @@ HWTEST_F(BmsBundleAppControlTest, DeleteAppRunningControlRuleCacheForUserId_0100
     AppRunningControlRuleResult ruleParam;
     ruleParam.controlMessage = CONTROL_MESSAGE;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     appControlManager->DeleteAppRunningControlRuleCacheForUserId(USERID);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
@@ -5120,7 +5100,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRule_0100, Function | Smal
     ruleParam.controlMessage = INVALID_MESSAGE;
     ruleParam.isEdm = true;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRule(BUNDLE_NAME, USERID, rule);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_SET_CONTROL);
@@ -5154,7 +5134,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRule_0200, Function | Smal
     ruleParam.controlMessage = CONTROL_MESSAGE;
     ruleParam.isEdm = true;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRule(BUNDLE_NAME, USERID, rule);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_SET_CONTROL);
@@ -6130,6 +6110,54 @@ HWTEST_F(BmsBundleAppControlTest, SetRunningRuleSettingStatusByUserId_0300, Func
 }
 
 /**
+ * @tc.number: GetAppRunningControlRule_InvalidateDuringQuery
+ * @tc.name: A rule invalidated during a DB query must not be refilled from the old result.
+ * @tc.desc: Invalidate exactly after the DB has produced an old result, then query twice more.
+ */
+HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRule_InvalidateDuringQuery, Function | SmallTest | Level1)
+{
+    auto dataMgr = DelayedSingleton<BundleMgrService>::GetInstance()->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    const std::string bundleName = "com.example.cache.refill.race";
+    InnerBundleInfo bundleInfo;
+    bundleInfo.baseBundleInfo_->appId = APPID;
+    bundleInfo.baseApplicationInfo_->bundleName = bundleName;
+    ASSERT_TRUE(dataMgr->bundleInfos_.emplace(bundleName, bundleInfo).second);
+    ScopeGuard bundleGuard([&] { dataMgr->bundleInfos_.erase(bundleName); });
+
+    AppControlManager manager;
+    class InvalidatingDb : public AppControlManagerRdb {
+    public:
+        explicit InvalidatingDb(AppControlManager &manager) : manager_(manager) {}
+        ErrCode GetAppRunningControlRule(const std::string &appId, int32_t userId,
+            AppRunningControlRuleResult &result) override
+        {
+            ++queries;
+            result.isEdm = false;
+            result.controlMessage = queries == 1 ? "old rule" : "new rule";
+            if (queries == 1) {
+                // Deterministic equivalent of a writer invalidating the cache before reader refill.
+                manager_.DeleteAppRunningControlRuleCache(appId + "_" + std::to_string(userId));
+            }
+            return ERR_OK;
+        }
+        int queries = 0;
+    private:
+        AppControlManager &manager_;
+    };
+    auto db = std::make_shared<InvalidatingDb>(manager);
+    manager.appControlManagerDb_ = db;
+    AppRunningControlRuleResult result;
+    ASSERT_EQ(manager.GetAppRunningControlRule(bundleName, USERID, result), ERR_OK);
+    EXPECT_EQ(result.controlMessage, "old rule");
+    ASSERT_EQ(manager.GetAppRunningControlRule(bundleName, USERID, result), ERR_OK);
+    EXPECT_EQ(result.controlMessage, "new rule");
+    ASSERT_EQ(manager.GetAppRunningControlRule(bundleName, USERID, result), ERR_OK);
+    EXPECT_EQ(result.controlMessage, "new rule");
+    EXPECT_EQ(db->queries, 2);
+}
+
+/**
  * @tc.number: GetAppRunningControlRuleCache_0100
  * @tc.name: Test GetAppRunningControlRuleCache by AppControlManager
  * @tc.desc: 1.GetAppRunningControlRuleCache test
@@ -6163,7 +6191,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0200, Function |
 /**
  * @tc.number: GetAppRunningControlRuleCache_0300
  * @tc.name: Test GetAppRunningControlRuleCache with controlWant by AppControlManager
- * @tc.desc: 1.SetAppRunningControlRuleCache with controlWant
+ * @tc.desc: 1.Populate cache with controlWant
  *           2.GetAppRunningControlRuleCache returns true and deep-copies controlWant
  *           3.Cached entry retains its own controlWant
  */
@@ -6177,7 +6205,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0300, Function |
     ruleParam.controlWant = std::make_shared<Want>();
     ruleParam.controlWant->SetParam("testKey", std::string("testValue"));
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
     EXPECT_TRUE(ret);
@@ -6191,7 +6219,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0300, Function |
 /**
  * @tc.number: GetAppRunningControlRuleCache_0400
  * @tc.name: Test GetAppRunningControlRuleCache twice with controlWant for deep copy independence
- * @tc.desc: 1.SetAppRunningControlRuleCache with controlWant
+ * @tc.desc: 1.Populate cache with controlWant
  *           2.GetAppRunningControlRuleCache twice, both return independent deep copies
  */
 HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0400, Function | SmallTest | Level1)
@@ -6203,7 +6231,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0400, Function |
     ruleParam.controlMessage = CONTROL_MESSAGE;
     ruleParam.controlWant = std::make_shared<Want>();
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     AppRunningControlRuleResult rule1;
     auto ret1 = appControlManager->GetAppRunningControlRuleCache(key, rule1);
     EXPECT_TRUE(ret1);
@@ -6220,7 +6248,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0400, Function |
 /**
  * @tc.number: GetAppRunningControlRuleCache_0500
  * @tc.name: Test GetAppRunningControlRuleCache with controlWant as nullptr in cache
- * @tc.desc: 1.SetAppRunningControlRuleCache with controlWant=nullptr
+ * @tc.desc: 1.Populate cache with controlWant=nullptr
  *           2.GetAppRunningControlRuleCache returns true, rule.controlWant remains nullptr
  */
 HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0500, Function | SmallTest | Level1)
@@ -6232,7 +6260,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0500, Function |
     ruleParam.controlMessage = CONTROL_MESSAGE;
     ruleParam.controlWant = nullptr;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
     EXPECT_TRUE(ret);
@@ -6244,7 +6272,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0500, Function |
 /**
  * @tc.number: GetAppRunningControlRuleCache_0600
  * @tc.name: Test GetAppRunningControlRuleCache after cache clear
- * @tc.desc: 1.SetAppRunningControlRuleCache
+ * @tc.desc: 1.Populate cache
  *           2.Clear cache
  *           3.GetAppRunningControlRuleCache returns false
  */
@@ -6256,7 +6284,7 @@ HWTEST_F(BmsBundleAppControlTest, GetAppRunningControlRuleCache_0600, Function |
     AppRunningControlRuleResult ruleParam;
     ruleParam.controlMessage = CONTROL_MESSAGE;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     appControlManager->appRunningControlRuleResult_.clear();
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);
@@ -6275,7 +6303,7 @@ HWTEST_F(BmsBundleAppControlTest, DeleteAppRunningControlRuleCache_0200, Functio
     AppRunningControlRuleResult ruleParam;
     ruleParam.controlMessage = CONTROL_MESSAGE;
     std::string key = APPID + std::string("_") + std::to_string(USERID);
-    appControlManager->SetAppRunningControlRuleCache(key, ruleParam);
+    appControlManager->appRunningControlRuleResult_.emplace(key, ruleParam);
     appControlManager->DeleteAppRunningControlRuleCache("");
     AppRunningControlRuleResult rule;
     auto ret = appControlManager->GetAppRunningControlRuleCache(key, rule);

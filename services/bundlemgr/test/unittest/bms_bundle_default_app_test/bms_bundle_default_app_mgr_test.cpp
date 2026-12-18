@@ -15,6 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 #define private public
 #include "aot/aot_executor.h"
 #include "bundle_info.h"
@@ -47,6 +50,7 @@ void SetIsSelfCalling(bool value);
 namespace OHOS {
 namespace {
 const std::string BUNDLE_NAME = "com.test.defaultApp";
+const std::string USER_CHOICE_BUNDLE = "com.test.userChoice";
 const std::string MODULE_NAME = "module01";
 const std::string ABILITY_NAME = "BROWSER";
 const std::string DEFAULT_FILE_TYPE_VIDEO_MP4 = "video/mp4";
@@ -230,6 +234,47 @@ public:
 private:
     std::map<int32_t, std::map<std::string, Element>> store_;
 };
+
+class RaceGateDb : public FakeDefaultAppDb {
+public:
+    bool GetDefaultApplicationInfo(int32_t userId, const std::string& type, Element& element) override
+    {
+        if (type == gateType_ && std::this_thread::get_id() == installThreadId_
+            && armed_.load() && armed_.exchange(false)) {
+            gateFired_ = true;
+            {
+                std::lock_guard<std::mutex> lock(gateMutex_);
+                t2CanStart_ = true;
+            }
+            t2go_.notify_one();
+            if (DefaultAppMgr::GetInstance().mutex_.try_lock()) {
+                DefaultAppMgr::GetInstance().mutex_.unlock();
+                std::unique_lock<std::mutex> lock(gateMutex_);
+                t2done_.wait(lock, [this] { return t2Finished_; });
+            }
+        }
+        return FakeDefaultAppDb::GetDefaultApplicationInfo(userId, type, element);
+    }
+
+    std::atomic<bool> armed_ { false };
+    std::atomic<bool> gateFired_ { false };
+    bool t2CanStart_ = false;
+    bool t2Finished_ = false;
+    std::thread::id installThreadId_;
+    std::string gateType_;
+    std::mutex gateMutex_;
+    std::condition_variable t2go_;
+    std::condition_variable t2done_;
+};
+
+Element MakeElement(const std::string& bundleName)
+{
+    Element element;
+    element.bundleName = bundleName;
+    element.moduleName = MODULE_NAME;
+    element.abilityName = ABILITY_NAME;
+    return element;
+}
 } // namespace
 
 class DefaultAppChangedTestEventSubscriber;
@@ -1764,6 +1809,57 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, HandleInstallBundle_1000, Function | SmallT
     DefaultAppMgr::GetInstance().HandleInstallBundle(userId, bundleName);
     std::map<std::string, Element> currentInfos;
     ASSERT_FALSE(DefaultAppMgr::GetInstance().defaultAppDb_->GetDefaultApplicationInfos(userId, currentInfos));
+}
+
+/**
+ * @tc.number: HandleInstallBundle_1100
+ * @tc.name: HandleInstallBundle keeps a concurrent manual default-app choice
+ * @tc.desc: bug5: RaceGateDb completes a concurrent manual SetDefaultApplicationInternal between
+ *           the snapshot read and the re-entered write; the user's choice must survive, and
+ *           gateFired_ guards against a silently skipped gate (false green).
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, HandleInstallBundle_1100, Function | MediumTest | Level2)
+{
+    ResetBrowserPermissionConfigForTest();
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, BUNDLE_NAME, BROWSER_USER_ID);
+    InstallGrantedBrowser(dataMgr, USER_CHOICE_BUNDLE, BROWSER_USER_ID);
+    auto raceDb = std::make_shared<RaceGateDb>();
+    Element customElement = MakeElement(BUNDLE_NAME);
+    Element userChoiceElement = MakeElement(USER_CHOICE_BUNDLE);
+    int32_t edcUserId = DefaultAppMgr::GetInstance().GetEdcUserId(BROWSER_USER_ID);
+    raceDb->Put(edcUserId, BROWSER, customElement);
+    raceDb->Put(BROWSER_USER_ID, BROWSER, customElement);
+    raceDb->Put(-1, BROWSER, customElement);
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = raceDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+    raceDb->gateType_ = BROWSER;
+    raceDb->installThreadId_ = std::this_thread::get_id();
+    raceDb->armed_ = true;
+    std::thread userThread([&raceDb, &userChoiceElement] {
+        std::unique_lock<std::mutex> lock(raceDb->gateMutex_);
+        raceDb->t2go_.wait(lock, [&raceDb] { return raceDb->t2CanStart_; });
+        lock.unlock();
+        DefaultAppMgr::GetInstance().SetDefaultApplicationInternal(
+            BROWSER_USER_ID, BROWSER, userChoiceElement);
+        lock.lock();
+        raceDb->t2Finished_ = true;
+        lock.unlock();
+        raceDb->t2done_.notify_one();
+    });
+    DefaultAppMgr::GetInstance().HandleInstallBundle(BROWSER_USER_ID, BUNDLE_NAME);
+    userThread.join();
+    EXPECT_TRUE(raceDb->gateFired_.load());
+    Element finalElement;
+    EXPECT_TRUE(raceDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, finalElement));
+    EXPECT_EQ(finalElement.bundleName, USER_CHOICE_BUNDLE);
 }
 
 /**

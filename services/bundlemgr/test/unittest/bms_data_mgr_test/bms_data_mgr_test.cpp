@@ -12596,33 +12596,6 @@ HWTEST_F(BmsDataMgrTest, UpdateInnerBundleInfo_0008, Function | SmallTest | Leve
 }
 
 /**
- * @tc.number: SaveOverlayInfo_0001
- * @tc.name: SaveOverlayInfo
- * @tc.desc: test SaveOverlayInfo when bundle does not exist in bundleInfos_
- */
-HWTEST_F(BmsDataMgrTest, SaveOverlayInfo_0001, Function | SmallTest | Level0)
-{
-    auto dataMgr = GetDataMgr();
-    ASSERT_NE(dataMgr, nullptr);
-
-    std::string nonExistentBundleName = "com.ohos.nonexistent.overlay.target";
-    InnerBundleInfo innerBundleInfo;
-    BundleInfo bundleInfo;
-    bundleInfo.name = nonExistentBundleName;
-    bundleInfo.applicationInfo.name = "NonExistentOverlayTarget";
-    ApplicationInfo applicationInfo;
-    applicationInfo.name = nonExistentBundleName;
-    applicationInfo.deviceId = DEVICE_ID;
-    applicationInfo.bundleName = nonExistentBundleName;
-    innerBundleInfo.SetBaseBundleInfo(bundleInfo);
-    innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
-
-    dataMgr->bundleInfos_.clear();
-    dataMgr->SaveOverlayInfo(nonExistentBundleName, innerBundleInfo);
-    EXPECT_TRUE(dataMgr->bundleInfos_.empty());
-}
-
-/**
  * @tc.number: CheckHspVersionIsRelied_0001
  * @tc.name: CheckHspVersionIsRelied
  * @tc.desc: test CheckHspVersionIsRelied when other bundle depends on the hsp module

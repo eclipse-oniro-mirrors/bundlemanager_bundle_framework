@@ -1095,6 +1095,24 @@ HWTEST_F(BmsBundleFreeInstallTest, BundleConnectAbilityMgr_0001, Function | Smal
 }
 
 /**
+ * @tc.name: RetiredConnectionDoesNotChangeCurrentState
+ * @tc.desc: Late disconnect and death callbacks must not invalidate a replacement connection.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, RetiredConnectionDoesNotChangeCurrentState, Function | SmallTest | Level1)
+{
+    auto manager = std::make_shared<BundleConnectAbilityMgr>();
+    sptr<ServiceCenterConnection> oldConnection = new ServiceCenterConnection(
+        manager->connectState_, manager->cv_, manager->mutex_, manager);
+    oldConnection->Retire();
+    manager->connectState_ = ServiceCenterConnectState::CONNECTED;
+    oldConnection->OnAbilityDisconnectDone(ElementName(), ERR_OK);
+    EXPECT_EQ(manager->connectState_, ServiceCenterConnectState::CONNECTED);
+    manager->DeathRecipientSendCallback(oldConnection->active_);
+    EXPECT_EQ(manager->connectState_, ServiceCenterConnectState::CONNECTED);
+    EXPECT_EQ(oldConnection->GetRemoteObject(), nullptr);
+}
+
+/**
  * @tc.number: BundleConnectAbilityMgr_0003
  * Function: GetBundleConnectAbilityMgr
  * @tc.name: test GetBundleConnectAbilityMgr

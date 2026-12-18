@@ -22,7 +22,9 @@
 #include "bundle_overlay_manager.h"
 #include "bundle_mgr_service.h"
 
+#include <atomic>
 #include <map>
+#include <thread>
 
 using namespace testing::ext;
 using namespace OHOS::AppExecFwk;
@@ -60,6 +62,7 @@ const int32_t DEFAULT_OVERLAY_BUNDLE_INFO = 0;
 const int32_t WAIT_TIME = 2; // init mocked bms
 constexpr int32_t OVERLAY_MAXIMUM_PRIORITY = 100;
 const int32_t TEST_ENUM_FIVE = 5;
+const int32_t CONCURRENT_ROUNDS = 200;
 } // namespace
 
 class BmsBundleOverlayCheckerTest : public testing::Test {
@@ -78,6 +81,8 @@ public:
     void ClearDataMgr();
     void ResetDataMgr();
     void AddInnerBundleInfoNoModuleInfo();
+    void BuildExternalOverlayInfo(InnerBundleInfo &info);
+    void AddOverlayConnectionTarget(const std::string &targetName);
 
     const std::shared_ptr<BundleDataMgr> GetBundleDataMgr() const;
     const std::shared_ptr<BundleOverlayInstallChecker> GetBundleOverlayChecker() const;
@@ -200,6 +205,50 @@ void BmsBundleOverlayCheckerTest::AddInnerBundleInfoNoModuleInfo()
     oldInfo.SetBaseApplicationInfo(targetApplicationInfo);
     dataMgr->UpdateBundleInstallState(TEST_BUNDLE_NAME, InstallState::INSTALL_START);
     dataMgr->AddInnerBundleInfo(TEST_BUNDLE_NAME, oldInfo);
+}
+
+void BmsBundleOverlayCheckerTest::BuildExternalOverlayInfo(InnerBundleInfo &info)
+{
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = TEST_PACK_AGE;
+    moduleInfo.distro.moduleType = Profile::MODULE_TYPE_ENTRY;
+    moduleInfo.targetModuleName = TARGET_MODULE_NAME;
+    std::map<std::string, InnerModuleInfo> innerModuleInfos;
+    innerModuleInfos[TEST_PACK_AGE] = moduleInfo;
+    BundleInfo bundleInfo;
+    bundleInfo.name = TEST_BUNDLE_NAME2;
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = TEST_BUNDLE_NAME2;
+    info.AddInnerModuleInfo(innerModuleInfos);
+    info.SetBaseBundleInfo(bundleInfo);
+    info.SetBaseApplicationInfo(applicationInfo);
+    info.SetOverlayType(OVERLAY_EXTERNAL_BUNDLE);
+}
+
+void BmsBundleOverlayCheckerTest::AddOverlayConnectionTarget(const std::string &targetName)
+{
+    InnerBundleInfo targetInfo;
+    InnerModuleInfo targetModule;
+    targetModule.moduleName = TARGET_MODULE_NAME;
+    targetInfo.InsertInnerModuleInfo(TARGET_MODULE_NAME, targetModule);
+    BundleInfo bundleInfo;
+    bundleInfo.name = targetName;
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = targetName;
+    targetInfo.SetBaseBundleInfo(bundleInfo);
+    targetInfo.SetBaseApplicationInfo(applicationInfo);
+    OverlayModuleInfo overlayModuleInfo;
+    overlayModuleInfo.moduleName = TEST_PACK_AGE;
+    overlayModuleInfo.targetModuleName = TARGET_MODULE_NAME;
+    overlayModuleInfo.bundleName = TEST_BUNDLE_NAME2;
+    targetInfo.AddOverlayModuleInfo(overlayModuleInfo);
+    OverlayBundleInfo overlayBundleInfo;
+    overlayBundleInfo.bundleName = TEST_BUNDLE_NAME2;
+    targetInfo.AddOverlayBundleInfo(overlayBundleInfo);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->UpdateBundleInstallState(targetName, InstallState::INSTALL_START);
+    dataMgr->AddInnerBundleInfo(targetName, targetInfo);
 }
 
 void BmsBundleOverlayCheckerTest::UninstallBundleInfo()
@@ -3321,5 +3370,114 @@ HWTEST_F(BmsBundleOverlayCheckerTest, CheckVersionCode_0100, Function | SmallTes
     InnerBundleInfo info;
     auto ret = checker.CheckVersionCode(newInfos, info);
     EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
+ * @tc.number: OverlayDataMgr_5300
+ * @tc.name: test OverlayDataMgr of RemoveOverlayModuleConnection.
+ * @tc.desc: 1.external overlay target bundle is not installed.
+ *           2.remove connection ignores and returns ERR_OK.
+ * @tc.require: issueI6F3H9
+ */
+HWTEST_F(BmsBundleOverlayCheckerTest, OverlayDataMgr_5300, Function | SmallTest | Level0)
+{
+    OverlayDataMgr overlayDataMgr;
+    InnerBundleInfo newInfo;
+    InnerBundleInfo oldInfo;
+    BuildExternalOverlayInfo(newInfo);
+    BuildExternalOverlayInfo(oldInfo);
+    newInfo.SetTargetBundleName(NO_EXIST);
+    oldInfo.SetTargetBundleName(NO_EXIST);
+    auto res = overlayDataMgr.RemoveOverlayModuleConnection(newInfo, oldInfo);
+    EXPECT_EQ(res, ERR_OK);
+}
+
+/**
+ * @tc.number: OverlayDataMgr_5400
+ * @tc.name: test OverlayDataMgr of RemoveOverlayModuleConnection.
+ * @tc.desc: 1.remove overlay connection and update same target concurrently.
+ *           2.neither update is lost after atomic process.
+ * @tc.require: issueI6F3H9
+ */
+HWTEST_F(BmsBundleOverlayCheckerTest, OverlayDataMgr_5400, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    OverlayDataMgr overlayDataMgr;
+    InnerBundleInfo newInfo;
+    InnerBundleInfo oldInfo;
+    BuildExternalOverlayInfo(newInfo);
+    BuildExternalOverlayInfo(oldInfo);
+    ErrCode removeRet = ERR_OK;
+    ErrCode updateRet = ERR_OK;
+    int32_t anomaly = 0;
+    for (int32_t round = 0; round < CONCURRENT_ROUNDS; ++round) {
+        std::string targetName = TARGET_BUNDLE_NAME + std::to_string(round);
+        newInfo.SetTargetBundleName(targetName);
+        oldInfo.SetTargetBundleName(targetName);
+        AddOverlayConnectionTarget(targetName);
+        std::atomic<bool> go = false;
+        std::thread removeThread([&go, &removeRet, &overlayDataMgr, &newInfo, &oldInfo]() {
+            while (!go.load()) { std::this_thread::yield(); }
+            removeRet = overlayDataMgr.RemoveOverlayModuleConnection(newInfo, oldInfo);
+        });
+        std::thread updateThread([&go, &updateRet, &dataMgr, &targetName]() {
+            while (!go.load()) { std::this_thread::yield(); }
+            updateRet = dataMgr->AtomicProcessWithBundleInfo(targetName,
+                [](InnerBundleInfo &info) -> ErrCode {
+                    InnerModuleInfo marker;
+                    marker.moduleName = TEST_MODULE_NAME_ONE;
+                    info.AddInnerModuleInfo({{ TEST_MODULE_NAME_ONE, marker }});
+                    return ERR_OK;
+                });
+        });
+        go.store(true);
+        removeThread.join();
+        updateThread.join();
+        InnerBundleInfo latestInfo;
+        bool targetFetched = dataMgr->FetchInnerBundleInfo(targetName, latestInfo);
+        auto markerModule = latestInfo.GetInnerModuleInfoByModuleName(TEST_MODULE_NAME_ONE);
+        auto targetModule = latestInfo.GetInnerModuleInfoByModuleName(TARGET_MODULE_NAME);
+        anomaly += (targetFetched && markerModule.has_value()
+            && targetModule.has_value() && targetModule->overlayModuleInfo.empty()) ? 0 : 1;
+        dataMgr->UpdateBundleInstallState(targetName, InstallState::UNINSTALL_START);
+        dataMgr->UpdateBundleInstallState(targetName, InstallState::UNINSTALL_SUCCESS);
+    }
+    EXPECT_EQ(anomaly, 0);
+    EXPECT_EQ(removeRet, ERR_OK);
+    EXPECT_EQ(updateRet, ERR_OK);
+}
+
+/**
+ * @tc.number: OverlayDataMgr_5500
+ * @tc.name: test OverlayDataMgr of RemoveOverlayModuleConnection.
+ * @tc.desc: 1.external overlay bundle changes target bundle name.
+ *           2.all connections are removed from the old target bundle.
+ * @tc.require: issueI6F3H9
+ */
+HWTEST_F(BmsBundleOverlayCheckerTest, OverlayDataMgr_5500, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    OverlayDataMgr overlayDataMgr;
+    InnerBundleInfo newInfo;
+    InnerBundleInfo oldInfo;
+    BuildExternalOverlayInfo(newInfo);
+    BuildExternalOverlayInfo(oldInfo);
+    std::string oldTargetName = TARGET_BUNDLE_NAME + std::string("Old");
+    std::string newTargetName = TARGET_BUNDLE_NAME + std::string("New");
+    newInfo.SetTargetBundleName(newTargetName);
+    oldInfo.SetTargetBundleName(oldTargetName);
+    AddOverlayConnectionTarget(oldTargetName);
+    auto res = overlayDataMgr.RemoveOverlayModuleConnection(newInfo, oldInfo);
+    EXPECT_EQ(res, ERR_OK);
+    InnerBundleInfo latestInfo;
+    EXPECT_TRUE(dataMgr->FetchInnerBundleInfo(oldTargetName, latestInfo));
+    auto targetModule = latestInfo.GetInnerModuleInfoByModuleName(TARGET_MODULE_NAME);
+    EXPECT_TRUE(targetModule.has_value());
+    EXPECT_TRUE(targetModule->overlayModuleInfo.empty());
+    EXPECT_TRUE(latestInfo.GetOverlayBundleInfo().empty());
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(oldTargetName, InstallState::UNINSTALL_START));
+    EXPECT_TRUE(dataMgr->UpdateBundleInstallState(oldTargetName, InstallState::UNINSTALL_SUCCESS));
 }
 } // OHOS

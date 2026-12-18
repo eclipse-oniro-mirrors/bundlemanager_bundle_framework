@@ -142,7 +142,6 @@ private:
     ErrCode CheckControlRules(const std::vector<AppRunningControlRule> &controlRules, int32_t userId);
     void SetRunningRuleSettingStatusByUserId(int32_t userId, RunningRuleSettingStatus runningRuleSettingStatus);
     RunningRuleSettingStatus GetRunningRuleSettingStatusByUserId(int32_t userId);
-    void SetAppRunningControlRuleCache(const std::string &key, AppRunningControlRuleResult controlRuleResult);
     bool GetAppRunningControlRuleCache(const std::string &key, AppRunningControlRuleResult &controlRuleResult);
     void DeleteAppRunningControlRuleCache(const std::string &key);
     void DeleteAppRunningControlRuleCacheForUserId(int32_t userId);
@@ -152,6 +151,7 @@ private:
 
     std::atomic<bool> isAppInstallControlEnabled_  { false };
     std::mutex appRunningControlMutex_;
+    std::atomic<uint64_t> appRunningControlRuleCacheGeneration_ { 0 };
     std::mutex abilityRunningControlRuleMutex_;
     std::atomic<uint64_t> abilityRunningControlRuleCacheGeneration_ { 0 };
     std::mutex runningRuleSettingStatusMutex_;

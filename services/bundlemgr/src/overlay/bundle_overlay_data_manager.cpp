@@ -236,23 +236,25 @@ ErrCode OverlayDataMgr::RemoveOverlayModuleConnection(const InnerBundleInfo &new
         if (GetBundleDataMgr() != ERR_OK) {
             return ERR_BUNDLEMANAGER_OVERLAY_INSTALLATION_FAILED_INTERNAL_ERROR;
         }
-        InnerBundleInfo targetInnerBundleInfo;
         const auto &targetBundleName = oldInfo.GetTargetBundleName();
-        if (!dataMgr_->QueryOverlayInnerBundleInfo(targetBundleName, targetInnerBundleInfo)) {
+        auto removeConnection = [&](InnerBundleInfo &targetInnerBundleInfo) -> ErrCode {
+            if (newInfo.GetTargetBundleName() != targetBundleName) {
+                targetInnerBundleInfo.RemoveAllOverlayModuleInfo(newInfo.GetBundleName());
+                targetInnerBundleInfo.RemoveOverLayBundleInfo(newInfo.GetBundleName());
+            } else {
+                targetInnerBundleInfo.RemoveOverlayModuleInfo(oldInnerModuleInfos.at(moduleName).targetModuleName,
+                    newInfo.GetBundleName(), moduleName);
+            }
+            targetInnerBundleInfo.SetBundleStatus(InnerBundleInfo::BundleStatus::ENABLED);
+            return ERR_OK;
+        };
+        ErrCode result = dataMgr_->AtomicProcessWithBundleInfo(targetBundleName, removeConnection);
+        if (result == ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST) {
             APP_LOGW("no bundle with bundleName %{public}s installed", targetBundleName.c_str());
             return ERR_OK;
+        } else if (result != ERR_OK) {
+            APP_LOGE("save overlay connection failed, result: %{public}d", result);
         }
-        // external overlay bundle change target bundle name
-        if (newInfo.GetTargetBundleName() != oldInfo.GetTargetBundleName()) {
-            // remove all module connection in old targetBundle
-            targetInnerBundleInfo.RemoveAllOverlayModuleInfo(newInfo.GetBundleName());
-            targetInnerBundleInfo.RemoveOverLayBundleInfo(newInfo.GetBundleName());
-        } else {
-            targetInnerBundleInfo.RemoveOverlayModuleInfo(oldInnerModuleInfos.at(moduleName).targetModuleName,
-                newInfo.GetBundleName(), moduleName);
-        }
-        // save target innerBundleInfo
-        dataMgr_->SaveOverlayInfo(targetBundleName, targetInnerBundleInfo);
     }
     return ERR_OK;
 }

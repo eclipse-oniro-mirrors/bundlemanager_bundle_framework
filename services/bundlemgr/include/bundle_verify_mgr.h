@@ -17,6 +17,7 @@
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_BUNDLE_VERIFY_MGR_H
 
 #include <cstdint>
+#include <mutex>
 #include <unordered_map>
 
 #include "appexecfwk_errors.h"
@@ -48,6 +49,7 @@ public:
     static ErrCode ConvertHapVerifyResultCode(int32_t verifyResultCode, int32_t ret = 0);
 
 private:
+    static std::mutex debugMutex_;
     static bool isDebug_;
 };
 }  // namespace AppExecFwk

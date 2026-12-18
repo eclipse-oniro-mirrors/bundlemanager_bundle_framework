@@ -445,14 +445,21 @@ void BundleConnectAbilityMgr::LoadService(int32_t saId) const
     LOG_I(BMS_TAG_DEFAULT, "LoadService end");
 }
 
-void BundleConnectAbilityMgr::DisconnectAbility()
+void BundleConnectAbilityMgr::DisconnectAbility(bool needLock)
 {
-    std::unique_lock<std::mutex> mutexLock(mutex_);
+    std::unique_lock<std::mutex> mutexLock(mutex_, std::defer_lock);
+    if (needLock) {
+        mutexLock.lock();
+    }
     if (serviceCenterConnection_ != nullptr) {
         LOG_I(BMS_TAG_DEFAULT, "DisconnectAbility");
         int result = AbilityManagerClient::GetInstance()->DisconnectAbility(serviceCenterConnection_);
         if (result != ERR_OK) {
             LOG_E(BMS_TAG_DEFAULT, "disconnect fail, resultCode: %{public}d", result);
+        } else {
+            serviceCenterConnection_->Retire();
+            connectState_ = ServiceCenterConnectState::DISCONNECTED;
+            cv_.notify_all();
         }
     }
 }
@@ -482,6 +489,7 @@ bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemot
 {
     LOG_I(BMS_TAG_DEFAULT, "ConnectAbility start target bundle = %{public}s", want.GetBundle().c_str());
     std::unique_lock<std::mutex> lock(mutex_);
+    ++disconnectGeneration_;
     serialQueue_->CancelDelayTask(DISCONNECT_DELAY_TASK);
     if (connectState_ == ServiceCenterConnectState::CONNECTING) {
         WaitFromConnecting(lock);
@@ -518,14 +526,33 @@ bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemot
 
 void BundleConnectAbilityMgr::DisconnectDelay()
 {
-    auto disconnectFunc = [connect = shared_from_this()]() {
-        LOG_I(BMS_TAG_DEFAULT, "disconnectFunc Disconnect Ability");
+    std::unique_lock<std::mutex> stateLock(mutex_);
+    std::unique_lock<std::mutex> mapLock(mapMutex_);
+    if (connectState_ != ServiceCenterConnectState::CONNECTED || !freeInstallParamsMap_.empty()) {
+        return;
+    }
+    LOG_I(BMS_TAG_DEFAULT, "DisconnectDelay");
+    uint64_t generation = ++disconnectGeneration_;
+    auto disconnectFunc = [connect = shared_from_this(), generation]() {
         BundleMemoryGuard memoryGuard;
         if (connect) {
-            connect->DisconnectAbility();
+            connect->DisconnectAbilityIfIdle(generation);
         }
     };
     serialQueue_->ScheduleDelayTask(DISCONNECT_DELAY_TASK, DISCONNECT_DELAY, disconnectFunc);
+}
+
+void BundleConnectAbilityMgr::DisconnectAbilityIfIdle(uint64_t generation)
+{
+    std::unique_lock<std::mutex> stateLock(mutex_);
+    std::unique_lock<std::mutex> mapLock(mapMutex_);
+    if (generation != disconnectGeneration_ || connectState_ != ServiceCenterConnectState::CONNECTED ||
+        !freeInstallParamsMap_.empty()) {
+        return;
+    }
+    mapLock.unlock();
+    LOG_I(BMS_TAG_DEFAULT, "disconnectFunc Disconnect Ability");
+    DisconnectAbility(false);
 }
 
 void BundleConnectAbilityMgr::SendCallBack(
@@ -547,13 +574,8 @@ void BundleConnectAbilityMgr::SendCallBack(
     freeInstallParamsMap_.erase(transactId);
     LOG_I(BMS_TAG_DEFAULT, "erase map size = %{public}zu, transactId = %{public}s",
         freeInstallParamsMap_.size(), transactId.c_str());
-    if (freeInstallParamsMap_.size() == 0) {
-        if (connectState_ == ServiceCenterConnectState::CONNECTED) {
-            LOG_I(BMS_TAG_DEFAULT, "DisconnectDelay");
-            DisconnectDelay();
-        }
-    }
     lock.unlock();
+    DisconnectDelay();
 
     MessageParcel data;
     if (!data.WriteInterfaceToken(ATOMIC_SERVICE_STATUS_CALLBACK_TOKEN)) {
@@ -611,10 +633,13 @@ void BundleConnectAbilityMgr::SendCallBack(const std::string &transactId, const 
     }
 }
 
-void BundleConnectAbilityMgr::DeathRecipientSendCallback()
+void BundleConnectAbilityMgr::DeathRecipientSendCallback(const std::shared_ptr<std::atomic<bool>> &active)
 {
     LOG_I(BMS_TAG_DEFAULT, "DeathRecipientSendCallback start");
     std::unique_lock<std::mutex> mutexLock(mutex_);
+    if (active != nullptr && !active->load()) {
+        return;
+    }
     connectState_ = ServiceCenterConnectState::DISCONNECTED;
     std::unique_lock<std::mutex> lock(mapMutex_);
     LOG_I(BMS_TAG_DEFAULT, "freeInstallParamsMap size = %{public}zu", freeInstallParamsMap_.size());
@@ -707,12 +732,8 @@ void BundleConnectAbilityMgr::OnServiceCenterReceived(std::string installResultS
     freeInstallParamsMap_.erase(installResult.result.transactId);
     LOG_I(BMS_TAG_DEFAULT, "erase map size = %{public}zu, transactId = %{public}s",
         freeInstallParamsMap_.size(), installResult.result.transactId.c_str());
-    if (freeInstallParamsMap_.size() == 0) {
-        if (connectState_ == ServiceCenterConnectState::CONNECTED) {
-            LOG_I(BMS_TAG_DEFAULT, "DisconnectDelay");
-            DisconnectDelay();
-        }
-    }
+    lock.unlock();
+    DisconnectDelay();
 }
 
 void BundleConnectAbilityMgr::OutTimeMonitor(std::string transactId)
@@ -789,6 +810,7 @@ void BundleConnectAbilityMgr::SendRequest(int32_t flag, const TargetAbilityInfo 
     int32_t result = serviceCenterRemoteObject->SendRequest(flag, data, reply, option);
     if (result != ERR_OK) {
         LOG_E(BMS_TAG_DEFAULT, "Failed to sendRequest, result = %{public}d", result);
+        mutexLock.unlock();
         SendCallBack(FreeInstallErrorCode::CONNECT_ERROR, want, userId, targetAbilityInfo.targetInfo.transactId);
         SendSysEvent(FreeInstallErrorCode::CONNECT_ERROR, want, userId);
         return;

@@ -123,6 +123,16 @@ ErrCode BundleCloneInstaller::InstallCloneApp(const std::string &bundleName,
 ErrCode BundleCloneInstaller::UninstallCloneApp(const std::string &bundleName, const int32_t userId,
     const int32_t appIndex, bool sync, const DestroyAppCloneParam &destroyAppCloneParam)
 {
+    if (GetDataMgr() != ERR_OK) {
+        return ERR_APPEXECFWK_CLONE_UNINSTALL_INTERNAL_ERROR;
+    }
+    std::lock_guard<std::mutex> bundleLock(dataMgr_->GetBundleMutex(bundleName));
+    return UninstallCloneAppInternal(bundleName, userId, appIndex, sync, destroyAppCloneParam);
+}
+
+ErrCode BundleCloneInstaller::UninstallCloneAppInternal(const std::string &bundleName,
+    int32_t userId, int32_t appIndex, bool sync, const DestroyAppCloneParam &destroyAppCloneParam)
+{
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     APP_LOGD("UninstallCloneApp %{public}s _ %{public}d begin", bundleName.c_str(), appIndex);
 
@@ -218,7 +228,8 @@ ErrCode BundleCloneInstaller::UninstallAllCloneApps(const std::string &bundleNam
             ServiceConstants::BMS_TRUE);
     }
     for (auto it = userInfo.cloneInfos.begin(); it != userInfo.cloneInfos.end(); it++) {
-        if (UninstallCloneApp(bundleName, userId, atoi(it->first.c_str()), sync, destroyAppCloneParam) != ERR_OK) {
+        if (UninstallCloneAppInternal(bundleName, userId, atoi(it->first.c_str()), sync,
+            destroyAppCloneParam) != ERR_OK) {
             APP_LOGE("UninstallCloneApp failed, appIndex %{public}s", it->first.c_str());
             result = ERR_APPEXECFWK_CLONE_UNINSTALL_INTERNAL_ERROR;
         }

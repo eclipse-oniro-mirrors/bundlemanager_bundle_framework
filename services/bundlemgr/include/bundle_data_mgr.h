@@ -1388,8 +1388,6 @@ public:
 
     bool QueryOverlayInnerBundleInfo(const std::string &bundleName, InnerBundleInfo &info);
 
-    void SaveOverlayInfo(const std::string &bundleName, InnerBundleInfo &innerBundleInfo);
-
     ErrCode GetAppProvisionInfo(const std::string &bundleName, int32_t userId,
         AppProvisionInfo &appProvisionInfo);
     void GetBundleNameList(const int32_t userId, std::vector<std::string>& bundleNameList);

@@ -17,6 +17,7 @@
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_FREE_INSTALL_BUNDLE_CONNECT_ABILITY_H
 
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <string>
 
@@ -78,7 +79,7 @@ public:
     /**
      * @brief SendCallback to ability manager service for death recipient
      */
-    void DeathRecipientSendCallback();
+    void DeathRecipientSendCallback(const std::shared_ptr<std::atomic<bool>> &active = nullptr);
 
     /**
      * @brief Connecte service center
@@ -96,7 +97,7 @@ public:
     /**
      * @brief Disconnect service center
      */
-    void DisconnectAbility();
+    void DisconnectAbility(bool needLock = true);
 
     bool SendRequest(int32_t code, MessageParcel &data, MessageParcel &reply);
 
@@ -253,6 +254,7 @@ private:
     void WaitFromConnecting(std::unique_lock<std::mutex> &lock);
     void WaitFromConnected(std::unique_lock<std::mutex> &lock);
     void DisconnectDelay();
+    void DisconnectAbilityIfIdle(uint64_t generation);
 
     void PreloadRequest(int32_t flag, const TargetAbilityInfo &targetAbilityInfo);
     bool ProcessPreloadCheck(const TargetAbilityInfo &targetAbilityInfo);
@@ -272,9 +274,10 @@ private:
     bool CheckSubPackageName(const InnerBundleInfo &innerBundleInfo, const Want &want);
 
     int32_t connectState_ = ServiceCenterConnectState::DISCONNECTED;
+    uint64_t disconnectGeneration_ = 0;
     mutable std::atomic<int> transactId_ = 0;
     sptr<ServiceCenterConnection> serviceCenterConnection_;
-    // maintain the order of using locks. mutex_ >> remoteObejctMutex_ >> mapMutex_
+    // Lock order: mutex_ >> ServiceCenterConnection::remoteObjectMutex_ >> mapMutex_.
     std::mutex mutex_;
     std::mutex mapMutex_;
     std::condition_variable cv_;

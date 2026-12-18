@@ -24,14 +24,16 @@ namespace AppExecFwk {
 class BundleConnectAbilityMgr;
 class ServiceCenterDeathRecipient : public IRemoteObject::DeathRecipient {
 public:
-    ServiceCenterDeathRecipient(const std::weak_ptr<BundleConnectAbilityMgr> connectAbilityMgr)
-        : connectAbilityMgr_(connectAbilityMgr)
+    ServiceCenterDeathRecipient(const std::weak_ptr<BundleConnectAbilityMgr> connectAbilityMgr,
+        std::shared_ptr<std::atomic<bool>> active = nullptr)
+        : connectAbilityMgr_(connectAbilityMgr), active_(active)
     {
     }
     void OnRemoteDied(const wptr<IRemoteObject> &wptrDeath) override;
 
 private:
     std::weak_ptr<BundleConnectAbilityMgr> connectAbilityMgr_;
+    std::shared_ptr<std::atomic<bool>> active_;
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
