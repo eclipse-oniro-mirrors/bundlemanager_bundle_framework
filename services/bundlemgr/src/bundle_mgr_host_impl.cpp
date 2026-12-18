@@ -5631,8 +5631,11 @@ ErrCode BundleMgrHostImpl::GetSandboxAbilityInfo(const Want &want, int32_t appIn
         APP_LOGE("the appIndex %{public}d is invalid", appIndex);
         return ERR_APPEXECFWK_SANDBOX_INSTALL_PARAM_ERROR;
     }
-    if (!BundlePermissionMgr::VerifyCallingPermissionsForAll({Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED,
-        Constants::PERMISSION_GET_BUNDLE_INFO}) &&
+    bool hasPermission = BundlePermissionMgr::VerifyCallingPermissionForAll(
+        Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED) ||
+        (BundlePermissionMgr::VerifyCallingPermissionForAll(Constants::PERMISSION_GET_BUNDLE_INFO) &&
+            BundlePermissionMgr::IsSystemApp());
+    if (!hasPermission &&
         !BundlePermissionMgr::IsBundleSelfCalling(want.GetElement().GetBundleName(), appIndex)) {
         APP_LOGE_NOFUNC("GetSandboxAbilityInfo permission denied %{public}d %{public}d",
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
@@ -5643,7 +5646,10 @@ ErrCode BundleMgrHostImpl::GetSandboxAbilityInfo(const Want &want, int32_t appIn
         APP_LOGE("DataMgr is nullptr");
         return ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR;
     }
-
+    if (!CheckAcrossUserPermission(userId)) {
+        APP_LOGE("GetSandboxAbilityInfo verify permission across local account failed");
+        return ERR_APPEXECFWK_PERMISSION_DENIED;
+    }
     if (!(dataMgr->QueryAbilityInfo(want, flags, userId, info, appIndex)
         || dataMgr->QueryAbilityInfo(want, flags, Constants::DEFAULT_USERID, info, appIndex)
         || dataMgr->QueryAbilityInfo(want, flags, Constants::U1, info, appIndex))) {

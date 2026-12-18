@@ -63,6 +63,7 @@ void SetCheckUserForegroundForTest(bool value);
 void SetPermissionResultForTest(const std::string &permissionName, bool granted);
 void SetVerifyCliToolInstallOnlyForTest(bool value);
 void SetVerifyCliToolInstallForTest(bool value);
+void SetIsBundleSelfCallingWithIndexForTest(bool value);
 
 namespace OHOS {
 namespace {
@@ -5639,5 +5640,195 @@ HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_1050
     EXPECT_EQ(impl.SetRecoverDisposedRule(rule, USERID), ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
     EXPECT_EQ(impl.GetRecoverDisposedRule(USERID, rule), ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
     EXPECT_EQ(impl.DeleteRecoverDisposedRule(USERID), ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_10600
+ * @tc.name: test GetSandboxAbilityInfo cross-bundle query with GET_BUNDLE_INFO_PRIVILEGED
+ * @tc.desc: 1.caller holds GET_BUNDLE_INFO_PRIVILEGED without self-calling
+ *           2.the special permission keeps cross-bundle query available
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_10600, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetVerifyCallingPermissionForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED, true);
+    SetIsBundleSelfCallingWithIndexForTest(false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(TEST_BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_10700
+ * @tc.name: test GetSandboxAbilityInfo cross-bundle query by system app with GET_BUNDLE_INFO
+ * @tc.desc: 1.system app holds GET_BUNDLE_INFO without self-calling
+ *           2.GET_BUNDLE_INFO with system app identity keeps cross-bundle query available
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_10700, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetVerifyCallingPermissionForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_GET_BUNDLE_INFO, true);
+    SetSystemAppFalseForTest(true);
+    SetIsBundleSelfCallingWithIndexForTest(false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(TEST_BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_10800
+ * @tc.name: test GetSandboxAbilityInfo cross-bundle query by non-system app with GET_BUNDLE_INFO
+ * @tc.desc: 1.non-system app holds GET_BUNDLE_INFO without self-calling
+ *           2.cross-bundle query is denied because GET_BUNDLE_INFO requires system app identity
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_10800, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetVerifyCallingPermissionForTest(false);
+    SetPermissionResultForTest(Constants::PERMISSION_GET_BUNDLE_INFO, true);
+    SetIsBundleSelfCallingWithIndexForTest(false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(TEST_BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_10900
+ * @tc.name: test GetSandboxAbilityInfo self-calling query without permission
+ * @tc.desc: 1.non-system app queries its own bundle with matched appIndex and no permission
+ *           2.self-calling keeps the query available for third-party apps
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_10900, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetVerifyCallingPermissionForTest(false);
+    SetIsBundleSelfCallingWithIndexForTest(true);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_11000
+ * @tc.name: test GetSandboxAbilityInfo query without permission and self-calling
+ * @tc.desc: 1.non-system app holds no permission and queries another bundle
+ *           2.the query is denied by the permission check
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_11000, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetVerifyCallingPermissionForTest(false);
+    SetIsBundleSelfCallingWithIndexForTest(false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(TEST_BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_11100
+ * @tc.name: test GetSandboxAbilityInfo cross-user query without INTERACT_ACROSS_LOCAL_ACCOUNTS
+ * @tc.desc: 1.self-calling app requests the sandbox info of another user
+ *           2.the cross-user request is denied at the entry check
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_11100, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetIsBundleSelfCallingWithIndexForTest(true);
+    SetNativeTokenTypeForTest(false);
+    // the calling uid 21000001 belongs to user 105, user 100 is across from the calling user
+    SetGetCallingUid(NON_ADMIN_CALLING_UID);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS, USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_11200
+ * @tc.name: test GetSandboxAbilityInfo fallback chain for DEFAULT_USERID request
+ * @tc.desc: 1.caller in user 0 requests DEFAULT_USERID
+ *           2.the DEFAULT_USERID and U1 fallback queries are attempted
+ *             without extra across-user restriction (public accounts)
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_11200, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetIsBundleSelfCallingWithIndexForTest(true);
+    SetNativeTokenTypeForTest(false);
+    // the calling uid 0 belongs to user 0, the requested user is the same
+    SetGetCallingUid(0);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS,
+        Constants::DEFAULT_USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_11300
+ * @tc.name: test GetSandboxAbilityInfo same-user fallback chain attempt
+ * @tc.desc: 1.non-native self-calling app in user 100 requests its own user
+ *           2.fallbacks to DEFAULT_USERID and U1 are both attempted without
+ *             across-user permission (public accounts are not restricted)
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_11300, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetIsBundleSelfCallingWithIndexForTest(true);
+    SetNativeTokenTypeForTest(false);
+    // the calling uid 21000001 belongs to user 105, user 100 is across from the calling user
+    SetGetCallingUid(NON_ADMIN_CALLING_UID);
+    SetPermissionResultForTest(Constants::PERMISSION_BMS_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS,
+        NON_ADMIN_USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
+}
+
+/**
+ * @tc.number: BmsBundleSyetemAppFalseTest_11400
+ * @tc.name: test GetSandboxAbilityInfo fallback chain for native caller
+ * @tc.desc: 1.native self-calling caller in user 105 requests its own user
+ *           2.fallbacks to DEFAULT_USERID and U1 are both attempted for any
+ *             caller (the public accounts are unrestricted, native included)
+ */
+HWTEST_F(BmsBundlePermissionSyetemAppFalseTest, BmsBundleSyetemAppFalseTest_11400, Function | SmallTest | Level1)
+{
+    ScopeGuard stateGuard([] { ResetCallingUid(); ResetTestValues(); });
+    SetIsBundleSelfCallingWithIndexForTest(true);
+    // the calling uid 21000001 belongs to user 105, the requested user is the same
+    SetGetCallingUid(NON_ADMIN_CALLING_UID);
+    int32_t appIndex = 1 + Constants::INITIAL_SANDBOX_APP_INDEX;
+    Want want;
+    want.SetBundle(BUNDLE_NAME);
+    AbilityInfo info;
+    ErrCode ret = bundleMgrHostImpl_->GetSandboxAbilityInfo(want, appIndex, FLAGS,
+        NON_ADMIN_USERID, info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SANDBOX_QUERY_INTERNAL_ERROR);
 }
 } // OHOS

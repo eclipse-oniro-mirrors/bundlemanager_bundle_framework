@@ -39,6 +39,11 @@ bool g_verifyUninstallPermission = true;
 bool g_isCallingUidValid = true;
 bool g_verifyPermissionFalse = false;
 bool g_isBundleSelfCallingFalse = false;
+#ifdef BUNDLE_FRAMEWORK_PERMISSION_RETURN_FALSE
+bool g_isBundleSelfCallingWithIndex = false;
+#else
+bool g_isBundleSelfCallingWithIndex = true;
+#endif
 bool g_isNativeTokenTypeOnly = true;
 bool g_enableGetDistributedBundleInfoPermissionTest = false;
 bool g_isCliToolCallingForDistributedTest = true;
@@ -189,6 +194,11 @@ void SetIsBundleSelfCallingForTestFalse(bool value)
     g_isBundleSelfCallingFalse = value;
 }
 
+void SetIsBundleSelfCallingWithIndexForTest(bool value)
+{
+    g_isBundleSelfCallingWithIndex = value;
+}
+
 void SetIsNativeTokenTypeOnlyForTest(bool value)
 {
     g_isNativeTokenTypeOnly = value;
@@ -262,6 +272,11 @@ void ResetTestValues()
     g_isCallingUidValid = true;
     g_verifyPermissionFalse = false;
     g_isBundleSelfCallingFalse = false;
+#ifdef BUNDLE_FRAMEWORK_PERMISSION_RETURN_FALSE
+    g_isBundleSelfCallingWithIndex = false;
+#else
+    g_isBundleSelfCallingWithIndex = true;
+#endif
     g_permissionResults.clear();
     g_permissionCheckCounts.clear();
     g_permissionSuccessCounts.clear();
@@ -385,7 +400,7 @@ bool BundlePermissionMgr::IsBundleSelfCalling(const std::string &bundleName)
 
 bool BundlePermissionMgr::IsBundleSelfCalling(const std::string &bundleName, const int32_t &appIndex)
 {
-    return false;
+    return g_isBundleSelfCallingWithIndex;
 }
 int32_t BundlePermissionMgr::DeleteAccessTokenId(const AccessTokenID tokenId, bool isTokenReserved)
 {
@@ -488,7 +503,7 @@ bool BundlePermissionMgr::IsBundleSelfCalling(const std::string &bundleName)
 
 bool BundlePermissionMgr::IsBundleSelfCalling(const std::string &bundleName, const int32_t &appIndex)
 {
-    return true;
+    return g_isBundleSelfCallingWithIndex;
 }
 bool BundlePermissionMgr::VerifyAcrossUserPermission(const int32_t userId)
 {
