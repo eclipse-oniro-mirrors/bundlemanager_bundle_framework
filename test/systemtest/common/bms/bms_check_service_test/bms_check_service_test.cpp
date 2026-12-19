@@ -56,16 +56,24 @@ sptr<IBundleMgr> BmsCheckServiceTest::GetBundleMgr()
 }
 
 void BmsCheckServiceTest::TearDownTestCase()
-{}
+{
+    APP_LOGI("BmsCheckServiceTest TearDownTestCase begin.");
+}
 
 void BmsCheckServiceTest::SetUp()
-{}
+{
+    APP_LOGI("BmsCheckServiceTest SetUp begin.");
+}
 
 void BmsCheckServiceTest::TearDown()
-{}
+{
+    APP_LOGI("BmsCheckServiceTest TearDown end.");
+}
 
 void BmsCheckServiceTest::SetUpTestCase()
-{}
+{
+    APP_LOGI("BmsCheckServiceTest SetUpTestCase begin.");
+}
 
 /**
  * @tc.number: GetBundleMgr_0100

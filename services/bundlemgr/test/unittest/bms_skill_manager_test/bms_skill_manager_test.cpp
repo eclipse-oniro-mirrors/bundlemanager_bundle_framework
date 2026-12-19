@@ -58,10 +58,14 @@ BmsSkillManagerTest::~BmsSkillManagerTest()
 {}
 
 void BmsSkillManagerTest::SetUpTestCase()
-{}
+{
+    GTEST_LOG_(INFO) << "BmsSkillManagerTest SetUpTestCase begin.";
+}
 
 void BmsSkillManagerTest::TearDownTestCase()
-{}
+{
+    GTEST_LOG_(INFO) << "BmsSkillManagerTest TearDownTestCase end.";
+}
 
 void BmsSkillManagerTest::SetUp()
 {}
@@ -76,12 +80,14 @@ void BmsSkillManagerTest::TearDown()
  */
 HWTEST_F(BmsSkillManagerTest, SkillManagerHostImpl_0001, TestSize.Level1)
 {
+    GTEST_LOG_(INFO) << "SkillManagerHostImpl_0001 begin";
     std::shared_ptr<SkillManagerHostImpl> skillManager = std::make_shared<SkillManagerHostImpl>();
     ASSERT_NE(skillManager, nullptr);
 
     SkillInfo skillInfo;
     auto ret = skillManager->GetSkillInfoForSelf("", SKILL_NAME, 0, skillInfo);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_MODULE_NOT_EXIST);
+    GTEST_LOG_(INFO) << "SkillManagerHostImpl_0001 end";
 }
 
 /**
