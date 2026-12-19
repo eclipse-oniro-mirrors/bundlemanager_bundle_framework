@@ -595,9 +595,10 @@ HWTEST_F(BmsMultipleInstallerTest, ThirdPartyUpdateData_0100, Function | SmallTe
 
 /**
  * @tc.number: ThirdPartyUpdateData_0300
- * @tc.name: test the already installed bundle can't be reinstalled and update its info to bms
+ * @tc.name: test the already installed bundle can be reinstalled with the normal install flag
  * @tc.desc: 1.the bundle is already installed
- *           2.the already installed  bundle can't be reinstalled and update its info to bms
+ *           2.the normal install flag is changed to REPLACE_EXISTING at the BaseBundleInstaller
+ *             install entry, so the already installed bundle can be reinstalled
  */
 HWTEST_F(BmsMultipleInstallerTest, ThirdPartyUpdateData_0300, Function | SmallTest | Level0)
 {
@@ -612,7 +613,7 @@ HWTEST_F(BmsMultipleInstallerTest, ThirdPartyUpdateData_0300, Function | SmallTe
     EXPECT_TRUE(result);
     EXPECT_EQ(info.name, BUNDLE_NAME);
     ErrCode secondInstall = InstallThirdPartyBundle(bundleFile);
-    EXPECT_EQ(secondInstall, ERR_APPEXECFWK_INSTALL_ALREADY_EXIST);
+    EXPECT_EQ(secondInstall, ERR_OK);
     ClearBundleInfo(BUNDLE_NAME);
 }
 
@@ -1871,9 +1872,10 @@ HWTEST_F(BmsMultipleInstallerTest, MultipleHapsUpdateData_2400, Function | Small
 
 /**
  * @tc.number: MultipleHapsUpdateData_2500
- * @tc.name: test the already installed bundle can't be reinstalled and update its info to bms
+ * @tc.name: test the already installed bundle can be reinstalled with the normal install flag
  * @tc.desc: 1.the bundle is already installed
- *           2.the already installed  bundle can't be reinstalled and update its info to bms
+ *           2.the normal install flag is changed to REPLACE_EXISTING at the BaseBundleInstaller
+ *             install entry, so the already installed bundle can be reinstalled
  */
 HWTEST_F(BmsMultipleInstallerTest, MultipleHapsUpdateData_2500, Function | SmallTest | Level1)
 {
@@ -1902,7 +1904,7 @@ HWTEST_F(BmsMultipleInstallerTest, MultipleHapsUpdateData_2500, Function | Small
     IsContainModuleInfo(bundleInfo, PACKAGE_NAME_SECOND);
 
     installRes = InstallThirdPartyMultipleBundles(filePaths, true);
-    EXPECT_EQ(installRes, ERR_APPEXECFWK_INSTALL_ALREADY_EXIST);
+    EXPECT_EQ(installRes, ERR_OK);
 
     ClearBundleInfo(BUNDLE_NAME);
 }

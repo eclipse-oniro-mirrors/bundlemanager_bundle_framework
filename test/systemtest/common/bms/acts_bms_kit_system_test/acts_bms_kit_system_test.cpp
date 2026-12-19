@@ -4610,10 +4610,10 @@ HWTEST_F(ActsBmsKitSystemTest, BundleUserInfoDump_0200, Function | MediumTest | 
 
 /**
  * @tc.number: Errors_0100
- * @tc.name: test error hap
- * @tc.desc: 1.under '/data/test/bms_bundle',there exists an error hap
+ * @tc.name: test reinstalling an installed hap with the normal install flag
+ * @tc.desc: 1.under '/data/test/bms_bundle',there exists a hap
  *           2.install the hap
- *           3.get ERR_INSTALL_ALREADY_EXIST
+ *           3.reinstall the hap with the normal install flag and the reinstall succeeds
  */
 HWTEST_F(ActsBmsKitSystemTest, Errors_0100, Function | MediumTest | Level1)
 {
@@ -4633,14 +4633,14 @@ HWTEST_F(ActsBmsKitSystemTest, Errors_0100, Function | MediumTest | Level1)
         resvec.clear();
         Install(bundleFilePath, InstallFlag::NORMAL, resvec);
         installResult = commonTool.VectorToStr(resvec);
-        EXPECT_EQ(installResult, "Failure[ERR_INSTALL_ALREADY_EXIST]");
+        EXPECT_EQ(installResult, "Success") << "reinstall fail!";
 
         std::vector<std::string> resvec2;
         Uninstall(appName, resvec2);
         std::string uninstallResult = commonTool.VectorToStr(resvec2);
         EXPECT_EQ(uninstallResult, "Success") << "uninstall fail!";
 
-        if (std::strcmp(installResult.c_str(), "Success") == 0) {
+        if (std::strcmp(installResult.c_str(), "Success") != 0) {
             APP_LOGI("Errors_0100 failed - cycle count: %{public}d", i);
             break;
         }

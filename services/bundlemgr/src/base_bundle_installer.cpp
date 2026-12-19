@@ -435,11 +435,21 @@ ErrCode BaseBundleInstaller::InstallBundle(
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     LOG_NOFUNC_I(BMS_TAG_INSTALLER, "begin to process bundle install");
-    AddInstallingBundleName(installParam);
+    InstallParam newInstallParam = installParam;
+    // Callers that omit installFlag pass NORMAL. Treat NORMAL as REPLACE_EXISTING here so that a
+    // same-version install by path replaces the module (the hap may carry new content) instead of
+    // returning ERR_APPEXECFWK_INSTALL_ALREADY_EXIST or only refreshing the user info. Installs by
+    // bundle name (for example the pre-install when creating a user) and the Recover entries call
+    // ProcessBundleInstall directly, they do not pass through here and keep the flag from the caller.
+    if (newInstallParam.installFlag == InstallFlag::NORMAL) {
+        LOG_D(BMS_TAG_INSTALLER, "installFlag NORMAL is changed to REPLACE_EXISTING");
+        newInstallParam.installFlag = InstallFlag::REPLACE_EXISTING;
+    }
+    AddInstallingBundleName(newInstallParam);
     PerfProfile::GetInstance().SetBundleInstallStartTime(GetTickCount());
     sysEventInfo_.startTime = BundleUtil::GetCurrentTimeMs();
     int32_t uid = Constants::INVALID_UID;
-    ErrCode result = ProcessBundleInstall(bundlePaths, installParam, appType, uid, false);
+    ErrCode result = ProcessBundleInstall(bundlePaths, newInstallParam, appType, uid, false);
     // SPM ON: on-demand recovery when the access token service lost the identity of
     // this bundle (OTA migration gap) or kept a leftover one (crashed session).
     if (result == Security::AccessToken::AccessTokenError::ERR_UID_NOT_EXIST &&
@@ -450,7 +460,7 @@ ErrCode BaseBundleInstaller::InstallBundle(
         // (isContainEntry_), otherwise an entry-hap package fails the retry with
         // a false "more than one entry hap".
         bundleInstallChecker_->ResetProperties();
-        result = ProcessBundleInstall(bundlePaths, installParam, appType, uid, false);
+        result = ProcessBundleInstall(bundlePaths, newInstallParam, appType, uid, false);
     }
     if (result == Security::AccessToken::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST &&
         BundleSpmManager::TryRecoverAlreadyExistError(bundleName_)) {
@@ -458,13 +468,13 @@ ErrCode BaseBundleInstaller::InstallBundle(
             bundleName_.c_str());
         // Same checker reset as the uid-recovery retry above.
         bundleInstallChecker_->ResetProperties();
-        result = ProcessBundleInstall(bundlePaths, installParam, appType, uid, false);
+        result = ProcessBundleInstall(bundlePaths, newInstallParam, appType, uid, false);
     }
     // Recovery codes that survived the retries (recovery failed or the retry failed
     // again) are wrapped back here so callers always get a registered BMS error code.
     result = BundleSpmManager::WrapRecoverableSpmErrorCode(result);
     if (result != ERR_APPEXECFWK_INSTALL_ZERO_USER_WITH_NO_SINGLETON && result != ERR_OK &&
-        installParam.isDataPreloadHap && GetUserId(installParam.userId) == Constants::DEFAULT_USERID) {
+        newInstallParam.isDataPreloadHap && GetUserId(newInstallParam.userId) == Constants::DEFAULT_USERID) {
         LOG_E(BMS_TAG_INSTALLER, "set parameter BMS_DATA_PRELOAD false");
         OHOS::system::SetParameter(ServiceConstants::BMS_DATA_PRELOAD, BMS_FALSE);
     }
@@ -473,7 +483,7 @@ ErrCode BaseBundleInstaller::InstallBundle(
     tokenIdMetadataInfos[ServiceConstants::META_KEEP_TOKEN_ID_KEY] = isKeepTokenId_ ? BMS_TRUE : BMS_FALSE;
 
     bool bundleEnableState = true;
-    bool hasEnableState = installParam.GetBundleEnableState(bundleEnableState);
+    bool hasEnableState = newInstallParam.GetBundleEnableState(bundleEnableState);
     if (hasEnableState && result == ERR_OK && dataMgr_ != nullptr) {
         bool stateChanged = false;
         auto ret = dataMgr_->SetApplicationEnabled(
@@ -489,7 +499,7 @@ ErrCode BaseBundleInstaller::InstallBundle(
         }
     }
 
-    bool shouldSendEvent = installParam.needSendEvent && !installParam.IsDisableInstallEventReport();
+    bool shouldSendEvent = newInstallParam.needSendEvent && !newInstallParam.IsDisableInstallEventReport();
     if (shouldSendEvent && dataMgr_ && !bundleName_.empty()) {
         if (!hasEnableState && result == ERR_OK) {
             auto queryRet = dataMgr_->IsApplicationEnabled(
@@ -516,10 +526,10 @@ ErrCode BaseBundleInstaller::InstallBundle(
             .installBundleEnabled = bundleEnableState,
             .includeEnabledInEvent = true,
         };
-        FillDualModeEventFields(installParam, installRes);
+        FillDualModeEventFields(newInstallParam, installRes);
         installRes.SetMetadataConfigInfos(tokenIdMetadataInfos);
-        if (installParam.allUser || IsDriverForAllUser(bundleName_) ||
-            IsEnterpriseForAllUser(installParam, bundleName_)) {
+        if (newInstallParam.allUser || IsDriverForAllUser(bundleName_) ||
+            IsEnterpriseForAllUser(newInstallParam, bundleName_)) {
             AddBundleStatus(installRes);
         } else if (NotifyBundleStatus(installRes) != ERR_OK) {
             LOG_W(BMS_TAG_INSTALLER, "notify status failed for installation");
@@ -530,21 +540,21 @@ ErrCode BaseBundleInstaller::InstallBundle(
         }
     }
     if (result == ERR_OK) {
-        OnSingletonChange(installParam.GetKillProcess());
+        OnSingletonChange(newInstallParam.GetKillProcess());
     } else {
-        RestoreHaps(bundlePaths, installParam);
+        RestoreHaps(bundlePaths, newInstallParam);
     }
     if (!bundlePaths.empty()) {
         SendBundleSystemEvent(
             bundleName_.empty() ? bundlePaths[0] : bundleName_,
             ((isAppExist_ && hasInstalledInUser_) ? BundleEventType::UPDATE : BundleEventType::INSTALL),
-            installParam, sysEventInfo_.preBundleScene, result);
+            newInstallParam, sysEventInfo_.preBundleScene, result);
     }
     PerfProfile::GetInstance().SetBundleInstallEndTime(GetTickCount());
-    DeleteInstallingBundleName(installParam);
+    DeleteInstallingBundleName(newInstallParam);
     NotifyBundleCallback(isAppExist_ ? NotifyType::UPDATE : NotifyType::INSTALL, uid);
     LOG_NOFUNC_I(BMS_TAG_INSTALLER, "InstallBundle finished -n %{public}s -u %{public}d",
-        bundleName_.c_str(), installParam.userId);
+        bundleName_.c_str(), newInstallParam.userId);
     return result;
 }
 
