@@ -3809,14 +3809,12 @@ bool BundleMgrProxy::ImplicitQueryInfos(const Want &want, int32_t flags, int32_t
         LOG_E(BMS_TAG_QUERY, "reply result false");
         return false;
     }
-    // The vector payloads are written by the host as [dataSize][raw data], read them
-    // through the large-data channel to keep consistent with the host side.
-    if (InnerGetVectorFromParcelIntelligent<AbilityInfo>(reply, abilityInfos) != ERR_OK) {
-        LOG_E(BMS_TAG_QUERY, "Read Parcelable abilityInfos failed");
-        return false;
-    }
-    if (InnerGetVectorFromParcelIntelligent<ExtensionAbilityInfo>(reply, extensionInfos) != ERR_OK) {
-        LOG_E(BMS_TAG_QUERY, "Read Parcelable extensionInfos failed");
+    // The two vector payloads are written by the host as a single raw-data block
+    // ([dataSize][raw data] holding both vectors), because MessageParcel allows at
+    // most one large WriteRawData per parcel.
+    if (InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo, ExtensionAbilityInfo>(
+        reply, abilityInfos, extensionInfos) != ERR_OK) {
+        LOG_E(BMS_TAG_QUERY, "Read Parcelable infos failed");
         return false;
     }
     findDefaultApp = reply.ReadBool();
@@ -6257,6 +6255,87 @@ ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent(
     return ERR_OK;
 }
 
+template<typename T, typename U>
+ErrCode BundleMgrProxy::InnerGetTwoVectorsFromParcelIntelligent(
+    MessageParcel &reply, std::vector<T> &firstInfos, std::vector<U> &secondInfos)
+{
+    int32_t rawDataSize = reply.ReadInt32();
+    if (rawDataSize < 0) {
+        APP_LOGE("Invalid data size %{public}d", rawDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    size_t dataSize = static_cast<size_t>(rawDataSize);
+    if (dataSize == 0) {
+        APP_LOGW("Parcel no data");
+        return ERR_OK;
+    }
+    if (dataSize > MAX_PARCEL_CAPACITY_OF_ASHMEM) {
+        APP_LOGE("Data size too large %{public}zu", dataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    void *buffer = nullptr;
+    if (dataSize > MAX_IPC_REWDATA_SIZE) {
+        APP_LOGI("dataSize is too large, use ashmem");
+        if (GetParcelInfoFromAshMem(reply, dataSize, buffer) != ERR_OK) {
+            APP_LOGE("read data from ashmem fail, length %{public}zu", dataSize);
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+    } else {
+        if (!GetData(buffer, dataSize, reply.ReadRawData(dataSize))) {
+            APP_LOGE("Fail read raw data length %{public}zu", dataSize);
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+    }
+
+    MessageParcel tempParcel;
+    if (!tempParcel.ParseFrom(reinterpret_cast<uintptr_t>(buffer), dataSize)) {
+        // ParseFrom failed means the buffer ownership is NOT transferred to tempParcel,
+        // free it here to avoid memory leak
+        free(buffer);
+        buffer = nullptr;
+        APP_LOGE("Fail to ParseFrom");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+
+    // The payload holds two vectors: [firstCount][first items][secondCount][second items].
+    int32_t firstSize = tempParcel.ReadInt32();
+    size_t readAbleDataSize = tempParcel.GetReadableBytes();
+    size_t readSize = static_cast<size_t>(firstSize);
+    if ((readSize > readAbleDataSize) || (firstInfos.max_size() < readSize)) {
+        APP_LOGE("Failed to read first container, readSize = %{public}zu, readAbleDataSize = %{public}zu",
+            readSize, readAbleDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    for (int32_t i = 0; i < firstSize; i++) {
+        std::unique_ptr<T> info(tempParcel.ReadParcelable<T>());
+        if (info == nullptr) {
+            APP_LOGE("Read first vector infos failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        firstInfos.emplace_back(*info);
+    }
+
+    int32_t secondSize = tempParcel.ReadInt32();
+    readAbleDataSize = tempParcel.GetReadableBytes();
+    readSize = static_cast<size_t>(secondSize);
+    if ((readSize > readAbleDataSize) || (secondInfos.max_size() < readSize)) {
+        APP_LOGE("Failed to read second container, readSize = %{public}zu, readAbleDataSize = %{public}zu",
+            readSize, readAbleDataSize);
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    for (int32_t i = 0; i < secondSize; i++) {
+        std::unique_ptr<U> info(tempParcel.ReadParcelable<U>());
+        if (info == nullptr) {
+            APP_LOGE("Read second vector infos failed");
+            return ERR_APPEXECFWK_PARCEL_ERROR;
+        }
+        secondInfos.emplace_back(*info);
+    }
+
+    return ERR_OK;
+}
+
 // Explicit instantiation for BundleInfo: required because unit tests in a separate
 // translation unit call InnerGetVectorFromParcelIntelligent<BundleInfo> directly.
 // The BundleStorageStats and StringParcelable instantiations are likewise explicitly
@@ -6269,6 +6348,8 @@ template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<BundleStora
     MessageParcel &reply, std::vector<BundleStorageStats> &parcelableInfos);
 template ErrCode BundleMgrProxy::InnerGetVectorFromParcelIntelligent<StringParcelable>(
     MessageParcel &reply, std::vector<StringParcelable> &parcelableInfos);
+template ErrCode BundleMgrProxy::InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo, ExtensionAbilityInfo>(
+    MessageParcel &reply, std::vector<AbilityInfo> &firstInfos, std::vector<ExtensionAbilityInfo> &secondInfos);
 
 bool BundleMgrProxy::SendTransactCmd(BundleMgrInterfaceCode code, MessageParcel &data, MessageParcel &reply)
 {

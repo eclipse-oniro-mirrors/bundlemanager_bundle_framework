@@ -3314,5 +3314,59 @@ HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0200, Function | Med
     EXPECT_TRUE(extensionInfos.empty());
 }
 
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0300
+ * @tc.name: test ImplicitQueryInfos large first vector and empty second vector
+ * @tc.desc: Regression for the 32K single-raw-block limitation: when the first vector
+ *           exceeds MIN_RAWDATA_SIZE (32K) the reply must still carry the second
+ *           (empty) vector and the trailing bool, matching the real home-query shape.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0300, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
+        host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
+    }
+    host->mockFindDefaultApp = true;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    int32_t flags = 1;
+    int32_t userId = 100;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = false;
+    EXPECT_TRUE(bundleMgrProxy.ImplicitQueryInfos(want, flags, userId, true,
+        abilityInfos, extensionInfos, findDefaultApp));
+    ASSERT_EQ(static_cast<int32_t>(abilityInfos.size()), LARGE_INFO_COUNT);
+    EXPECT_TRUE(extensionInfos.empty());
+    EXPECT_EQ(abilityInfos[LARGE_INFO_COUNT - 1].bundleName,
+        host->mockAbilityInfos[LARGE_INFO_COUNT - 1].bundleName);
+    EXPECT_TRUE(findDefaultApp);
+}
+
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0400
+ * @tc.name: test ImplicitQueryInfos empty vectors round-trip
+ * @tc.desc: Both vectors are empty while the query still succeeds; the trailing bool
+ *           must survive (same shape as ActsBmsKitSystemTest.ImplicitQueryInfos_0200).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0400, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->mockFindDefaultApp = false;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    int32_t flags = 0;
+    int32_t userId = 100;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = true;
+    EXPECT_TRUE(bundleMgrProxy.ImplicitQueryInfos(want, flags, userId, true,
+        abilityInfos, extensionInfos, findDefaultApp));
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+    EXPECT_FALSE(findDefaultApp);
+}
+
 }
 }

@@ -3342,12 +3342,11 @@ ErrCode BundleMgrHost::HandleImplicitQueryInfos(MessageParcel &data, MessageParc
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
     if (ret) {
-        if (!WriteParcelableVector(abilityInfos, reply)) {
-            APP_LOGE("WriteParcelableVector abilityInfos failed");
-            return ERR_APPEXECFWK_PARCEL_ERROR;
-        }
-        if (!WriteParcelableVector(extensionInfos, reply)) {
-            APP_LOGE("WriteParcelableVector extensionInfo failed");
+        // Both vectors must go through a single raw-data block: MessageParcel allows at
+        // most one large WriteRawData per parcel, so writing two independent vector
+        // blocks breaks the reply when the first serialized vector exceeds 32K.
+        if (!WriteTwoVectorsToParcelIntelligent(abilityInfos, extensionInfos, reply)) {
+            APP_LOGE("WriteTwoVectorsToParcelIntelligent failed");
             return ERR_APPEXECFWK_PARCEL_ERROR;
         }
         if (!reply.WriteBool(findDefaultApp)) {
@@ -3693,6 +3692,57 @@ bool BundleMgrHost::WriteVectorToParcelIntelligent(std::vector<T> &parcelableVec
         int32_t callingUid = IPCSkeleton::GetCallingUid();
         APP_LOGI("datasize is too large, use ashmem %{public}d", callingUid);
         return WriteParcelableIntoAshmem(tempParcel, reply);
+    }
+
+    if (!reply.WriteRawData(
+        reinterpret_cast<uint8_t *>(tempParcel.GetData()), dataSize)) {
+        APP_LOGE("Failed to write data");
+        return false;
+    }
+
+    return true;
+}
+
+template<typename T, typename U>
+bool BundleMgrHost::WriteTwoVectorsToParcelIntelligent(
+    std::vector<T> &firstVector, std::vector<U> &secondVector, MessageParcel &reply)
+{
+    MessageParcel tempParcel;
+    (void)tempParcel.SetMaxCapacity(MAX_PARCEL_CAPACITY_OF_ASHMEM);
+    if (!tempParcel.WriteInt32(firstVector.size())) {
+        APP_LOGE("write first vector size failed");
+        return false;
+    }
+    for (auto &parcelable : firstVector) {
+        if (!tempParcel.WriteParcelable(&parcelable)) {
+            APP_LOGE("write first vector item failed");
+            return false;
+        }
+    }
+    if (!tempParcel.WriteInt32(secondVector.size())) {
+        APP_LOGE("write second vector size failed");
+        return false;
+    }
+    for (auto &parcelable : secondVector) {
+        if (!tempParcel.WriteParcelable(&parcelable)) {
+            APP_LOGE("write second vector item failed");
+            return false;
+        }
+    }
+
+    std::vector<T>().swap(firstVector);
+    std::vector<U>().swap(secondVector);
+
+    size_t dataSize = tempParcel.GetDataSize();
+    if (!reply.WriteInt32(static_cast<int32_t>(dataSize))) {
+        APP_LOGE("write WriteInt32 failed");
+        return false;
+    }
+
+    if (dataSize > MAX_IPC_REWDATA_SIZE) {
+        int32_t callingUid = IPCSkeleton::GetCallingUid();
+        APP_LOGI("datasize is too large, use ashmem %{public}d", callingUid);
+        return WriteParcelableIntoAshmem(tempParcel, reply) == ERR_OK;
     }
 
     if (!reply.WriteRawData(

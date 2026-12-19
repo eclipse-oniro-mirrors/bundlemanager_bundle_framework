@@ -1660,6 +1660,14 @@ private:
     template<typename T>
     ErrCode InnerGetVectorFromParcelIntelligent(MessageParcel &reply, std::vector<T> &parcelableInfos);
 
+    /**
+     * @brief Read two parcelable vectors written by the host as a single raw-data
+     * block, laid out as [firstCount][first items][secondCount][second items].
+     */
+    template<typename T, typename U>
+    ErrCode InnerGetTwoVectorsFromParcelIntelligent(
+        MessageParcel &reply, std::vector<T> &firstInfos, std::vector<U> &secondInfos);
+
     template<typename T>
     ErrCode GetParcelInfo(BundleMgrInterfaceCode code, MessageParcel &data, T &parcelInfo);
 
