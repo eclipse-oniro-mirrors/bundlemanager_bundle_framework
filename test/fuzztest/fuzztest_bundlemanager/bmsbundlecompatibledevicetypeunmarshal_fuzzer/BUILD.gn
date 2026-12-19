@@ -26,7 +26,7 @@ ohos_fuzztest("BMSBundleCompatibleDeviceTypeUnmarshalFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsbundlecompatibledevicetypeunmarshal_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

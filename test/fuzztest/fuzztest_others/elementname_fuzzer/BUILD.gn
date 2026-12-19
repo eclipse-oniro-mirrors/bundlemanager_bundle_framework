@@ -24,7 +24,7 @@ ohos_fuzztest("ElementNameFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/elementname_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

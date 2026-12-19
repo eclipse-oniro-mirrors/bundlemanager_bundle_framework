@@ -25,7 +25,7 @@ ohos_fuzztest("BMSBundleUserMgrHostFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsbundleusermgrhost_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

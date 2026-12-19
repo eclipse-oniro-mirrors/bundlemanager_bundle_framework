@@ -24,7 +24,7 @@ ohos_fuzztest("PermissionDefFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/permissiondef_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

@@ -26,7 +26,7 @@ ohos_fuzztest("BMSInstalldLinkDedupedSoFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsinstalldlinkdedupedso_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

@@ -23,7 +23,7 @@ ohos_fuzztest("BMSOverlayManagerHostFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsoverlaymanagerhost_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

@@ -26,7 +26,7 @@ ohos_fuzztest("BMSRemoteAbilityInfoUnmarshalFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsremoteabilityinfounmarshal_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

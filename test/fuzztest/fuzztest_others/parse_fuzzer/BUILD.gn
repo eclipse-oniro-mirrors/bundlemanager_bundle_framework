@@ -25,7 +25,7 @@ ohos_fuzztest("ParseFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/parse_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

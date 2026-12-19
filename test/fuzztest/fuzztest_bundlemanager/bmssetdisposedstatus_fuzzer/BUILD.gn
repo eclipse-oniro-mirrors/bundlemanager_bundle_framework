@@ -25,7 +25,7 @@ ohos_fuzztest("BMSSetDisposedStatusFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmssetdisposedstatus_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

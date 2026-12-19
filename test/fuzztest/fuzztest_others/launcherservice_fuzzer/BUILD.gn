@@ -24,7 +24,7 @@ ohos_fuzztest("LauncherServiceFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/launcherservice_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
