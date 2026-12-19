@@ -22,22 +22,8 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
   fuzz_config_file =
       "../../../fuzztest/fuzztest_others/getinnerbundleinfo_fuzzer"
   include_dirs = [ "${services_path}/bundlemgr/include/extend_resource" ]
-  sources = bundle_mgr_source
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_service.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
 
-  sources +=
-      [ "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp" ]
-
-  sources += bundle_install_sources
-
-  sources += [ "getinnerbundleinfo_fuzzer.cpp" ]
+  sources = [ "getinnerbundleinfo_fuzzer.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
@@ -82,10 +68,6 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
   external_deps += bundle_install_external_deps
   defines = []
   if (code_signature_enable) {
-    sources += [
-      "${services_path}/bundlemgr/src/aot/aot_sign_data_cache_mgr.cpp",
-      "${services_path}/bundlemgr/src/code_sign_helper.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include" ]
     external_deps += [
       "bounds_checking_function:libsec_shared",
@@ -106,9 +88,6 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
     defines += [ "ACCOUNT_ENABLE" ]
   }
   if (bundle_framework_free_install) {
-    sources += aging
-    sources += free_install
-    sources += distributed_manager
     external_deps += [
       "ability_runtime:ability_manager",
       "ability_runtime:app_manager",
@@ -130,13 +109,11 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
   }
 
   if (bundle_framework_default_app) {
-    sources += default_app
     defines += [ "BUNDLE_FRAMEWORK_DEFAULT_APP" ]
   }
   if (storage_service_enable) {
@@ -145,20 +122,8 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
   }
   configs += [ "../../../../services/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-  ]
   if (bundle_framework_app_control) {
     defines += [ "BUNDLE_FRAMEWORK_APP_CONTROL" ]
-    sources += [
-      "${services_path}/bundlemgr/src/app_control/app_control_manager.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_host_impl.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_rdb.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_event_subscriber.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_manager_rdb.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include/app_control" ]
     external_deps += [ "c_utils:utils" ]
   }
@@ -172,6 +137,6 @@ ohos_fuzztest("GetInnerBundleInfoFuzzTest") {
     external_deps += [ "user_auth_framework:userauth_client" ]
     defines += [ "BMS_USER_AUTH_FRAMEWORK_ENABLED" ]
     include_dirs += [ "${services_path}/bundlemgr/include/user_auth" ]
-    sources += user_auth
   }
+  deps += [ "${bundle_framework_path}/test/fuzztest/fuzztest_common:bms_fuzz_sources_p05" ]
 }

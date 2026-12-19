@@ -23,20 +23,8 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = [ "${test_path}/fuzztest" ]
-  sources = bundle_mgr_source
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_service.cpp",
-  ]
 
-  sources +=
-      [ "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp" ]
-
-  sources += bundle_install_sources
-
-  sources += [ "bmsfreeinstall_fuzzer001.cpp" ]
+  sources = [ "bmsfreeinstall_fuzzer001.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
@@ -77,10 +65,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
 
   defines = []
   if (code_signature_enable) {
-    sources += [
-      "${services_path}/bundlemgr/src/aot/aot_sign_data_cache_mgr.cpp",
-      "${services_path}/bundlemgr/src/code_sign_helper.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include" ]
     external_deps += [
       "bounds_checking_function:libsec_shared",
@@ -97,13 +81,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
 
   if (bundle_framework_app_control) {
     defines += [ "BUNDLE_FRAMEWORK_APP_CONTROL" ]
-    sources += [
-      "${services_path}/bundlemgr/src/app_control/app_control_manager.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_host_impl.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_rdb.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_event_subscriber.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_manager_rdb.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include/app_control" ]
     external_deps += [ "c_utils:utils" ]
   }
@@ -119,9 +96,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
     defines += [ "ACCOUNT_ENABLE" ]
   }
   if (bundle_framework_free_install) {
-    sources += aging
-    sources += free_install
-    sources += distributed_manager
     external_deps += [
       "ability_runtime:ability_manager",
       "ability_runtime:app_manager",
@@ -143,14 +117,12 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
   }
 
   if (bundle_framework_quick_fix) {
     include_dirs += [ "${services_path}/bundlemgr/src/include/quick_fix" ]
-    sources += quick_fix
     defines += [ "BUNDLE_FRAMEWORK_QUICK_FIX" ]
   }
 
@@ -162,13 +134,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
   external_deps += [ "kv_store:distributeddata_inner" ]
   configs += [ "${services_path}/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
   if (udmf_enabled) {
     defines += [ "BUNDLE_FRAMEWORK_UDMF_ENABLED" ]
     external_deps += [ "udmf:udmf_client" ]
@@ -179,7 +144,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
     external_deps += [ "user_auth_framework:userauth_client" ]
     defines += [ "BMS_USER_AUTH_FRAMEWORK_ENABLED" ]
     include_dirs += [ "${services_path}/bundlemgr/include/user_auth" ]
-    sources += user_auth
   }
 
   if (bms_device_info_manager_part_enabled) {
@@ -189,6 +153,7 @@ ohos_fuzztest("BMSFreeInstallFuzzTest001") {
     ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
   }
+  deps += [ "${bundle_framework_path}/test/fuzztest/fuzztest_common:bms_fuzz_sources_p02" ]
 }
 
 ohos_fuzztest("BMSFreeInstallFuzzTest002") {
@@ -197,20 +162,8 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = [ "${test_path}/fuzztest" ]
-  sources = bundle_mgr_source
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_service.cpp",
-  ]
 
-  sources +=
-      [ "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp" ]
-
-  sources += bundle_install_sources
-
-  sources += [ "bmsfreeinstall_fuzzer002.cpp" ]
+  sources = [ "bmsfreeinstall_fuzzer002.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
@@ -251,10 +204,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
 
   defines = []
   if (code_signature_enable) {
-    sources += [
-      "${services_path}/bundlemgr/src/aot/aot_sign_data_cache_mgr.cpp",
-      "${services_path}/bundlemgr/src/code_sign_helper.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include" ]
     external_deps += [
       "bounds_checking_function:libsec_shared",
@@ -271,13 +220,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
 
   if (bundle_framework_app_control) {
     defines += [ "BUNDLE_FRAMEWORK_APP_CONTROL" ]
-    sources += [
-      "${services_path}/bundlemgr/src/app_control/app_control_manager.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_host_impl.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_rdb.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_event_subscriber.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_manager_rdb.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include/app_control" ]
     external_deps += [ "c_utils:utils" ]
   }
@@ -293,9 +235,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
     defines += [ "ACCOUNT_ENABLE" ]
   }
   if (bundle_framework_free_install) {
-    sources += aging
-    sources += free_install
-    sources += distributed_manager
     external_deps += [
       "ability_runtime:ability_manager",
       "ability_runtime:app_manager",
@@ -317,14 +256,12 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
   }
 
   if (bundle_framework_quick_fix) {
     include_dirs += [ "${services_path}/bundlemgr/src/include/quick_fix" ]
-    sources += quick_fix
     defines += [ "BUNDLE_FRAMEWORK_QUICK_FIX" ]
   }
 
@@ -336,13 +273,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
   external_deps += [ "kv_store:distributeddata_inner" ]
   configs += [ "${services_path}/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
   if (udmf_enabled) {
     defines += [ "BUNDLE_FRAMEWORK_UDMF_ENABLED" ]
     external_deps += [ "udmf:udmf_client" ]
@@ -353,7 +283,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
     external_deps += [ "user_auth_framework:userauth_client" ]
     defines += [ "BMS_USER_AUTH_FRAMEWORK_ENABLED" ]
     include_dirs += [ "${services_path}/bundlemgr/include/user_auth" ]
-    sources += user_auth
   }
 
   if (bms_device_info_manager_part_enabled) {
@@ -363,6 +292,7 @@ ohos_fuzztest("BMSFreeInstallFuzzTest002") {
     ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
   }
+  deps += [ "${bundle_framework_path}/test/fuzztest/fuzztest_common:bms_fuzz_sources_p02" ]
 }
 
 ohos_fuzztest("BMSFreeInstallFuzzTest003") {
@@ -371,20 +301,8 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = [ "${test_path}/fuzztest" ]
-  sources = bundle_mgr_source
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_service.cpp",
-  ]
 
-  sources +=
-      [ "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp" ]
-
-  sources += bundle_install_sources
-
-  sources += [ "bmsfreeinstall_fuzzer003.cpp" ]
+  sources = [ "bmsfreeinstall_fuzzer003.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
@@ -425,10 +343,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
 
   defines = []
   if (code_signature_enable) {
-    sources += [
-      "${services_path}/bundlemgr/src/aot/aot_sign_data_cache_mgr.cpp",
-      "${services_path}/bundlemgr/src/code_sign_helper.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include" ]
     external_deps += [
       "bounds_checking_function:libsec_shared",
@@ -445,13 +359,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
 
   if (bundle_framework_app_control) {
     defines += [ "BUNDLE_FRAMEWORK_APP_CONTROL" ]
-    sources += [
-      "${services_path}/bundlemgr/src/app_control/app_control_manager.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_host_impl.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_rdb.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_event_subscriber.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_manager_rdb.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include/app_control" ]
     external_deps += [ "c_utils:utils" ]
   }
@@ -467,9 +374,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
     defines += [ "ACCOUNT_ENABLE" ]
   }
   if (bundle_framework_free_install) {
-    sources += aging
-    sources += free_install
-    sources += distributed_manager
     external_deps += [
       "ability_runtime:ability_manager",
       "ability_runtime:app_manager",
@@ -491,14 +395,12 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
   }
 
   if (bundle_framework_quick_fix) {
     include_dirs += [ "${services_path}/bundlemgr/src/include/quick_fix" ]
-    sources += quick_fix
     defines += [ "BUNDLE_FRAMEWORK_QUICK_FIX" ]
   }
 
@@ -510,13 +412,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
   external_deps += [ "kv_store:distributeddata_inner" ]
   configs += [ "${services_path}/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
   if (udmf_enabled) {
     defines += [ "BUNDLE_FRAMEWORK_UDMF_ENABLED" ]
     external_deps += [ "udmf:udmf_client" ]
@@ -527,7 +422,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
     external_deps += [ "user_auth_framework:userauth_client" ]
     defines += [ "BMS_USER_AUTH_FRAMEWORK_ENABLED" ]
     include_dirs += [ "${services_path}/bundlemgr/include/user_auth" ]
-    sources += user_auth
   }
 
   if (bms_device_info_manager_part_enabled) {
@@ -537,6 +431,7 @@ ohos_fuzztest("BMSFreeInstallFuzzTest003") {
     ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
   }
+  deps += [ "${bundle_framework_path}/test/fuzztest/fuzztest_common:bms_fuzz_sources_p02" ]
 }
 
 ohos_fuzztest("BMSFreeInstallFuzzTest004") {
@@ -545,20 +440,8 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = [ "${test_path}/fuzztest" ]
-  sources = bundle_mgr_source
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_service.cpp",
-  ]
 
-  sources +=
-      [ "${services_path}/bundlemgr/src/installd/installd_permission_mgr.cpp" ]
-
-  sources += bundle_install_sources
-
-  sources += [ "bmsfreeinstall_fuzzer004.cpp" ]
+  sources = [ "bmsfreeinstall_fuzzer004.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
@@ -599,10 +482,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
 
   defines = []
   if (code_signature_enable) {
-    sources += [
-      "${services_path}/bundlemgr/src/aot/aot_sign_data_cache_mgr.cpp",
-      "${services_path}/bundlemgr/src/code_sign_helper.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include" ]
     external_deps += [
       "bounds_checking_function:libsec_shared",
@@ -619,13 +498,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
 
   if (bundle_framework_app_control) {
     defines += [ "BUNDLE_FRAMEWORK_APP_CONTROL" ]
-    sources += [
-      "${services_path}/bundlemgr/src/app_control/app_control_manager.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_host_impl.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_control_manager_rdb.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_event_subscriber.cpp",
-      "${services_path}/bundlemgr/src/app_control/app_jump_interceptor_manager_rdb.cpp",
-    ]
     include_dirs += [ "${services_path}/bundlemgr/include/app_control" ]
     external_deps += [ "c_utils:utils" ]
   }
@@ -641,9 +513,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
     defines += [ "ACCOUNT_ENABLE" ]
   }
   if (bundle_framework_free_install) {
-    sources += aging
-    sources += free_install
-    sources += distributed_manager
     external_deps += [
       "ability_runtime:ability_manager",
       "ability_runtime:app_manager",
@@ -665,14 +534,12 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "${services_path}/bundlemgr/src/inner_event_report.cpp" ]
     external_deps += [ "hisysevent:libhisysevent" ]
     defines += [ "HISYSEVENT_ENABLE" ]
   }
 
   if (bundle_framework_quick_fix) {
     include_dirs += [ "${services_path}/bundlemgr/src/include/quick_fix" ]
-    sources += quick_fix
     defines += [ "BUNDLE_FRAMEWORK_QUICK_FIX" ]
   }
 
@@ -684,13 +551,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
   external_deps += [ "kv_store:distributeddata_inner" ]
   configs += [ "${services_path}/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
   if (udmf_enabled) {
     defines += [ "BUNDLE_FRAMEWORK_UDMF_ENABLED" ]
     external_deps += [ "udmf:udmf_client" ]
@@ -701,7 +561,6 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
     external_deps += [ "user_auth_framework:userauth_client" ]
     defines += [ "BMS_USER_AUTH_FRAMEWORK_ENABLED" ]
     include_dirs += [ "${services_path}/bundlemgr/include/user_auth" ]
-    sources += user_auth
   }
 
   if (bms_device_info_manager_part_enabled) {
@@ -711,4 +570,5 @@ ohos_fuzztest("BMSFreeInstallFuzzTest004") {
     ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
   }
+  deps += [ "${bundle_framework_path}/test/fuzztest/fuzztest_common:bms_fuzz_sources_p02" ]
 }

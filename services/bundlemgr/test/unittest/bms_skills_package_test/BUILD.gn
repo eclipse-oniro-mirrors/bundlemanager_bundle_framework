@@ -25,34 +25,8 @@ ohos_unittest("BmsSkillsDescriptionRdbTest") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = []
-  sources = bundle_mgr_source
-  sources -= [ "${services_path}/bundlemgr/src/bms_param.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/bms_param.cpp" ]
-  sources -= [ "${services_path}/bundlemgr/src/system_ability_helper.cpp" ]
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_service.cpp",
-  ]
-  sources -=
-      [ "${services_path}/bundlemgr/src/bundle_mgr_service_event_handler.cpp" ]
 
-  sources += [
-    "${services_path}/bundlemgr/test/mock/src/accesstoken_kit.cpp",
-    "${services_path}/bundlemgr/test/mock/src/bundle_mgr_service_event_handler.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_permission_mgr.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_bundle_status.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_clean_cache.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_status_receiver.cpp",
-    "${services_path}/bundlemgr/test/mock/src/system_ability_helper.cpp",
-  ]
-
-  sources += bundle_install_sources
-  sources -= [ "${services_path}/bundlemgr/src/installd_client.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/installd_client.cpp" ]
-
-  sources += [ "bms_skills_description_rdb_test.cpp" ]
+  sources = [ "bms_skills_description_rdb_test.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = []
@@ -97,13 +71,6 @@ ohos_unittest("BmsSkillsDescriptionRdbTest") {
 
   configs += [ "../../../../../services/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
 
   if (global_i18n_enable) {
     defines += [ "GLOBAL_I18_ENABLE" ]
@@ -120,8 +87,8 @@ ohos_unittest("BmsSkillsDescriptionRdbTest") {
         "image_framework:image_native",
       ]
     }
-    sources += bundle_resource
   }
+  deps += [ "${bundle_framework_path}/services/bundlemgr/test/common:bms_test_sources_p01" ]
 }
 
 ohos_unittest("BmsIndependentSkillsInstallerTest") {
@@ -133,34 +100,8 @@ ohos_unittest("BmsIndependentSkillsInstallerTest") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = []
-  sources = bundle_mgr_source
-  sources -= [ "${services_path}/bundlemgr/src/bms_param.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/bms_param.cpp" ]
-  sources -= [ "${services_path}/bundlemgr/src/system_ability_helper.cpp" ]
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_service.cpp",
-  ]
-  sources -=
-      [ "${services_path}/bundlemgr/src/bundle_mgr_service_event_handler.cpp" ]
 
-  sources += [
-    "${services_path}/bundlemgr/test/mock/src/accesstoken_kit.cpp",
-    "${services_path}/bundlemgr/test/mock/src/bundle_mgr_service_event_handler.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_permission_mgr.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_bundle_status.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_clean_cache.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_status_receiver.cpp",
-    "${services_path}/bundlemgr/test/mock/src/system_ability_helper.cpp",
-  ]
-
-  sources += bundle_install_sources
-  sources -= [ "${services_path}/bundlemgr/src/installd_client.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/installd_client.cpp" ]
-
-  sources += [ "bms_independent_skills_installer_test.cpp" ]
+  sources = [ "bms_independent_skills_installer_test.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = []
@@ -206,13 +147,6 @@ ohos_unittest("BmsIndependentSkillsInstallerTest") {
 
   configs += [ "../../../../../services/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
 
   if (global_i18n_enable) {
     defines += [ "GLOBAL_I18_ENABLE" ]
@@ -229,8 +163,8 @@ ohos_unittest("BmsIndependentSkillsInstallerTest") {
         "image_framework:image_native",
       ]
     }
-    sources += bundle_resource
   }
+  deps += [ "${bundle_framework_path}/services/bundlemgr/test/common:bms_test_sources_p01" ]
 }
 
 ohos_unittest("BmsIndependentSkillsInstallerUninstallTest") {
@@ -242,34 +176,8 @@ ohos_unittest("BmsIndependentSkillsInstallerUninstallTest") {
   use_exceptions = true
   module_out_path = module_output_path
   include_dirs = []
-  sources = bundle_mgr_source
-  sources -= [ "${services_path}/bundlemgr/src/bms_param.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/bms_param.cpp" ]
-  sources -= [ "${services_path}/bundlemgr/src/system_ability_helper.cpp" ]
-  sources += [
-    "${services_path}/bundlemgr/src/aot/aot_executor.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_host_impl.cpp",
-    "${services_path}/bundlemgr/src/installd/installd_operator.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_service.cpp",
-  ]
-  sources -=
-      [ "${services_path}/bundlemgr/src/bundle_mgr_service_event_handler.cpp" ]
 
-  sources += [
-    "${services_path}/bundlemgr/test/mock/src/accesstoken_kit.cpp",
-    "${services_path}/bundlemgr/test/mock/src/bundle_mgr_service_event_handler.cpp",
-    "${services_path}/bundlemgr/test/mock/src/installd_permission_mgr.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_bundle_status.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_clean_cache.cpp",
-    "${services_path}/bundlemgr/test/mock/src/mock_status_receiver.cpp",
-    "${services_path}/bundlemgr/test/mock/src/system_ability_helper.cpp",
-  ]
-
-  sources += bundle_install_sources
-  sources -= [ "${services_path}/bundlemgr/src/installd_client.cpp" ]
-  sources += [ "${services_path}/bundlemgr/test/mock/src/installd_client.cpp" ]
-
-  sources += [ "bms_independent_skills_installer_uninstall_test.cpp" ]
+  sources = [ "bms_independent_skills_installer_uninstall_test.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = []
@@ -314,13 +222,6 @@ ohos_unittest("BmsIndependentSkillsInstallerUninstallTest") {
 
   configs += [ "../../../../../services/bundlemgr:rdb_config" ]
   external_deps += [ "relational_store:native_rdb" ]
-  sources += [
-    "${services_path}/bundlemgr/src/bundle_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/preinstall_data_storage_rdb.cpp",
-    "${services_path}/bundlemgr/src/rdb/bms_rdb_open_callback.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_data_manager.cpp",
-    "${services_path}/bundlemgr/src/rdb/rdb_recover_manager.cpp",
-  ]
 
   if (global_i18n_enable) {
     defines += [ "GLOBAL_I18_ENABLE" ]
@@ -337,8 +238,8 @@ ohos_unittest("BmsIndependentSkillsInstallerUninstallTest") {
         "image_framework:image_native",
       ]
     }
-    sources += bundle_resource
   }
+  deps += [ "${bundle_framework_path}/services/bundlemgr/test/common:bms_test_sources_p01" ]
 }
 
 group("unittest") {
