@@ -1659,6 +1659,304 @@ HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3639, Function | SmallTest | 
 }
 
 /**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3640
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent raw-data success
+ * @tc.desc: 1. raw-data branch with a well-formed [1][AbilityInfo][1][ExtensionAbilityInfo] payload
+ *           2. returns ERR_OK and both vectors are restored with matching fields
+ *           3. the trailing bool is still readable from the reply afterwards, proving the
+ *              stream position matches the host-side [bool][block][bool] layout
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3640, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    AbilityInfo abilityInfo;
+    abilityInfo.bundleName = "two_vector_bundle";
+    abilityInfo.name = "MainAbility";
+    ExtensionAbilityInfo extensionInfo;
+    extensionInfo.bundleName = "two_vector_bundle";
+    extensionInfo.name = "ExtAbility";
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteParcelable(&abilityInfo));
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteParcelable(&extensionInfo));
+    const size_t dataSize = content.GetDataSize();
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(static_cast<int32_t>(dataSize)));
+    ASSERT_TRUE(reply.WriteRawData(reinterpret_cast<uint8_t *>(content.GetData()), dataSize));
+    ASSERT_TRUE(reply.WriteBool(true));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    ASSERT_EQ(result, ERR_OK);
+    ASSERT_EQ(abilityInfos.size(), static_cast<size_t>(1));
+    ASSERT_EQ(extensionInfos.size(), static_cast<size_t>(1));
+    EXPECT_EQ(abilityInfos[0].bundleName, "two_vector_bundle");
+    EXPECT_EQ(abilityInfos[0].name, "MainAbility");
+    EXPECT_EQ(extensionInfos[0].bundleName, "two_vector_bundle");
+    EXPECT_EQ(extensionInfos[0].name, "ExtAbility");
+    EXPECT_TRUE(reply.ReadBool());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3641
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent negative data size
+ * @tc.desc: 1. negative rawDataSize is rejected before any data access
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3641, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(-1));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3642
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent oversized data size
+ * @tc.desc: 1. rawDataSize larger than MAX_PARCEL_CAPACITY_OF_ASHMEM (1GB) is rejected
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3642, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel reply;
+    const int32_t oversizedDataSize = 1024 * 1024 * 1024 + 1;
+    ASSERT_TRUE(reply.WriteInt32(oversizedDataSize));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3643
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent raw-data failure path
+ * @tc.desc: 1. rawDataSize is small but the reply carries no raw data
+ *           2. ReadRawData returns nullptr so GetData fails
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3643, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(100));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3644
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent first count invalid
+ * @tc.desc: 1. declared first count is larger than the readable bytes
+ *           2. unlike CONTAINER_SECURITY_VERIFY, the explicit check returns
+ *              ERR_APPEXECFWK_PARCEL_ERROR instead of converting false to ERR_OK
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3644, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    ASSERT_TRUE(content.WriteInt32(0x7FFFFFFF));
+    ASSERT_TRUE(content.WriteInt32(0));
+    const size_t dataSize = content.GetDataSize();
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(static_cast<int32_t>(dataSize)));
+    ASSERT_TRUE(reply.WriteRawData(reinterpret_cast<uint8_t *>(content.GetData()), dataSize));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3645
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent second count invalid
+ * @tc.desc: 1. the first vector is well-formed but the declared second count is larger
+ *              than the readable bytes
+ *           2. the first vector is already consumed, the second stays empty and the
+ *              call returns ERR_APPEXECFWK_PARCEL_ERROR
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3645, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    AbilityInfo abilityInfo;
+    abilityInfo.bundleName = "two_vector_first_only";
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteParcelable(&abilityInfo));
+    ASSERT_TRUE(content.WriteInt32(0x7FFFFFFF));
+    const size_t dataSize = content.GetDataSize();
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(static_cast<int32_t>(dataSize)));
+    ASSERT_TRUE(reply.WriteRawData(reinterpret_cast<uint8_t *>(content.GetData()), dataSize));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3646
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent zero counts
+ * @tc.desc: 1. both declared counts are 0 so both read loops execute zero times
+ *           2. returns ERR_OK with both vectors empty (same as an empty query result)
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3646, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    ASSERT_TRUE(content.WriteInt32(0));
+    ASSERT_TRUE(content.WriteInt32(0));
+    const size_t dataSize = content.GetDataSize();
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(static_cast<int32_t>(dataSize)));
+    ASSERT_TRUE(reply.WriteRawData(reinterpret_cast<uint8_t *>(content.GetData()), dataSize));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3647
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent malformed first item
+ * @tc.desc: 1. the first count is 1 but the marshalled AbilityInfo is malformed
+ *           2. ReadParcelable returns nullptr so the call fails safely
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3647, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    // malformed content: first count = 1, followed by a truncated AbilityInfo (a large
+    // declared string length cannot be fulfilled) and a garbage second count
+    MessageParcel content;
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteInt32(0x7FFFFFF0));
+    const size_t dataSize = content.GetDataSize();
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(static_cast<int32_t>(dataSize)));
+    ASSERT_TRUE(reply.WriteRawData(reinterpret_cast<uint8_t *>(content.GetData()), dataSize));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3648
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent ashmem success
+ * @tc.desc: 1. valid ashmem (> MAX_IPC_REWDATA_SIZE) with a well-formed
+ *              [1][AbilityInfo][1][ExtensionAbilityInfo] content
+ *           2. the ashmem path succeeds end to end and returns ERR_OK
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3648, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    AbilityInfo abilityInfo;
+    abilityInfo.bundleName = "two_vector_ashmem_bundle";
+    ExtensionAbilityInfo extensionInfo;
+    extensionInfo.bundleName = "two_vector_ashmem_bundle";
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteParcelable(&abilityInfo));
+    ASSERT_TRUE(content.WriteInt32(1));
+    ASSERT_TRUE(content.WriteParcelable(&extensionInfo));
+    const size_t contentSize = content.GetDataSize();
+    // dataSize > MAX_IPC_REWDATA_SIZE (120MB) forces the ashmem branch
+    const int32_t dataSize = 120 * 1024 * 1024 + 4096;
+    ASSERT_LT(contentSize, static_cast<size_t>(dataSize));
+    sptr<Ashmem> ashmem = Ashmem::CreateAshmem("test_ashmem_3648", dataSize);
+    if (ashmem == nullptr) {
+        // /dev/ashmem is unavailable in this environment, skip instead of hard-failing
+        GTEST_SKIP() << "ashmem is not supported in this environment";
+    }
+    ASSERT_TRUE(ashmem->MapReadAndWriteAshmem());
+    ASSERT_TRUE(ashmem->WriteToAshmem(reinterpret_cast<uint8_t *>(content.GetData()), static_cast<int32_t>(
+        contentSize), 0));
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(dataSize));
+    ASSERT_TRUE(reply.WriteAshmem(ashmem));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    ASSERT_EQ(result, ERR_OK);
+    ASSERT_EQ(abilityInfos.size(), static_cast<size_t>(1));
+    ASSERT_EQ(extensionInfos.size(), static_cast<size_t>(1));
+    EXPECT_EQ(abilityInfos[0].bundleName, "two_vector_ashmem_bundle");
+    EXPECT_EQ(extensionInfos[0].bundleName, "two_vector_ashmem_bundle");
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Proxy_Test_3649
+ * @tc.name: test the InnerGetTwoVectorsFromParcelIntelligent ashmem malformed
+ * @tc.desc: 1. valid ashmem (> MAX_IPC_REWDATA_SIZE) with a malformed content whose
+ *              first count is oversized
+ *           2. the container check rejects the call and returns ERR_APPEXECFWK_PARCEL_ERROR
+ */
+HWTEST_F(BundleMgrProxyTest, Bundle_Mgr_Proxy_Test_3649, Function | SmallTest | Level0)
+{
+    sptr<IRemoteObject> impl = nullptr;
+    BundleMgrProxy bundleMgrProxy(impl);
+    MessageParcel content;
+    ASSERT_TRUE(content.WriteInt32(0x7FFFFFFF));
+    const size_t contentSize = content.GetDataSize();
+    // dataSize > MAX_IPC_REWDATA_SIZE (120MB) forces the ashmem branch
+    const int32_t dataSize = 120 * 1024 * 1024 + 4096;
+    ASSERT_LT(contentSize, static_cast<size_t>(dataSize));
+    sptr<Ashmem> ashmem = Ashmem::CreateAshmem("test_ashmem_3649", dataSize);
+    if (ashmem == nullptr) {
+        // /dev/ashmem is unavailable in this environment, skip instead of hard-failing
+        GTEST_SKIP() << "ashmem is not supported in this environment";
+    }
+    ASSERT_TRUE(ashmem->MapReadAndWriteAshmem());
+    ASSERT_TRUE(ashmem->WriteToAshmem(reinterpret_cast<uint8_t *>(content.GetData()), static_cast<int32_t>(
+        contentSize), 0));
+    MessageParcel reply;
+    ASSERT_TRUE(reply.WriteInt32(dataSize));
+    ASSERT_TRUE(reply.WriteAshmem(ashmem));
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    auto result = bundleMgrProxy.InnerGetTwoVectorsFromParcelIntelligent<AbilityInfo,
+        ExtensionAbilityInfo>(reply, abilityInfos, extensionInfos);
+    EXPECT_EQ(result, ERR_APPEXECFWK_PARCEL_ERROR);
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
  * @tc.number: Bundle_Mgr_Proxy_Test_3700
  * @tc.name: test the RegisterPluginEventCallback
  * @tc.desc: 1. callback is nullptr

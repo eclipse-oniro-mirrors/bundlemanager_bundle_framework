@@ -3134,6 +3134,13 @@ public:
         return sharedRet;
     }
 
+    ErrCode GetBaseSharedBundleInfos(const std::string &bundleName,
+        std::vector<BaseSharedBundleInfo> &baseSharedBundleInfos, GetDependentBundleInfoFlag flag) override
+    {
+        baseSharedBundleInfos = mockBaseSharedBundles;
+        return baseSharedRet;
+    }
+
     bool ImplicitQueryInfos(const Want &want, int32_t flags, int32_t userId, bool withDefault,
         std::vector<AbilityInfo> &abilityInfos, std::vector<ExtensionAbilityInfo> &extensionInfos,
         bool &findDefaultApp) override
@@ -3147,10 +3154,12 @@ public:
     std::vector<AbilityInfo> mockAbilityInfos;
     std::vector<ExtensionAbilityInfo> mockExtensionInfos;
     std::vector<SharedBundleInfo> mockSharedBundles;
+    std::vector<BaseSharedBundleInfo> mockBaseSharedBundles;
     bool queryRet = true;
     bool implicitRet = true;
     bool mockFindDefaultApp = true;
     ErrCode sharedRet = ERR_OK;
+    ErrCode baseSharedRet = ERR_OK;
 };
 
 /**
@@ -3262,6 +3271,44 @@ HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0300, Function |
     std::vector<SharedBundleInfo> sharedBundles;
     EXPECT_EQ(bundleMgrProxy.GetAllSharedBundleInfo(sharedBundles), ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
     EXPECT_TRUE(sharedBundles.empty());
+}
+
+/**
+ * @tc.number: GetBaseSharedBundleInfosRoundTrip_0100
+ * @tc.name: test GetBaseSharedBundleInfos round-trip
+ * @tc.desc: Verify the host WriteParcelableVector channel and the proxy
+ *           GetParcelableInfosWithErrCode(MessageOption) overload round-trip.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetBaseSharedBundleInfosRoundTrip_0100, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    BaseSharedBundleInfo baseInfo;
+    baseInfo.bundleName = "com.example.base_shared_roundtrip";
+    host->mockBaseSharedBundles.push_back(baseInfo);
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<BaseSharedBundleInfo> baseSharedBundleInfos;
+    EXPECT_EQ(bundleMgrProxy.GetBaseSharedBundleInfos("com.example.base_shared_roundtrip",
+        baseSharedBundleInfos, GetDependentBundleInfoFlag::GET_ALL_DEPENDENT_BUNDLE_INFO), ERR_OK);
+    ASSERT_EQ(static_cast<int32_t>(baseSharedBundleInfos.size()), 1);
+    EXPECT_EQ(baseSharedBundleInfos[0].bundleName, baseInfo.bundleName);
+}
+
+/**
+ * @tc.number: GetBaseSharedBundleInfosRoundTrip_0200
+ * @tc.name: test GetBaseSharedBundleInfos error passthrough
+ * @tc.desc: The host returns a non-ERR_OK code; the proxy must return the same code
+ *           through the MessageOption overload (return-value compatibility).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetBaseSharedBundleInfosRoundTrip_0200, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->baseSharedRet = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<BaseSharedBundleInfo> baseSharedBundleInfos;
+    EXPECT_EQ(bundleMgrProxy.GetBaseSharedBundleInfos("com.example.base_shared_roundtrip",
+        baseSharedBundleInfos, GetDependentBundleInfoFlag::GET_ALL_DEPENDENT_BUNDLE_INFO),
+        ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(baseSharedBundleInfos.empty());
 }
 
 /**
