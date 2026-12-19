@@ -1187,7 +1187,7 @@ void BundleResourceManager::DeleteNotExistThemeResource(
     std::set<std::string> newBundleNames;
     for (const auto &item : resourceInfosMap) {
         for (const auto &resource : item.second) {
-            newBundleNames.insert(resource.GetKey());
+            newBundleNames.insert(resource.GetOriginalKey());
         }
     }
     for (const auto &name : oldResourceNames) {
