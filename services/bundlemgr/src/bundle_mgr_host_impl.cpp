@@ -712,6 +712,7 @@ bool BundleMgrHostImpl::GetBundleInfos(const BundleFlag flag, std::vector<Bundle
 
 bool BundleMgrHostImpl::GetBundleInfos(int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId)
 {
+    LOG_D(BMS_TAG_QUERY, "GetBundleInfos begin");
     // API9 need to be system app
     if (!BundlePermissionMgr::IsSystemApp() &&
         !BundlePermissionMgr::VerifyCallingBundleSdkVersion(ServiceConstants::API_VERSION_NINE)) {
@@ -750,6 +751,7 @@ bool BundleMgrHostImpl::GetBundleInfos(int32_t flags, std::vector<BundleInfo> &b
 
 ErrCode BundleMgrHostImpl::GetBundleInfosV9(int32_t flags, std::vector<BundleInfo> &bundleInfos, int32_t userId)
 {
+    LOG_D(BMS_TAG_QUERY, "GetBundleInfosV9 begin");
     if (!BundlePermissionMgr::IsSystemApp()) {
         LOG_E(BMS_TAG_QUERY, "non-system app calling system api");
         return ERR_BUNDLE_MANAGER_SYSTEM_API_DENIED;
@@ -801,6 +803,7 @@ ErrCode BundleMgrHostImpl::GetBundleInfosV9(int32_t flags, std::vector<BundleInf
 
 ErrCode BundleMgrHostImpl::GetInstalledBundleList(uint32_t flags, int32_t userId, std::vector<BundleInfo> &bundleInfos)
 {
+    LOG_D(BMS_TAG_QUERY, "GetInstalledBundleList begin");
     if (!BundlePermissionMgr::VerifyCallingPermissionForAll(
         Constants::PERMISSION_ENTERPRISE_GET_INSTALLED_BUNDLE_LIST)) {
         APP_LOGE_NOFUNC("GetInstalledBundleList permission denied %{public}d %{public}d",
@@ -860,6 +863,7 @@ bool BundleMgrHostImpl::GetBundleNameForUid(const int uid, std::string &bundleNa
 
 ErrCode BundleMgrHostImpl::StartAppDetailAbility()
 {
+    APP_LOGD("StartAppDetailAbility begin");
     int32_t uid = IPCSkeleton::GetCallingUid();
     auto dataMgr = GetDataMgrFromService();
     if (dataMgr == nullptr) {

@@ -266,6 +266,7 @@ void BundleDataMgr::DefragMemory()
 
 bool BundleDataMgr::LoadDataFromPersistentStorage()
 {
+    APP_LOGD("LoadDataFromPersistentStorage begin");
     std::unique_lock<std::shared_mutex> lock(bundleInfoMutex_);
     // === DUAL_MODE: seed the default policy set (const.bms.devicemodedistributionpolicy) when
     // the key was never persisted. Runs FIRST, before the empty-storage early return below, so
