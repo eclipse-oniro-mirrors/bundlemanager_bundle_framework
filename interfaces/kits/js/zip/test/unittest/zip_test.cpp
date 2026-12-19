@@ -14,16 +14,21 @@
  */
 #include <gtest/gtest.h>
 #include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <cstdint>
+#include <fcntl.h>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include "ani_zlib_callback_info.h"
 #include "zip.h"
+#include "zip_internal.h"
 #include "zip_reader.h"
 #include "zlib_callback_info.h"
 #include "../napi/class_gzip/gzip_entity.h"
@@ -33,6 +38,8 @@ namespace LIBZIP {
 using namespace testing::ext;
 
 namespace {
+thread_local int *g_failedFd = nullptr;
+
 const std::string BASE_PATH = "/data/app/el2/100/base/";
 const std::string APP_PATH = "com.example.zlib/com.example.zlib/com.example.zlib.MainAbility/files/";
 const std::string TEST_ZIP_OK = "/data/test/resource/bms/test_zip/resourceManagerTest.hap";
@@ -110,6 +117,18 @@ public:
 };
 }  // namespac
 
+extern "C" FILE *__real_fdopen(int fd, const char *mode);
+
+extern "C" FILE *__wrap_fdopen(int fd, const char *mode)
+{
+    if (g_failedFd == nullptr) {
+        return __real_fdopen(fd, mode);
+    }
+    *g_failedFd = fd;
+    errno = ENOMEM;
+    return nullptr;
+}
+
 bool Zip(const ZipParams &params, const OPTIONS &options);
 bool Zips(const ZipParams &params, const OPTIONS &options);
 
@@ -150,6 +169,30 @@ void ZipTest::TearDown()
     rmdir(KEEP_TOP_LEVEL_FIRST_PATH.c_str());
     rmdir(KEEP_TOP_LEVEL_SECOND_PATH.c_str());
     rmdir(KEEP_TOP_LEVEL_TEST_PATH.c_str());
+}
+
+/**
+ * @tc.number: APPEXECFWK_LIBZIP_FdOpenFileFunc_0100
+ * @tc.name: FdOpenFileFunc_0100
+ * @tc.desc: A failed fdopen closes only the duplicated descriptor.
+ */
+HWTEST_F(ZipTest, APPEXECFWK_LIBZIP_FdOpenFileFunc_0100, Function | MediumTest | Level1)
+{
+    int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    int duplicate = -1;
+    g_failedFd = &duplicate;
+    void *stream = FdOpenFileFunc(&fd, "fd", ZLIB_FILEFUNC_MODE_READ);
+    g_failedFd = nullptr;
+
+    int flags = fcntl(duplicate, F_GETFD);
+    int error = errno;
+    EXPECT_EQ(stream, nullptr);
+    EXPECT_GE(duplicate, 0);
+    EXPECT_NE(duplicate, fd);
+    EXPECT_EQ(flags, -1);
+    EXPECT_EQ(error, EBADF);
+    EXPECT_EQ(close(fd), 0);
 }
 
 void ZipCallBack(int result)
