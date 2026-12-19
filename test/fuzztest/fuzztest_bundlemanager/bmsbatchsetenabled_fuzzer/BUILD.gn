@@ -24,7 +24,7 @@ ohos_fuzztest("BmsBatchSetEnabledFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsbatchsetenabled_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

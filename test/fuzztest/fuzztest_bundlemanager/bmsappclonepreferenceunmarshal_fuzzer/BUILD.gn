@@ -26,7 +26,7 @@ ohos_fuzztest("BMSAppClonePreferenceUnmarshalFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsappclonepreferenceunmarshal_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

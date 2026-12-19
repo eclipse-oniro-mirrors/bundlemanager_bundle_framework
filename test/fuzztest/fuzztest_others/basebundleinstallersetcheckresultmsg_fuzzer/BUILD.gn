@@ -31,7 +31,7 @@ ohos_fuzztest("BaseBundleInstallerSetCheckResultMsgFuzzTest") {
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

@@ -24,7 +24,7 @@ ohos_fuzztest("CommonEventFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/commonevent_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

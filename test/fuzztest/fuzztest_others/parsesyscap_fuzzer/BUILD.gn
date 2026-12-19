@@ -24,7 +24,7 @@ ohos_fuzztest("ParseSysCapFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_others/parsesyscap_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

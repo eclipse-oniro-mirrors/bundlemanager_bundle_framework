@@ -26,7 +26,7 @@ ohos_fuzztest("BMSBundleInfoFromJsonFuzzTest") {
 
   configs = [ "${bundle_framework_path}/services/bundlemgr/test/unittest/bms_bundle_data_storage_test:private_config" ]
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

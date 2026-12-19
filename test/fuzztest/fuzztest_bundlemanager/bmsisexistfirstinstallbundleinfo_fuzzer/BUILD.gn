@@ -27,7 +27,7 @@ ohos_fuzztest("BMSIsExistFirstInstallBundleInfoFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsisexistfirstinstallbundleinfo_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

@@ -25,7 +25,7 @@ ohos_fuzztest("BMSStatusReceiverHostFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsstatusreceiverhost_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
