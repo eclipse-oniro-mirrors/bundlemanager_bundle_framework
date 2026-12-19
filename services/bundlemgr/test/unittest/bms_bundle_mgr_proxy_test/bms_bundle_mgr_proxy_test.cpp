@@ -3094,5 +3094,326 @@ HWTEST_F(BmsBundleMgrProxyTest, GetExtensionSandboxDataDir_0600, Function | Medi
     EXPECT_TRUE(dir.empty());
 }
 
+namespace {
+constexpr int32_t LARGE_INFO_COUNT = 300; // serialized size exceeds the 200K default parcel capacity
+const std::string LONG_FIELD_VALUE(1024, 'a'); // 1 KB per field
+
+AbilityInfo MakeAbilityInfo(int32_t index)
+{
+    AbilityInfo info;
+    info.bundleName = "com.example.roundtrip_" + std::to_string(index);
+    info.name = "MainAbility_" + std::to_string(index);
+    info.label = LONG_FIELD_VALUE;
+    info.description = LONG_FIELD_VALUE;
+    return info;
+}
+
+ExtensionAbilityInfo MakeExtensionAbilityInfo(int32_t index)
+{
+    ExtensionAbilityInfo info;
+    info.bundleName = "com.example.roundtrip_" + std::to_string(index);
+    info.name = "ExtAbility_" + std::to_string(index);
+    info.label = LONG_FIELD_VALUE;
+    return info;
+}
+}
+
+// mock host for WriteParcelableVector / GetParcelableInfos / GetParcelableInfosWithErrCode /
+// ImplicitQueryInfos round-trip tests over the raw-data vector channel
+class MockVectorRoundTripHost : public BundleMgrHost {
+public:
+    bool QueryAbilityInfos(const Want &want, std::vector<AbilityInfo> &abilityInfos) override
+    {
+        abilityInfos = mockAbilityInfos;
+        return queryRet;
+    }
+
+    ErrCode GetAllSharedBundleInfo(std::vector<SharedBundleInfo> &sharedBundles) override
+    {
+        sharedBundles = mockSharedBundles;
+        return sharedRet;
+    }
+
+    ErrCode GetBaseSharedBundleInfos(const std::string &bundleName,
+        std::vector<BaseSharedBundleInfo> &baseSharedBundleInfos, GetDependentBundleInfoFlag flag) override
+    {
+        baseSharedBundleInfos = mockBaseSharedBundles;
+        return baseSharedRet;
+    }
+
+    bool ImplicitQueryInfos(const Want &want, int32_t flags, int32_t userId, bool withDefault,
+        std::vector<AbilityInfo> &abilityInfos, std::vector<ExtensionAbilityInfo> &extensionInfos,
+        bool &findDefaultApp) override
+    {
+        abilityInfos = mockAbilityInfos;
+        extensionInfos = mockExtensionInfos;
+        findDefaultApp = mockFindDefaultApp;
+        return implicitRet;
+    }
+
+    std::vector<AbilityInfo> mockAbilityInfos;
+    std::vector<ExtensionAbilityInfo> mockExtensionInfos;
+    std::vector<SharedBundleInfo> mockSharedBundles;
+    std::vector<BaseSharedBundleInfo> mockBaseSharedBundles;
+    bool queryRet = true;
+    bool implicitRet = true;
+    bool mockFindDefaultApp = true;
+    ErrCode sharedRet = ERR_OK;
+    ErrCode baseSharedRet = ERR_OK;
+};
+
+/**
+ * @tc.number: QueryAbilityInfosRoundTrip_0100
+ * @tc.name: test QueryAbilityInfos small payload round-trip
+ * @tc.desc: Verify the host WriteParcelableVector channel and the proxy
+ *           GetParcelableInfos(bool) template round-trip with a small payload.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0100, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    for (int32_t i = 0; i < 3; i++) {
+        host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
+    }
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    std::vector<AbilityInfo> abilityInfos;
+    EXPECT_TRUE(bundleMgrProxy.QueryAbilityInfos(want, abilityInfos));
+    ASSERT_EQ(static_cast<int32_t>(abilityInfos.size()), 3);
+    for (int32_t i = 0; i < 3; i++) {
+        EXPECT_EQ(abilityInfos[i].bundleName, host->mockAbilityInfos[i].bundleName);
+        EXPECT_EQ(abilityInfos[i].name, host->mockAbilityInfos[i].name);
+    }
+}
+
+/**
+ * @tc.number: QueryAbilityInfosRoundTrip_0200
+ * @tc.name: test QueryAbilityInfos payload beyond 200K round-trip
+ * @tc.desc: The serialized vector exceeds the 200K default parcel capacity; verify the
+ *           raw-data channel delivers it without write failure (regression of the 200K fix).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0200, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
+        host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
+    }
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    std::vector<AbilityInfo> abilityInfos;
+    EXPECT_TRUE(bundleMgrProxy.QueryAbilityInfos(want, abilityInfos));
+    ASSERT_EQ(static_cast<int32_t>(abilityInfos.size()), LARGE_INFO_COUNT);
+    EXPECT_EQ(abilityInfos[0].bundleName, host->mockAbilityInfos[0].bundleName);
+    EXPECT_EQ(abilityInfos[LARGE_INFO_COUNT - 1].name, host->mockAbilityInfos[LARGE_INFO_COUNT - 1].name);
+    EXPECT_EQ(abilityInfos[LARGE_INFO_COUNT - 1].label, LONG_FIELD_VALUE);
+}
+
+/**
+ * @tc.number: QueryAbilityInfosRoundTrip_0300
+ * @tc.name: test QueryAbilityInfos host failure
+ * @tc.desc: The host query returns false; the proxy must keep returning false.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, QueryAbilityInfosRoundTrip_0300, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->queryRet = false;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    std::vector<AbilityInfo> abilityInfos;
+    EXPECT_FALSE(bundleMgrProxy.QueryAbilityInfos(want, abilityInfos));
+    EXPECT_TRUE(abilityInfos.empty());
+}
+
+/**
+ * @tc.number: GetAllSharedBundleInfoRoundTrip_0100
+ * @tc.name: test GetAllSharedBundleInfo round-trip
+ * @tc.desc: Verify the host WriteParcelableVector channel and the proxy
+ *           GetParcelableInfosWithErrCode template round-trip, including an empty vector.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0100, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    SharedBundleInfo sharedInfo;
+    sharedInfo.name = "com.example.share_roundtrip";
+    host->mockSharedBundles.push_back(sharedInfo);
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<SharedBundleInfo> sharedBundles;
+    EXPECT_EQ(bundleMgrProxy.GetAllSharedBundleInfo(sharedBundles), ERR_OK);
+    ASSERT_EQ(static_cast<int32_t>(sharedBundles.size()), 1);
+    EXPECT_EQ(sharedBundles[0].name, sharedInfo.name);
+}
+
+/**
+ * @tc.number: GetAllSharedBundleInfoRoundTrip_0200
+ * @tc.name: test GetAllSharedBundleInfo empty vector
+ * @tc.desc: An empty vector is serialized as a zero count; the proxy must return
+ *           ERR_OK with an empty vector (same as before the raw-data channel).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0200, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<SharedBundleInfo> sharedBundles;
+    EXPECT_EQ(bundleMgrProxy.GetAllSharedBundleInfo(sharedBundles), ERR_OK);
+    EXPECT_TRUE(sharedBundles.empty());
+}
+
+/**
+ * @tc.number: GetAllSharedBundleInfoRoundTrip_0300
+ * @tc.name: test GetAllSharedBundleInfo error passthrough
+ * @tc.desc: The host returns a non-ERR_OK code; the proxy must return the same code
+ *           without touching the output vector (return-value compatibility).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetAllSharedBundleInfoRoundTrip_0300, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->sharedRet = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<SharedBundleInfo> sharedBundles;
+    EXPECT_EQ(bundleMgrProxy.GetAllSharedBundleInfo(sharedBundles), ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(sharedBundles.empty());
+}
+
+/**
+ * @tc.number: GetBaseSharedBundleInfosRoundTrip_0100
+ * @tc.name: test GetBaseSharedBundleInfos round-trip
+ * @tc.desc: Verify the host WriteParcelableVector channel and the proxy
+ *           GetParcelableInfosWithErrCode(MessageOption) overload round-trip.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetBaseSharedBundleInfosRoundTrip_0100, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    BaseSharedBundleInfo baseInfo;
+    baseInfo.bundleName = "com.example.base_shared_roundtrip";
+    host->mockBaseSharedBundles.push_back(baseInfo);
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<BaseSharedBundleInfo> baseSharedBundleInfos;
+    EXPECT_EQ(bundleMgrProxy.GetBaseSharedBundleInfos("com.example.base_shared_roundtrip",
+        baseSharedBundleInfos, GetDependentBundleInfoFlag::GET_ALL_DEPENDENT_BUNDLE_INFO), ERR_OK);
+    ASSERT_EQ(static_cast<int32_t>(baseSharedBundleInfos.size()), 1);
+    EXPECT_EQ(baseSharedBundleInfos[0].bundleName, baseInfo.bundleName);
+}
+
+/**
+ * @tc.number: GetBaseSharedBundleInfosRoundTrip_0200
+ * @tc.name: test GetBaseSharedBundleInfos error passthrough
+ * @tc.desc: The host returns a non-ERR_OK code; the proxy must return the same code
+ *           through the MessageOption overload (return-value compatibility).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, GetBaseSharedBundleInfosRoundTrip_0200, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->baseSharedRet = ERR_BUNDLE_MANAGER_INTERNAL_ERROR;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    std::vector<BaseSharedBundleInfo> baseSharedBundleInfos;
+    EXPECT_EQ(bundleMgrProxy.GetBaseSharedBundleInfos("com.example.base_shared_roundtrip",
+        baseSharedBundleInfos, GetDependentBundleInfoFlag::GET_ALL_DEPENDENT_BUNDLE_INFO),
+        ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(baseSharedBundleInfos.empty());
+}
+
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0100
+ * @tc.name: test ImplicitQueryInfos round-trip
+ * @tc.desc: Verify the two vector payloads and the trailing bool survive the raw-data
+ *           channel round-trip, including a large payload beyond 200K.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0100, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
+        host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
+        host->mockExtensionInfos.push_back(MakeExtensionAbilityInfo(i));
+    }
+    host->mockFindDefaultApp = true;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    int32_t flags = 1;
+    int32_t userId = 100;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = false;
+    EXPECT_TRUE(bundleMgrProxy.ImplicitQueryInfos(want, flags, userId, true,
+        abilityInfos, extensionInfos, findDefaultApp));
+    ASSERT_EQ(static_cast<int32_t>(abilityInfos.size()), LARGE_INFO_COUNT);
+    ASSERT_EQ(static_cast<int32_t>(extensionInfos.size()), LARGE_INFO_COUNT);
+    EXPECT_EQ(abilityInfos[LARGE_INFO_COUNT - 1].bundleName, host->mockAbilityInfos[LARGE_INFO_COUNT - 1].bundleName);
+    EXPECT_EQ(extensionInfos[LARGE_INFO_COUNT - 1].name, host->mockExtensionInfos[LARGE_INFO_COUNT - 1].name);
+    EXPECT_TRUE(findDefaultApp);
+}
+
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0200
+ * @tc.name: test ImplicitQueryInfos host failure
+ * @tc.desc: The host query returns false; the proxy must keep returning false.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0200, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->implicitRet = false;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = false;
+    EXPECT_FALSE(bundleMgrProxy.ImplicitQueryInfos(want, 0, 100, false,
+        abilityInfos, extensionInfos, findDefaultApp));
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+}
+
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0300
+ * @tc.name: test ImplicitQueryInfos large first vector and empty second vector
+ * @tc.desc: Regression for the 32K single-raw-block limitation: when the first vector
+ *           exceeds MIN_RAWDATA_SIZE (32K) the reply must still carry the second
+ *           (empty) vector and the trailing bool, matching the real home-query shape.
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0300, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    for (int32_t i = 0; i < LARGE_INFO_COUNT; i++) {
+        host->mockAbilityInfos.push_back(MakeAbilityInfo(i));
+    }
+    host->mockFindDefaultApp = true;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    int32_t flags = 1;
+    int32_t userId = 100;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = false;
+    EXPECT_TRUE(bundleMgrProxy.ImplicitQueryInfos(want, flags, userId, true,
+        abilityInfos, extensionInfos, findDefaultApp));
+    ASSERT_EQ(static_cast<int32_t>(abilityInfos.size()), LARGE_INFO_COUNT);
+    EXPECT_TRUE(extensionInfos.empty());
+    EXPECT_EQ(abilityInfos[LARGE_INFO_COUNT - 1].bundleName,
+        host->mockAbilityInfos[LARGE_INFO_COUNT - 1].bundleName);
+    EXPECT_TRUE(findDefaultApp);
+}
+
+/**
+ * @tc.number: ImplicitQueryInfosRoundTrip_0400
+ * @tc.name: test ImplicitQueryInfos empty vectors round-trip
+ * @tc.desc: Both vectors are empty while the query still succeeds; the trailing bool
+ *           must survive (same shape as ActsBmsKitSystemTest.ImplicitQueryInfos_0200).
+ */
+HWTEST_F(BmsBundleMgrProxyTest, ImplicitQueryInfosRoundTrip_0400, Function | MediumTest | Level1)
+{
+    sptr<MockVectorRoundTripHost> host = sptr<MockVectorRoundTripHost>::MakeSptr();
+    host->mockFindDefaultApp = false;
+    BundleMgrProxy bundleMgrProxy(host->AsObject());
+    Want want;
+    int32_t flags = 0;
+    int32_t userId = 100;
+    std::vector<AbilityInfo> abilityInfos;
+    std::vector<ExtensionAbilityInfo> extensionInfos;
+    bool findDefaultApp = true;
+    EXPECT_TRUE(bundleMgrProxy.ImplicitQueryInfos(want, flags, userId, true,
+        abilityInfos, extensionInfos, findDefaultApp));
+    EXPECT_TRUE(abilityInfos.empty());
+    EXPECT_TRUE(extensionInfos.empty());
+    EXPECT_FALSE(findDefaultApp);
+}
+
 }
 }

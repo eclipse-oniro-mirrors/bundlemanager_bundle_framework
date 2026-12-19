@@ -1162,6 +1162,20 @@ private:
     template<typename T>
     bool WriteVectorToParcelIntelligent(std::vector<T> &parcelableVector, MessageParcel &reply);
 
+    /**
+     * @brief Write two parcelable vectors to the reply through a single raw-data block.
+     *
+     * MessageParcel allows at most one large (> MIN_RAWDATA_SIZE) WriteRawData per parcel,
+     * so a reply carrying two vectors must not call WriteVectorToParcelIntelligent twice.
+     * Both vectors are serialized into one temporary parcel, laid out as
+     * [firstCount][first items][secondCount][second items], and written once.
+     * Like WriteVectorToParcelIntelligent, the source vectors are released after
+     * serialization and are empty once this call returns.
+     */
+    template<typename T, typename U>
+    bool WriteTwoVectorsToParcelIntelligent(
+        std::vector<T> &firstVector, std::vector<U> &secondVector, MessageParcel &reply);
+
     template<typename T>
     ErrCode GetVectorParcelInfoIntelligent(
         MessageParcel &data, std::vector<T> &parcelInfos, const int32_t maxVectorSize);
