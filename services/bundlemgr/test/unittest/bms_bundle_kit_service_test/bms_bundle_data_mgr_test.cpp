@@ -31,6 +31,7 @@
 #include "app_provision_info_manager.h"
 #include "bms_extension_client.h"
 #include "bms_extension_profile.h"
+#include "bms_extension_test_env.h"
 #include "bundle_data_mgr.h"
 #include "bundle_info.h"
 #include "bundle_permission_mgr.h"
@@ -6418,11 +6419,11 @@ HWTEST_F(BmsBundleDataMgrTest, BackupBundleData_0100, Function | MediumTest | Le
 
     bmsExtensionClient->bmsExtensionImpl_ = std::make_shared<BmsExtensionDataMgr>();
     ret = bmsExtensionClient->BackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_OK);
-    #else
-    EXPECT_NE(ret, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_OK);
+    } else {
+        EXPECT_NE(ret, ERR_OK);
+    }
 }
 
 /**
@@ -6444,11 +6445,11 @@ HWTEST_F(BmsBundleDataMgrTest, RecoverBackupBundleData_0100, Function | MediumTe
 
     bmsExtensionClient->bmsExtensionImpl_ = std::make_shared<BmsExtensionDataMgr>();
     ret = bmsExtensionClient->RecoverBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_OK);
-    #else
-    EXPECT_NE(ret, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_OK);
+    } else {
+        EXPECT_NE(ret, ERR_OK);
+    }
 }
 
 /**
@@ -6470,11 +6471,11 @@ HWTEST_F(BmsBundleDataMgrTest, RemoveBackupBundleData_0100, Function | MediumTes
 
     bmsExtensionClient->bmsExtensionImpl_ = std::make_shared<BmsExtensionDataMgr>();
     ret = bmsExtensionClient->RemoveBackupBundleData(bundleName, userId, appIndex);
-    #ifdef USE_EXTENSION_DATA
-    EXPECT_EQ(ret, ERR_OK);
-    #else
-    EXPECT_NE(ret, ERR_OK);
-    #endif
+    if (HasBmsExtensionConfig()) {
+        EXPECT_EQ(ret, ERR_OK);
+    } else {
+        EXPECT_NE(ret, ERR_OK);
+    }
 }
 
 /**

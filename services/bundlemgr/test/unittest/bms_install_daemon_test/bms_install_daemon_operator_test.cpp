@@ -76,6 +76,70 @@ const std::string HAP_COMPRESS_NATIVE_LIBS_FALSE_01 =
     "/data/test/resource/bms/install_operator/compressNativeLibsFalse01.hap";
 const std::string HAP_SO_LIBS = "libs/libhello.z.so";
 constexpr int32_t TEST_CHANGED_UID = 9900;
+
+// Creates the smallest ZIP archive that has an entry: one empty entry stored without compression.
+// The fields of ZIP records are written in the little-endian byte order.
+bool CreateZipWithOneEntry(const std::string &path, const std::string &entryName)
+{
+    auto field = [](std::string &content, uint32_t value, uint8_t byteCount) {
+        for (uint8_t i = 0; i < byteCount; ++i) {
+            content.push_back(static_cast<char>((value >> (i * 8)) & 0xFF));
+        }
+    };
+    const uint32_t nameSize = static_cast<uint32_t>(entryName.size());
+    const uint32_t localHeaderSize = 30 + nameSize;
+    std::string content;
+    // Local file header: signature, version needed, flags, compression method, time, date, crc,
+    // compressed size, uncompressed size, name length, extra field length, name.
+    field(content, 0x04034b50, 4);
+    field(content, 20, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0x21, 2);
+    field(content, 0, 4);
+    field(content, 0, 4);
+    field(content, 0, 4);
+    field(content, nameSize, 2);
+    field(content, 0, 2);
+    content.append(entryName);
+    // Central directory header: signature, version made by, version needed, flags, method, time,
+    // date, crc, compressed size, uncompressed size, name length, extra length, comment length,
+    // disk number start, internal attributes, external attributes, local header offset, name.
+    field(content, 0x02014b50, 4);
+    field(content, 20, 2);
+    field(content, 20, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0x21, 2);
+    field(content, 0, 4);
+    field(content, 0, 4);
+    field(content, 0, 4);
+    field(content, nameSize, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 0, 4);
+    field(content, 0, 4);
+    content.append(entryName);
+    // End of central directory: signature, disk number, disk with the directory, entries on the
+    // disk, total entries, directory size, directory offset, comment length.
+    field(content, 0x06054b50, 4);
+    field(content, 0, 2);
+    field(content, 0, 2);
+    field(content, 1, 2);
+    field(content, 1, 2);
+    field(content, 46 + nameSize, 4);
+    field(content, localHeaderSize, 4);
+    field(content, 0, 2);
+
+    std::ofstream zipFile(path, std::ios::binary);
+    zipFile.write(content.data(), static_cast<std::streamsize>(content.size()));
+    zipFile.close();
+    return zipFile.good();
+}
 }; // namespace
 class BmsInstallDaemonOperatorTest : public testing::Test {
 public:
@@ -2100,7 +2164,9 @@ HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11500, Function | Sm
 HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11600, Function | SmallTest | Level0)
 {
     CodeSignatureParam codeSignatureParam;
-    codeSignatureParam.modulePath = TEST_ZIP_PATH;
+    // The native libraries shipped with an image differ between devices, so a module that does
+    // not exist is used to get a deterministic verification failure.
+    codeSignatureParam.modulePath = TEST_ERROR_PATH;
     codeSignatureParam.cpuAbi = TEST_CPU_ABI;
     codeSignatureParam.targetSoPath = "target/file.path";
     codeSignatureParam.signatureFileDir = "";
@@ -2108,11 +2174,7 @@ HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11600, Function | Sm
     codeSignatureParam.isEnterpriseBundle = true;
     codeSignatureParam.isPreInstalledBundle = false;
     ErrCode ret = InstalldOperator::VerifyCodeSignature(codeSignatureParam);
-#ifdef USE_ARM64
-    EXPECT_NE(ret, ERR_OK);
-#else
-    EXPECT_EQ(ret, ERR_OK);
-#endif
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_ENCRYPTION_EXTRACTOR_INIT_FAILED);
 
     codeSignatureParam.modulePath = TEST_MODULE_PATH;
     codeSignatureParam.cpuAbi = TEST_V8A_CPU_ABI;
@@ -2136,7 +2198,9 @@ HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11600, Function | Sm
 HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11700, Function | SmallTest | Level0)
 {
     CodeSignatureParam codeSignatureParam;
-    codeSignatureParam.modulePath = "/system/app/com.ohos.camera/Camera.hap";
+    // The native libraries shipped with an image differ between devices, so a module that does
+    // not exist is used to get a deterministic verification failure.
+    codeSignatureParam.modulePath = TEST_ERROR_PATH;
     codeSignatureParam.cpuAbi = TEST_CPU_ABI;
     codeSignatureParam.targetSoPath = "target/file.path";
     codeSignatureParam.appIdentifier = "";
@@ -2145,11 +2209,32 @@ HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_11700, Function | Sm
     codeSignatureParam.isEnterpriseBundle = true;
     codeSignatureParam.isPreInstalledBundle = true;
     ErrCode ret = InstalldOperator::VerifyCodeSignature(codeSignatureParam);
-#ifdef USE_ARM64
-    EXPECT_NE(ret, ERR_OK);
-#else
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_ENCRYPTION_EXTRACTOR_INIT_FAILED);
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_20700
+ * @tc.name: test VerifyCodeSignature without native library of the cpu abi
+ * @tc.desc: 1. calling VerifyCodeSignature with a module which has entries but no so of the cpu abi
+ *           2. verify ERR_OK is returned
+*/
+HWTEST_F(BmsInstallDaemonOperatorTest, InstalldOperatorTest_20700, Function | SmallTest | Level0)
+{
+    // The module is created by the test, so that the result does not depend on the modules
+    // shipped with the system image.
+    const std::string modulePath = TEST_PATH_ONE + "verify_code_signature.zip";
+    EXPECT_TRUE(CreateZipWithOneEntry(modulePath, "entry.txt"));
+    CodeSignatureParam codeSignatureParam;
+    codeSignatureParam.modulePath = modulePath;
+    codeSignatureParam.cpuAbi = TEST_CPU_ABI;
+    codeSignatureParam.targetSoPath = "target/file.path";
+    codeSignatureParam.signatureFileDir = "";
+    codeSignatureParam.isCompileSdkOpenHarmony = true;
+    codeSignatureParam.isEnterpriseBundle = false;
+    codeSignatureParam.isPreInstalledBundle = false;
+    ErrCode ret = InstalldOperator::VerifyCodeSignature(codeSignatureParam);
+    DeleteFile(modulePath);
     EXPECT_EQ(ret, ERR_OK);
-#endif
 }
 
 /**
