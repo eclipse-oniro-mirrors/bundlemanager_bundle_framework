@@ -15,10 +15,12 @@
 
 #define private public
 #include <gtest/gtest.h>
+
 #include "bundle_install_checker.h"
 #include "driver/driver_installer.h"
 #include "inner_bundle_info.h"
 #include "extension_ability_info.h"
+#include "mock_print_driver_check.h"
 
 // driver_installer.cpp is excluded from the target sources and compiled here directly
 #include "../../../src/driver/driver_installer.cpp"
@@ -27,6 +29,7 @@ namespace {
 using namespace OHOS::AppExecFwk;
 
 constexpr uint32_t PRINT_DRIVER_TEST_VERSION_CODE = 123;
+constexpr int32_t EXPECTED_CHECK_CALL_COUNT = 2;
 
 InnerBundleInfo MakePrintDriverBundleInfo()
 {
@@ -68,6 +71,10 @@ using namespace OHOS::AppExecFwk;
 
 class BmsDriverInstallerTest : public testing::Test {
 public:
+    void TearDown() override
+    {
+        OHOS::AppExecFwk::PrintDriverCheckMock::Reset();
+    }
 };
 
 // === CreateDriverSoDestinedDir ===
@@ -261,6 +268,73 @@ TEST_F(BmsDriverInstallerTest, CopyDriverSoFile_NoDriverMetadata_ErrOk)
     info.baseBundleInfo_ = std::make_shared<BundleInfo>();
     info.baseBundleInfo_->name = "com.example.nodriver";
     ErrCode ret = installer.CopyDriverSoFile(info, "srcPath", false);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+TEST_F(BmsDriverInstallerTest, CopyDriverSoFile_PrintDriverDeniedByCheck)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(-1);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CopyDriverSoFile(info, "srcPath", false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED);
+}
+
+TEST_F(BmsDriverInstallerTest, CheckDriverInstallAllowedByPrint_MockAllowed)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(1);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CheckDriverInstallAllowedByPrint(info);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+TEST_F(BmsDriverInstallerTest, CheckDriverInstallAllowedByPrint_MockDenied)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(-1);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CheckDriverInstallAllowedByPrint(info);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED);
+    auto driverInfo = OHOS::AppExecFwk::PrintDriverCheckMock::GetLastDriverInfo();
+    EXPECT_EQ(driverInfo.bundleName, "com.example.printdriver");
+    EXPECT_EQ(driverInfo.appIdentifier, "appIdentifier123");
+    EXPECT_EQ(driverInfo.versionName, "1.2.3");
+    EXPECT_EQ(driverInfo.versionCode, PRINT_DRIVER_TEST_VERSION_CODE);
+    ASSERT_EQ(driverInfo.permissions.size(), static_cast<size_t>(1));
+    EXPECT_EQ(driverInfo.permissions[0], "ohos.permission.PRINT_JOB");
+}
+
+TEST_F(BmsDriverInstallerTest, CheckDriverInstallAllowedByPrint_HandleCached_SecondCallSkipsDlopen)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(1);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CheckDriverInstallAllowedByPrint(info);
+    EXPECT_EQ(ret, ERR_OK);
+    ret = installer.CheckDriverInstallAllowedByPrint(info);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount(), EXPECTED_CHECK_CALL_COUNT);
+    EXPECT_EQ(OHOS::AppExecFwk::PrintDriverCheckMock::GetDlopenCount(), 1);
+}
+
+TEST_F(BmsDriverInstallerTest, CheckDriverInstallAllowedByPrint_SymbolMissing_AllowedByDefault)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetDlMode(OHOS::AppExecFwk::PrintDriverCheckMock::DlMode::MISSING_SYMBOL);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CheckDriverInstallAllowedByPrint(info);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(OHOS::AppExecFwk::PrintDriverCheckMock::GetDlopenCount(), 1);
+    EXPECT_EQ(OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount(), 0);
+}
+
+TEST_F(BmsDriverInstallerTest, CheckDriverInstallAllowedByPrint_Unavailable_AllowedByDefault)
+{
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetDlMode(OHOS::AppExecFwk::PrintDriverCheckMock::DlMode::FAIL);
+    DriverInstaller installer;
+    InnerBundleInfo info = MakePrintDriverBundleInfo();
+    ErrCode ret = installer.CheckDriverInstallAllowedByPrint(info);
     EXPECT_EQ(ret, ERR_OK);
 }
 

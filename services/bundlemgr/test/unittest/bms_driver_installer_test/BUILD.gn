@@ -48,6 +48,7 @@ ohos_unittest("BmsDriverInstallerTest") {
   ]
   sources += bundle_install_sources
   sources -= [ "${services_path}/bundlemgr/src/driver/driver_installer.cpp" ]
+  sources += [ "${services_path}/bundlemgr/test/mock/src/mock_print_driver_check.cpp" ]
   sources -= [ "${services_path}/bundlemgr/src/installd_client.cpp" ]
   sources += [ "${services_path}/bundlemgr/test/mock/src/installd_client.cpp" ]
   sources += [ "bms_driver_installer_test.cpp" ]
@@ -56,6 +57,15 @@ ohos_unittest("BmsDriverInstallerTest") {
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
+  if (!defined(ldflags)) {
+    ldflags = []
+  }
+  ldflags += [
+    "-Wl,--wrap=dlopen",
+    "-Wl,--wrap=dlsym",
+    "-Wl,--wrap=dlclose",
+    "-Wl,--wrap=dlerror",
+  ]
   deps = [
     "${bundle_framework_path}/test/sceneProject/unittest/ohos_test:copy_ohos_test",
     "${bundle_framework_path}/test/sceneProject/unittest/test_bundle/defaultAppTest:defaultAppTest",
