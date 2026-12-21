@@ -46,6 +46,9 @@ public:
 
     ErrCode VerifyPermission(const std::string& permissionName) const;
 
+    ErrCode GetDefaultApplicationBackupData(int32_t userId, std::map<std::string, Element>& infos) const;
+    ErrCode SetDefaultApplicationRestoreData(int32_t userId, const std::map<std::string, Element>& infos) const;
+
     void HandleUninstallBundle(int32_t userId, const std::string& bundleName, const int32_t appIndex) const;
     void HandleInstallBundle(int32_t userId, const std::string& bundleName) const;
     void HandleCreateUser(int32_t userId) const;
@@ -98,6 +101,13 @@ private:
         std::unordered_map<std::string, std::pair<bool, Element>>& defaultInfo) const;
     bool SendDefaultAppChangeEventIfNeeded(const int32_t userId, const std::vector<std::string>& normalizedTypeVec,
         const std::unordered_map<std::string, std::pair<bool, Element>>& originMap) const;
+    static void NormalizeRestoreInfos(int32_t userId, const std::map<std::string, Element>& infos,
+        std::map<std::string, Element>& normalizedInfos);
+    void GetValidRestoreInfos(int32_t userId, const std::map<std::string, Element>& normalizedInfos,
+        std::map<std::string, Element>& validInfos) const;
+    // The caller must hold mutex_ and must have checked that defaultAppDb_ is not null.
+    ErrCode MergeAndWriteRestoreInfos(int32_t userId, const std::map<std::string, Element>& validInfos,
+        std::unordered_map<std::string, std::pair<bool, Element>>& originStateMap) const;
     bool ShouldSendEvent(
         bool originalResult, const Element& originalElement, bool currentResult, const Element& currentElement) const;
     bool SendDefaultAppChangeEvent(const int32_t userId, const std::vector<std::string>& typeVec) const;
