@@ -117,12 +117,14 @@ public:
 };
 }  // namespac
 
-extern "C" FILE *__real_fdopen(int fd, const char *mode);
+// Keep the symbol names required by --wrap=fdopen at link time.
+extern "C" FILE *RealFdopen(int fd, const char *mode) asm("__real_fdopen");
+extern "C" FILE *WrapFdopen(int fd, const char *mode) asm("__wrap_fdopen");
 
-extern "C" FILE *__wrap_fdopen(int fd, const char *mode)
+extern "C" FILE *WrapFdopen(int fd, const char *mode)
 {
     if (g_failedFd == nullptr) {
-        return __real_fdopen(fd, mode);
+        return RealFdopen(fd, mode);
     }
     *g_failedFd = fd;
     errno = ENOMEM;
