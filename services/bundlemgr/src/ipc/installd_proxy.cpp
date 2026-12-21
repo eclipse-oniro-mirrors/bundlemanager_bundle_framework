@@ -2112,19 +2112,15 @@ ErrCode InstalldProxy::ResetBmsDBSecurity()
     return TransactInstalldCmd(InstalldInterfaceCode::RESTORE_CON_BMSDB, data, reply, option);
 }
 
-ErrCode InstalldProxy::CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldProxy::CopyPluginDirWhenUpdate(const std::string &bundleName)
 {
     MessageParcel data;
     INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
-    INSTALLD_PARCEL_WRITE(data, String, sourceDir);
-    INSTALLD_PARCEL_WRITE(data, String, destinationDir);
     INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
-    INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(scene));
 
     MessageParcel reply;
     MessageOption option;
-    return TransactInstalldCmd(InstalldInterfaceCode::COPY_DIR, data, reply, option);
+    return TransactInstalldCmd(InstalldInterfaceCode::COPY_PLUGIN_DIR_WHEN_UPDATE, data, reply, option);
 }
 
 ErrCode InstalldProxy::ExtractSkillsPackage(const SkillsPackageParam &param,

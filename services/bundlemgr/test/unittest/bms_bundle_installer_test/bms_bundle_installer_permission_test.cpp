@@ -1300,16 +1300,14 @@ HWTEST_F(BmsBundleInstallerPermissionTest, ParseSizeFromProvision_0010, Function
 }
 
 /**
- * @tc.number: CopyDir_0100
- * @tc.name: test CopyDir
- * @tc.desc: 1.Test the CopyDir of InstalldHostImpl without permission
+ * @tc.number: CopyPluginDirWhenUpdate_0100
+ * @tc.name: test CopyPluginDirWhenUpdate
+ * @tc.desc: 1.Test the CopyPluginDirWhenUpdate of InstalldHostImpl without permission
 */
-HWTEST_F(BmsBundleInstallerPermissionTest, CopyDir_0100, Function | SmallTest | Level1)
+HWTEST_F(BmsBundleInstallerPermissionTest, CopyPluginDirWhenUpdate_0100, Function | SmallTest | Level1)
 {
     InstalldHostImpl hostImpl;
-    std::string sourceDir = "test.source.dir";
-    std::string destinationDir = "test.destination.dir";
-    ErrCode ret = hostImpl.CopyDir(sourceDir, destinationDir, BUNDLE_NAME, BundleDirScene::COPY_PLUGIN_DIR);
+    ErrCode ret = hostImpl.CopyPluginDirWhenUpdate(BUNDLE_NAME);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
 }
 

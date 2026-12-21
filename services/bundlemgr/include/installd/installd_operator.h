@@ -605,8 +605,6 @@ public:
         const std::string &targetSoPath);
     static bool IsValidCertPath(const std::string &certPath);
     static bool IsValidPathByExtractSkillsPackage(const SkillsPackageParam &param);
-    static bool IsValidPathByCopyDirScene(const std::string &sourceDir, const std::string &destinationDir,
-        const std::string &bundleName, const BundleDirScene &scene);
     static bool IsValidPathByClearDirScene(const std::string &dir, const BundleDirScene &scene);
     static bool IsValidPathByGetNativeLibraryFileNames(const std::string &filePath);
     static bool IsValidPathByRestoreconPathScene(const std::string &bundleName, const std::string &path,

@@ -454,8 +454,8 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::CLEAN_BUNDLE_DIRS):
             result = this->HandleCleanBundleDirs(data, reply);
             break;
-        case static_cast<uint32_t>(InstalldInterfaceCode::COPY_DIR):
-            result = HandleCopyDir(data, reply);
+        case static_cast<uint32_t>(InstalldInterfaceCode::COPY_PLUGIN_DIR_WHEN_UPDATE):
+            result = HandleCopyPluginDirWhenUpdate(data, reply);
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::EXTRACT_SKILLS_PACKAGE):
             result = HandleExtractSkillsPackage(data, reply);
@@ -2222,14 +2222,10 @@ bool InstalldHost::HandleResetBmsDBSecurity(MessageParcel &data, MessageParcel &
     return true;
 }
 
-bool InstalldHost::HandleCopyDir(MessageParcel &data, MessageParcel &reply)
+bool InstalldHost::HandleCopyPluginDirWhenUpdate(MessageParcel &data, MessageParcel &reply)
 {
-    std::string srcDir = data.ReadString();
-    std::string destDir = data.ReadString();
     std::string bundleName = Str16ToStr8(data.ReadString16());
-    int32_t scene = data.ReadInt32();
-
-    ErrCode result = CopyDir(srcDir, destDir, bundleName, static_cast<BundleDirScene>(scene));
+    ErrCode result = CopyPluginDirWhenUpdate(bundleName);
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     return true;
 }

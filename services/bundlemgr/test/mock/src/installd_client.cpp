@@ -1301,10 +1301,13 @@ ErrCode InstalldClient::ResetBmsDBSecurity()
     return CallService(&IInstalld::ResetBmsDBSecurity);
 }
 
-ErrCode InstalldClient::CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldClient::CopyPluginDirWhenUpdate(const std::string &bundleName)
 {
-    return CallService(&IInstalld::CopyDir, sourceDir, destinationDir, bundleName, scene);
+    if (bundleName.empty()) {
+        APP_LOGE("bundleName is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::CopyPluginDirWhenUpdate, bundleName);
 }
 
 ErrCode InstalldClient::ProcessBinFiles(const VerifyBinParam &verifyBinParam)

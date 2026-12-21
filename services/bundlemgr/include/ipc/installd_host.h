@@ -375,7 +375,7 @@ private:
 
     bool HandleResetBmsDBSecurity(MessageParcel &data, MessageParcel &reply);
 
-    bool HandleCopyDir(MessageParcel &data, MessageParcel &reply);
+    bool HandleCopyPluginDirWhenUpdate(MessageParcel &data, MessageParcel &reply);
 
     /**
      * @brief Handles the ExtractSkillsPackage function called from a Installd proxy object.

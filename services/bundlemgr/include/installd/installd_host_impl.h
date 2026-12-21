@@ -474,8 +474,15 @@ public:
         std::vector<std::string> &soName, std::vector<std::string> &soHash) override;
     virtual ErrCode HashFiles(const std::vector<std::string> &files, std::vector<std::string> &filesHash) override;
 
-    virtual ErrCode CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-        const std::string &bundleName, BundleDirScene scene) override;
+    /**
+     * @brief Copy the plugin directory of the specified bundle from its real code
+     *        path to the +new- staging code path when updating the bundle.
+     * @param bundleName Indicates the bundle name. The source and destination
+     *        paths are constructed inside installd, never sent over IPC.
+     * @return Returns ERR_OK if the plugin directory is copied successfully or
+     *         the source plugin directory does not exist; returns error code otherwise.
+     */
+    virtual ErrCode CopyPluginDirWhenUpdate(const std::string &bundleName) override;
 
     virtual ErrCode DeleteCertAndRemoveKey(const std::vector<std::string> &certPaths) override;
 

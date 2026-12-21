@@ -5531,28 +5531,33 @@ ErrCode InstalldHostImpl::CleanBundleDirs(const std::vector<std::string> &dirs, 
     return ret;
 }
 
-ErrCode InstalldHostImpl::CopyDir(const std::string &sourceDir, const std::string &destinationDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldHostImpl::CopyPluginDirWhenUpdate(const std::string &bundleName)
 {
     if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
-        LOG_E(BMS_TAG_INSTALLD, "permission denied");
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
         return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
     }
-    if (sourceDir.empty() || destinationDir.empty()) {
-        LOG_E(BMS_TAG_INSTALLD, "empty sourceDir or destinationDir");
-        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
-    }
-    if (!InstalldOperator::IsValidBundleName(bundleName) ||
-        !InstalldOperator::IsValidPathByCopyDirScene(sourceDir, destinationDir, bundleName, scene)) {
-        LOG_E(BMS_TAG_INSTALLD,
-            "Calling the function CopyDir with invalid param, sourceDir: %{private}s, destinationDir: %{private}s, "
-            "bundleName: %{public}s, scene: %{public}d",
-            sourceDir.c_str(), destinationDir.c_str(), bundleName.c_str(), static_cast<int32_t>(scene));
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid bundleName");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
+    // Security: source and destination paths are constructed inside installd from
+    // the validated identifier only. No path string sent over IPC is ever trusted,
+    // so a compromised foundation process cannot redirect this operation to any
+    // other directory.
+    const std::string sourceDir = BuildBundleRoot(Constants::BUNDLE_CODE_DIR, bundleName) +
+        ServiceConstants::PLUGIN_FILE_PATH;
+    const std::string targetBundleName = std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName;
+    const std::string destinationDir = BuildBundleRoot(Constants::BUNDLE_CODE_DIR, targetBundleName) +
+        ServiceConstants::PLUGIN_FILE_PATH;
+
+    if (!InstalldOperator::IsExistDir(sourceDir)) {
+        LOG_W(BMS_TAG_INSTALLD, "source plugin dir does not exist, skip copy");
+        return ERR_OK;
+    }
     if (!InstalldOperator::CopyDir(sourceDir, destinationDir)) {
-        LOG_E(BMS_TAG_INSTALLD, "CopyDir failed");
+        LOG_E(BMS_TAG_INSTALLD, "copy plugin dir failed");
         return ERR_APPEXECFWK_INSTALLD_COPY_DIR_FAILED;
     }
     return ERR_OK;
