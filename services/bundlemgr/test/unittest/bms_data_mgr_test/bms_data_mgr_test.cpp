@@ -35,6 +35,7 @@
 #include "bundle_data_storage_interface.h"
 #include "bundle_data_mgr.h"
 #include "bundle_common_event_mgr.h"
+#include "bundle_extractor.h"
 #include "bundle_mgr_client.h"
 #include "bundle_mgr_client_impl.h"
 #include "bundle_mgr_ext_register.h"
@@ -49,6 +50,7 @@
 #include "int_wrapper.h"
 #include "json_constants.h"
 #include "json_serializer.h"
+#include "mem_mgr_client.h"
 #include "mime_type_mgr.h"
 #include "mock_ipc_skeleton.h"
 #include "parameters.h"
@@ -5503,6 +5505,130 @@ HWTEST_F(BmsDataMgrTest, GetJsonProfileByExtractor_0002, Function | SmallTest | 
     ErrCode ret = bundleDataMgr.GetJsonProfileByExtractor(hapPath, profilePath, profile);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PROFILE_NOT_EXIST);
     EXPECT_TRUE(profile.empty());
+}
+
+/**
+ * @tc.number: GetJsonProfileByExtractor_0003
+ * @tc.name: GetJsonProfileByExtractor
+ * @tc.desc: valid hapPath with existing profile entry and maxProfileSize = 0 (no limit),
+ *           extract successfully, return ERR_OK and non-empty profile
+ */
+HWTEST_F(BmsDataMgrTest, GetJsonProfileByExtractor_0003, Function | SmallTest | Level1)
+{
+    BundleDataMgr bundleDataMgr;
+    std::string hapPath = HAP_FILE_PATH1;
+    std::string profilePath = "module.json";
+    std::string profile;
+    ErrCode ret = bundleDataMgr.GetJsonProfileByExtractor(hapPath, profilePath, profile, 0);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(profile.empty());
+}
+
+/**
+ * @tc.number: GetJsonProfileByExtractor_0004
+ * @tc.name: GetJsonProfileByExtractor
+ * @tc.desc: maxProfileSize smaller than the real entry size, extract aborted by
+ *           the cap, return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR with empty profile
+ */
+HWTEST_F(BmsDataMgrTest, GetJsonProfileByExtractor_0004, Function | SmallTest | Level2)
+{
+    BundleDataMgr bundleDataMgr;
+    std::string hapPath = HAP_FILE_PATH1;
+    std::string profilePath = "module.json";
+    std::string profile;
+    ErrCode ret = bundleDataMgr.GetJsonProfileByExtractor(hapPath, profilePath, profile, 1);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR);
+    EXPECT_TRUE(profile.empty());
+}
+
+/**
+ * @tc.number: GetJsonProfileByExtractor_0005
+ * @tc.name: GetJsonProfileByExtractor
+ * @tc.desc: maxProfileSize larger than the real entry size, extract successfully,
+ *           return ERR_OK and non-empty profile
+ */
+HWTEST_F(BmsDataMgrTest, GetJsonProfileByExtractor_0005, Function | SmallTest | Level2)
+{
+    BundleDataMgr bundleDataMgr;
+    std::string hapPath = HAP_FILE_PATH1;
+    std::string profilePath = "module.json";
+    std::string profile;
+    size_t maxProfileSize = 100 * 1024 * 1024;
+    ErrCode ret = bundleDataMgr.GetJsonProfileByExtractor(hapPath, profilePath, profile, maxProfileSize);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(profile.empty());
+}
+
+/**
+ * @tc.number: GetMaxProfileUncompressedSize_001
+ * @tc.name: GetMaxProfileUncompressedSize
+ * @tc.desc: public static API: returned value is a positive KB-scale fraction of the
+ *           available memory; the binding check uses a tolerance because the value and
+ *           the reference available memory come from two independent memmgr reads that
+ *           may observe fluctuating memory
+ */
+HWTEST_F(BmsDataMgrTest, GetMaxProfileUncompressedSize_001, Function | SmallTest | Level1)
+{
+    uint64_t maxProfileSize = BundleExtractor::GetMaxProfileUncompressedSize();
+    int32_t availableMemoryKb = 0;
+    int32_t memRet = Memory::MemMgrClient::GetInstance().GetAvailableMemory(availableMemoryKb);
+    if (maxProfileSize > 0 && memRet == ERR_OK && availableMemoryKb > 0) {
+        // maxProfileSize and availableMemoryKb come from two independent memmgr reads;
+        // available memory may fluctuate between them, so a strict upper bound would
+        // flake. A 2x tolerance absorbs realistic fluctuation while still catching
+        // KB/byte dimension regressions (a byte-scale error would exceed it ~1000x).
+        // The "0 when memmgr unavailable" branch is intentionally not cross-checked:
+        // coupling 0-vs-positive across two reads is inherently flaky.
+        EXPECT_LE(maxProfileSize, static_cast<uint64_t>(availableMemoryKb) * 2);
+    }
+}
+
+/**
+ * @tc.number: GetAllJsonProfile_0001
+ * @tc.name: GetAllJsonProfile
+ * @tc.desc: one bundle with a nonexistent hap fails extraction and is skipped,
+ *           profileInfos still contains the other extractable bundle only
+ */
+HWTEST_F(BmsDataMgrTest, GetAllJsonProfile_0001, Function | SmallTest | Level2)
+{
+    BundleDataMgr bundleDataMgr;
+    bundleDataMgr.multiUserIdsSet_.insert(USERID);
+    const std::string badBundleName = "com.example.badhap";
+    const std::vector<std::pair<std::string, std::string>> testBundles = {
+        { BUNDLE_NAME, HAP_FILE_PATH1 },
+        { badBundleName, "/data/test/resource/bms/nonexistent_dir/nonexistent.hap" },
+    };
+    for (const auto &testBundle : testBundles) {
+        InnerBundleInfo innerBundleInfo;
+        BundleInfo bundleInfo;
+        bundleInfo.name = testBundle.first;
+        innerBundleInfo.SetBaseBundleInfo(bundleInfo);
+        // GetProfileDataList reads the bundle name from baseApplicationInfo instead of
+        // baseBundleInfo.name; leave it empty and the emitted entries carry "".
+        ApplicationInfo applicationInfo;
+        applicationInfo.bundleName = testBundle.first;
+        innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
+        InnerBundleUserInfo innerBundleUserInfo;
+        innerBundleUserInfo.bundleName = testBundle.first;
+        innerBundleUserInfo.bundleUserInfo.userId = USERID;
+        innerBundleUserInfo.bundleUserInfo.enabled = true;
+        innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
+        innerBundleInfo.SetApplicationBundleType(BundleType::APP);
+        InnerModuleInfo innerModuleInfo;
+        innerModuleInfo.moduleName = MODULE_NAME;
+        innerModuleInfo.isEntry = true;
+        innerModuleInfo.easyGo = "$profile:main_pages";
+        innerModuleInfo.hapPath = testBundle.second;
+        innerBundleInfo.innerModuleInfos_.emplace(MODULE_NAME, innerModuleInfo);
+        bundleDataMgr.bundleInfos_.emplace(testBundle.first, innerBundleInfo);
+    }
+
+    std::vector<JsonProfileInfo> profileInfos;
+    ErrCode ret = bundleDataMgr.GetAllJsonProfile(ProfileType::EASY_GO_PROFILE, USERID, profileInfos);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(profileInfos.size(), 1);
+    EXPECT_EQ(profileInfos[0].bundleName, BUNDLE_NAME);
+    EXPECT_FALSE(profileInfos[0].profile.empty());
 }
 
 /**

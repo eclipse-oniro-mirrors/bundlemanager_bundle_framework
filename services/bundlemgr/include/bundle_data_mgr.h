@@ -1536,8 +1536,9 @@ public:
         LaunchServicesResult &result) const;
     ErrCode GetShareFilesJsonFromHap(const std::string &hapPath, const InnerModuleInfo &moduleInfo,
         std::string &jsonContent) const;
+    // Extract a "$profile:"-referenced JSON from a hap; maxProfileSize == 0 means no limit.
     ErrCode GetJsonProfileByExtractor(const std::string &hapPath, const std::string &profilePath,
-        std::string &profile) const;
+        std::string &profile, size_t maxProfileSize = 0) const;
     bool GetOldAppIds(const std::string &bundleName, std::vector<std::string> &appIds) const;
     ErrCode GetInnerBundleInfoByUid(const int32_t uid, InnerBundleInfo &innerBundleInfo) const;
     ErrCode GetInnerBundleInfoAndIndexByUid(const int32_t uid, InnerBundleInfo &innerBundleInfo,

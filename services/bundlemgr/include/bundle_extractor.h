@@ -94,6 +94,13 @@ public:
 
     void IsHapCompress(bool &isAbcCompressed) const;
 
+    /**
+     * @brief Get the max allowed uncompressed size of the profile according to the available memory.
+     * @return Returns the max allowed size in KB, which is a part of the available memory;
+     *         returns 0 if the available memory cannot be obtained.
+     */
+    static uint64_t GetMaxProfileUncompressedSize();
+
 private:
     /**
      * @brief Get the declared uncompressed size of the profile(module.json/config.json) in the hap.
@@ -106,13 +113,6 @@ private:
      * @return Returns the declared size; returns 0 if the entry is not found.
      */
     uint64_t GetDedupFilesUncompressedSize() const;
-
-    /**
-     * @brief Get the max allowed uncompressed size of the profile according to the available memory.
-     * @return Returns the max allowed size in KB, which is a part of the available memory;
-     *         returns 0 if the available memory cannot be obtained.
-     */
-    static uint64_t GetMaxProfileUncompressedSize();
 };
 
 class BundleParallelExtractor : public BundleExtractor {

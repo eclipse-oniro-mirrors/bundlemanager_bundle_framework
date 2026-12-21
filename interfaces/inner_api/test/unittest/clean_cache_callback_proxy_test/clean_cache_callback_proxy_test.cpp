@@ -51,6 +51,15 @@ void CleanCacheCallbackProxyTest::SetUp()
 void CleanCacheCallbackProxyTest::TearDown()
 {}
 
+class ICleanCacheCallbackDefaultTest : public ICleanCacheCallback {
+public:
+    void OnCleanCacheFinished(bool succeeded) override {}
+    sptr<IRemoteObject> AsObject() override
+    {
+        return nullptr;
+    }
+};
+
 /**
  * @tc.number: Clean_Cache_Callback_Proxy_Test_0100
  * @tc.name: test the OnCleanCacheFinished
@@ -62,6 +71,17 @@ HWTEST_F(CleanCacheCallbackProxyTest, Clean_Cache_Callback_Proxy_Test_0100, Func
     CleanCacheCallbackProxy cleanCacheCallbackProxy(object);
     bool succeeded = true;
     EXPECT_NO_THROW(cleanCacheCallbackProxy.OnCleanCacheFinished(succeeded));
+}
+
+/**
+ * @tc.number: Clean_Cache_Callback_Proxy_Test_0200
+ * @tc.name: test the OnCleanCacheFinishedWithSize
+ * @tc.desc: 1. OnCleanCacheFinishedWithSize default implementation of ICleanCacheCallback
+ */
+HWTEST_F(CleanCacheCallbackProxyTest, Clean_Cache_Callback_Proxy_Test_0200, Function | SmallTest | Level0)
+{
+    sptr<ICleanCacheCallbackDefaultTest> cleanCacheCallback = new (std::nothrow) ICleanCacheCallbackDefaultTest();
+    EXPECT_NO_THROW(cleanCacheCallback->OnCleanCacheFinishedWithSize(0, 0));
 }
 } // AppExecFwk
 } // OHOS
