@@ -35,6 +35,7 @@
 #include "install_param.h"
 #include "installd/installd_service.h"
 #include "installd_client.h"
+#include "mock_print_driver_check.h"
 #include "mock_status_receiver.h"
 #include "parameters.h"
 #include "system_bundle_installer.h"
@@ -159,6 +160,7 @@ public:
     void CheckBundleDirNonExist() const;
     bool IsDriverDirEmpty() const;
     const std::shared_ptr<BundleDataMgr> GetBundleDataMgr() const;
+    void RemoveStaleBundleInfo() const;
     void StopInstalldService() const;
     void StopBundleService();
     void CheckModuleDirExist() const;
@@ -260,6 +262,7 @@ void BmsDriverInstallerTest::SetUp()
 
 void BmsDriverInstallerTest::TearDown()
 {
+    OHOS::AppExecFwk::PrintDriverCheckMock::Reset();
     OHOS::ForceRemoveDirectory(BUNDLE_DATA_DIR);
     OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
     if (isDriverDirNeedRemoved_) {
@@ -349,6 +352,14 @@ bool BmsDriverInstallerTest::IsDriverFileNotExisted() const
 const std::shared_ptr<BundleDataMgr> BmsDriverInstallerTest::GetBundleDataMgr() const
 {
     return bundleMgrService_->GetDataMgr();
+}
+
+void BmsDriverInstallerTest::RemoveStaleBundleInfo() const
+{
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->bundleInfos_.erase(BUNDLE_NAME);
+    dataMgr->installStates_.erase(BUNDLE_NAME);
 }
 
 void BmsDriverInstallerTest::StopInstalldService() const
@@ -2216,6 +2227,137 @@ HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_7900, Function | SmallTest | 
     EXPECT_EQ(result, ERR_OK);
     OHOS::system::RemoveParameter(ServiceConstants::IS_DRIVER_FOR_ALL_USERS);
     OHOS::system::RemoveParameter(ServiceConstants::ENTERPRISE_SPACE_ENABLE);
+}
+
+/**
+ * @tc.number: InstallDriverTest_8000
+ * @tc.name: test the installation of driver bundle denied by the print check
+ * @tc.desc: 1. install a valid print driver bundle while the mocked print-side install
+ *           check returns denied.
+ *           2. install failed with the print check error and no driver file copied.
+ */
+HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8000, Function | SmallTest | Level0)
+{
+    RemoveStaleBundleInfo();
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(-1);
+    std::vector<std::string> bundleFileVec = { RESOURCE_ROOT_PATH + DRIVER_FEATURE6_BUNDLE };
+    ErrCode result = InstallBundle(bundleFileVec);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED);
+    // prove the failure went through the print check instead of a same-error-code producer
+    EXPECT_GE(OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount(), 1);
+    bool isDirEmpty = IsDriverFileNotExisted();
+    EXPECT_TRUE(isDirEmpty);
+}
+
+/**
+ * @tc.number: InstallDriverTest_8100
+ * @tc.name: test the installation of driver bundle when the print check library is unavailable
+ * @tc.desc: 1. install a valid print driver bundle while the print-side install check
+ *           library cannot be loaded.
+ *           2. install succeeded as the check allows by default and the driver file is copied.
+ */
+HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8100, Function | SmallTest | Level0)
+{
+    RemoveStaleBundleInfo();
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetDlMode(OHOS::AppExecFwk::PrintDriverCheckMock::DlMode::FAIL);
+    std::vector<std::string> bundleFileVec = { RESOURCE_ROOT_PATH + DRIVER_FEATURE6_BUNDLE };
+    ErrCode result = InstallBundle(bundleFileVec);
+    EXPECT_EQ(result, ERR_OK);
+    // prove the check was actually attempted, not skipped by the print-driver gate
+    EXPECT_GE(OHOS::AppExecFwk::PrintDriverCheckMock::GetDlopenCount(), 1);
+    CheckBundleDirExist();
+    CheckModuleDirExist();
+    bool isDirEmpty = IsDriverFileNotExisted();
+    EXPECT_FALSE(isDirEmpty);
+    // /data/service/el1/public/print_service/cups/datadir/model/com.example.driverTest_feature6_libpng.z.so
+    std::string filePath = DRIVER_FILE_DIR + BUNDLE_NAME + PATH_UNDERLIND + MODULE_NAME_FEATURE6 + PATH_UNDERLIND +
+        DRIVER_FILE_NAME;
+    bool fileExisted = IsFileExisted(filePath);
+    EXPECT_TRUE(fileExisted);
+
+    result = UninstallBundle(BUNDLE_NAME);
+    EXPECT_EQ(result, ERR_OK);
+    CheckBundleDirNonExist();
+    CheckModuleDirNonExist(BUNDLE_NAME);
+    isDirEmpty = IsDriverFileNotExisted();
+    EXPECT_TRUE(isDirEmpty);
+}
+
+/**
+ * @tc.number: InstallDriverTest_8200
+ * @tc.name: test the update of driver bundle denied by the print check
+ * @tc.desc: 1. install a print driver bundle with the check allowed, then update its
+ *           module while the mocked print-side install check returns denied.
+ *           2. update failed with the print check error, the previously installed driver
+ *           file is kept and no temp file is left.
+ */
+HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8200, Function | SmallTest | Level0)
+{
+    RemoveStaleBundleInfo();
+    std::vector<std::string> bundleFileVec = { RESOURCE_ROOT_PATH + DRIVER_FEATURE6_BUNDLE };
+    ErrCode result = InstallBundle(bundleFileVec);
+    EXPECT_EQ(result, ERR_OK);
+    CheckBundleDirExist();
+    CheckModuleDirExist();
+    std::string filePath = DRIVER_FILE_DIR + BUNDLE_NAME + PATH_UNDERLIND + MODULE_NAME_FEATURE6 + PATH_UNDERLIND +
+        DRIVER_FILE_NAME;
+    bool fileExisted = IsFileExisted(filePath);
+    EXPECT_TRUE(fileExisted);
+    // baseline after the allowed first install: the update must go through the check again
+    int32_t checkCountBefore = OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount();
+
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetMockResult(-1);
+    bundleFileVec.clear();
+    bundleFileVec.emplace_back(RESOURCE_ROOT_PATH + DRIVER_FEATURE6_BUNDLE);
+    bundleFileVec.emplace_back(RESOURCE_ROOT_PATH + DRIVER_FEATURE5_BUNDLE);
+    result = InstallBundle(bundleFileVec);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALL_GRANT_REQUEST_PERMISSIONS_FAILED);
+    // prove the denied update went through the print check, not a same-error-code producer
+    EXPECT_GT(OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount(), checkCountBefore);
+    fileExisted = IsFileExisted(filePath);
+    EXPECT_TRUE(fileExisted);
+    std::string tempFilePath = DRIVER_FILE_DIR + TEMP_PREFIX + BUNDLE_NAME + PATH_UNDERLIND + MODULE_NAME_FEATURE6 +
+        PATH_UNDERLIND + DRIVER_FILE_NAME;
+    fileExisted = IsFileExisted(tempFilePath);
+    EXPECT_FALSE(fileExisted);
+
+    result = UninstallBundle(BUNDLE_NAME);
+    EXPECT_EQ(result, ERR_OK);
+    CheckBundleDirNonExist();
+    CheckModuleDirNonExist(BUNDLE_NAME);
+    bool isDirEmpty = IsDriverFileNotExisted();
+    EXPECT_TRUE(isDirEmpty);
+}
+
+/**
+ * @tc.number: InstallDriverTest_8300
+ * @tc.name: test the installation of driver bundle when the print check symbol is missing
+ * @tc.desc: 1. install a valid print driver bundle while the print-side install check
+ *           library loads without the check symbol.
+ *           2. install succeeded as the check allows by default and the driver file is copied.
+ */
+HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8300, Function | SmallTest | Level0)
+{
+    RemoveStaleBundleInfo();
+    OHOS::AppExecFwk::PrintDriverCheckMock::SetDlMode(OHOS::AppExecFwk::PrintDriverCheckMock::DlMode::MISSING_SYMBOL);
+    std::vector<std::string> bundleFileVec = { RESOURCE_ROOT_PATH + DRIVER_FEATURE6_BUNDLE };
+    ErrCode result = InstallBundle(bundleFileVec);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_GE(OHOS::AppExecFwk::PrintDriverCheckMock::GetDlopenCount(), 1);
+    EXPECT_EQ(OHOS::AppExecFwk::PrintDriverCheckMock::GetCheckCallCount(), 0);
+    CheckBundleDirExist();
+    CheckModuleDirExist();
+    std::string filePath = DRIVER_FILE_DIR + BUNDLE_NAME + PATH_UNDERLIND + MODULE_NAME_FEATURE6 + PATH_UNDERLIND +
+        DRIVER_FILE_NAME;
+    bool fileExisted = IsFileExisted(filePath);
+    EXPECT_TRUE(fileExisted);
+
+    result = UninstallBundle(BUNDLE_NAME);
+    EXPECT_EQ(result, ERR_OK);
+    CheckBundleDirNonExist();
+    CheckModuleDirNonExist(BUNDLE_NAME);
+    bool isDirEmpty = IsDriverFileNotExisted();
+    EXPECT_TRUE(isDirEmpty);
 }
 
 /**

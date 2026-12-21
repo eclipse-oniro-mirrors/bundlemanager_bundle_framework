@@ -1719,6 +1719,8 @@ ohos_unittest("BmsBundleInstallDriverTest") {
     "${services_path}/bundlemgr/test/mock/src/system_ability_helper.cpp",
   ]
 
+  sources += [ "${services_path}/bundlemgr/test/mock/src/mock_print_driver_check.cpp" ]
+
   sources += [ "bms_bundle_install_driver_test.cpp" ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
@@ -1726,6 +1728,16 @@ ohos_unittest("BmsBundleInstallDriverTest") {
   if (target_cpu == "arm") {
     cflags += [ "-DBINDER_IPC_32BIT" ]
   }
+  # route the dynamic loader calls to the mock; use += so that config ldflags stay merged
+  if (!defined(ldflags)) {
+    ldflags = []
+  }
+  ldflags += [
+    "-Wl,--wrap=dlopen",
+    "-Wl,--wrap=dlsym",
+    "-Wl,--wrap=dlclose",
+    "-Wl,--wrap=dlerror",
+  ]
   deps = [
     "${bundle_framework_path}/test/sceneProject/unittest/driver_test/driver_feature:driver_feature_hap",
     "${bundle_framework_path}/test/sceneProject/unittest/driver_test/driver_feature1:driver_feature1_hap",
