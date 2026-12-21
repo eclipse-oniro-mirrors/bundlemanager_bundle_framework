@@ -21,6 +21,7 @@
 
 #define private public
 #include "bundle_multiuser_installer.h"
+#include "bms_extension_data_mgr.h"
 #ifdef BUNDLE_FRAMEWORK_APP_CONTROL
 #include "app_control_manager.h"
 #endif
@@ -33,6 +34,8 @@
 #endif
 
 #include "accesstoken_kit.h"
+#include "bundle_mgr_ext.h"
+#include "bundle_mgr_ext_register.h"
 #include "bundle_constants.h"
 #include "bundle_installer_host.h"
 #include "bundle_service_constants.h"
@@ -368,4 +371,91 @@ HWTEST_F(BmsBundleMultiuserInstallEdmTest, InstallExisted_HostNonEdmManagePolicy
 
     EXPECT_EQ(installerHost.InstallExisted(BUNDLE_NAME_PREFIX + "missing", TEST_USER_ID),
         ERR_APPEXECFWK_PERMISSION_DENIED);
+}
+
+namespace {
+const std::string NEW_USER_EXT_NAME = "test_appstatus_ext_edm";
+
+class MockBundleMgrExtForAppStatus : public BundleMgrExt {
+public:
+    bool CheckApiInfo(const BundleInfo& bundleInfo) override
+    {
+        return true;
+    }
+    ErrCode NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId) override
+    {
+        lastInstalledBundleName = bundleInfo.name;
+        lastInstalledUserId = userId;
+        installedCallCount++;
+        return ERR_OK;
+    }
+    ErrCode NotifyHapUninstalled(const std::string &bundleName, int32_t userId) override
+    {
+        lastUninstalledBundleName = bundleName;
+        lastUninstalledUserId = userId;
+        uninstalledCallCount++;
+        return ERR_OK;
+    }
+
+    static void ResetCallCount()
+    {
+        installedCallCount = 0;
+        uninstalledCallCount = 0;
+    }
+
+    static int32_t installedCallCount;
+    static int32_t uninstalledCallCount;
+    static std::string lastInstalledBundleName;
+    static int32_t lastInstalledUserId;
+    static std::string lastUninstalledBundleName;
+    static int32_t lastUninstalledUserId;
+};
+int32_t MockBundleMgrExtForAppStatus::installedCallCount = 0;
+int32_t MockBundleMgrExtForAppStatus::uninstalledCallCount = 0;
+std::string MockBundleMgrExtForAppStatus::lastInstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastInstalledUserId = Constants::INVALID_USERID;
+std::string MockBundleMgrExtForAppStatus::lastUninstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastUninstalledUserId = Constants::INVALID_USERID;
+} // namespace
+
+/**
+ * @tc.number: NotifyAppStatus_NewUserInstall_0100
+ * @tc.name: InstallExistedApp for a new user notifies extension with target userId
+ * @tc.desc: 1.real install for the target user → NotifyHapInstalled with (bundleName, target userId);
+ *           2.repeat install for the already-installed user → no additional notification;
+ *           3.install failure (bundle not exist) → no additional notification
+*/
+HWTEST_F(BmsBundleMultiuserInstallEdmTest, NotifyAppStatus_NewUserInstall_0100, Function | SmallTest | Level0)
+{
+    BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(NEW_USER_EXT_NAME,
+        []() -> std::shared_ptr<BundleMgrExt> {
+            return std::make_shared<MockBundleMgrExtForAppStatus>();
+        });
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = NEW_USER_EXT_NAME;
+
+    const std::string bundleName = BUNDLE_NAME_PREFIX + "newuser";
+    auto installer = CreateInstaller(bundleName, Constants::APP_DISTRIBUTION_TYPE_NONE);
+
+    ErrCode res = installer->InstallExistedApp(bundleName, TEST_USER_ID);
+    EXPECT_EQ(res, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledBundleName, bundleName);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::lastInstalledUserId, TEST_USER_ID);
+
+    // Repeat install for the already-installed user is a no-op: no additional notification.
+    res = installer->InstallExistedApp(bundleName, TEST_USER_ID);
+    EXPECT_EQ(res, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+
+    // Install failure (bundle not exist) must not notify the extension.
+    res = installer->InstallExistedApp(BUNDLE_NAME_PREFIX + "not.exist", TEST_USER_ID);
+    EXPECT_NE(res, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
 }

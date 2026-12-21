@@ -105,6 +105,8 @@ public:
     ErrCode ClearAllBundleCache(int32_t userId, sptr<IRemoteObject> callback);
     ErrCode RebuildBundleResourceTable();
     ErrCode CanOpenLink(const std::string &link, bool &canOpen);
+    ErrCode NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId);
+    ErrCode NotifyHapUninstalled(const std::string &bundleName, int32_t userId);
     ErrCode GetShortcutInfos(const std::string &bundleName, int32_t userId,
         std::vector<ShortcutInfo> &shortcutInfos);
     ErrCode GetAllDesktopShortcutInfos(int32_t userId, std::vector<ShortcutInfo> &shortcutInfos);

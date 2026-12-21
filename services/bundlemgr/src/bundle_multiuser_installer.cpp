@@ -19,6 +19,7 @@
 
 #include "ability_manager_helper.h"
 #include "account_helper.h"
+#include "base_bundle_installer.h"
 #include "bms_extension_data_mgr.h"
 #include "bundle_constants.h"
 #include "bundle_install_checker.h"
@@ -109,6 +110,10 @@ ErrCode BundleMultiUserInstaller::InstallExistedApp(const std::string &bundleNam
             CollectAppSkillChangedItems(info, addedSkills);
             commonEventMgr->NotifySkillEvents(bundleName, userId, addedSkills, emptySkills, emptySkills);
         }
+    }
+
+    if (result == ERR_OK && needNotifyExtensionAppStatus_) {
+        BaseBundleInstaller::NotifyHapInstalledToExtension(dataMgr_, bundleName, bundleType_, userId);
     }
 
     SendBundleSystemEvent(bundleName, BundleEventType::INSTALL, userId, result);
@@ -213,6 +218,7 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     }
 
     appDistributionType_ = info.GetAppDistributionType();
+    bundleType_ = info.GetApplicationBundleType();
     if (appDistributionType_ == Constants::APP_DISTRIBUTION_TYPE_INTERNALTESTING) {
         APP_LOGE("the origin application is inrternaltesting, not allow to install here");
         return ERR_APPEXECFWK_INSTALL_FAILED_CONTROLLED;
@@ -423,6 +429,8 @@ ErrCode BundleMultiUserInstaller::ProcessBundleInstall(const std::string &bundle
     DefaultAppMgr::GetInstance().HandleInstallBundle(userId, bundleName);
 #endif
     needNotifyAppSkill_ = true;
+    // Allow the NotifyHapInstalled extension notification in InstallExistedApp.
+    needNotifyExtensionAppStatus_ = true;
     APP_LOGI("InstallExisted %{public}s succesfully", bundleName.c_str());
     return ERR_OK;
 }
@@ -534,7 +542,9 @@ void BundleMultiUserInstaller::ResetInstallProperties()
     accessTokenId_ = 0;
     isBundleCrossAppSharedConfig_ = false;
     needNotifyAppSkill_ = false;
+    needNotifyExtensionAppStatus_ = false;
     appDistributionType_ = Constants::APP_DISTRIBUTION_TYPE_NONE;
+    bundleType_ = BundleType::APP;
     moduleName_.clear();
     startTime_ = 0;
     versionCode_ = 0;

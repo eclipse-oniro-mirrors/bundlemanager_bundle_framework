@@ -79,6 +79,9 @@ public:
     virtual ~BaseBundleInstaller();
     void SetCallingUid(int32_t callingUid);
     void SetCallingTokenId(const Security::AccessToken::AccessTokenID callerToken);
+    static void NotifyHapInstalledToExtension(const std::shared_ptr<BundleDataMgr> &dataMgr,
+        const std::string &bundleName, BundleType bundleType, int32_t userId);
+    static void NotifyHapUninstalledToExtension(const std::string &bundleName, int32_t userId);
 
     static ErrCode InstallNormalAppControl(const std::string& installAppId, const std::string& appIdentifier,
         int32_t userId, bool isPreInstallApp = false);

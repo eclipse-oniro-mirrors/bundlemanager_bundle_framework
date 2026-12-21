@@ -17,6 +17,7 @@
 #define protected public
 
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <sys/stat.h>
@@ -25,15 +26,20 @@
 
 #include "accesstoken_kit.h"
 #include "appexecfwk_errors.h"
+#include "bms_extension_data_mgr.h"
 #include "bundle_constants.h"
 #include "bundle_info.h"
 #include "bundle_installer_host.h"
+#include "bundle_mgr_ext.h"
+#include "bundle_mgr_ext_register.h"
 #include "bundle_mgr_service.h"
+#include "bundle_service_constants.h"
 #include "directory_ex.h"
 #include "installd/installd_service.h"
 #include "installd_client.h"
 #include "install_param.h"
 #include "mock_status_receiver.h"
+#include "parameter.h"
 #include "system_bundle_installer.h"
 
 using namespace testing::ext;
@@ -565,5 +571,131 @@ HWTEST_F(BmsBundleUninstallerTest, Module_Uninstall_0600, Function | SmallTest |
     EXPECT_TRUE(result);
 
     ClearBundleInfo(BUNDLE_NAME);
+}
+
+class MockBundleMgrExtForAppStatus : public BundleMgrExt {
+public:
+    bool CheckApiInfo(const BundleInfo& bundleInfo) override
+    {
+        return true;
+    }
+    ErrCode NotifyHapInstalled(const BundleInfo &bundleInfo, int32_t userId) override
+    {
+        lastInstalledBundleName = bundleInfo.name;
+        lastInstalledUserId = userId;
+        installedCallCount++;
+        return ERR_OK;
+    }
+    ErrCode NotifyHapUninstalled(const std::string &bundleName, int32_t userId) override
+    {
+        lastUninstalledBundleName = bundleName;
+        lastUninstalledUserId = userId;
+        uninstalledCallCount++;
+        return ERR_OK;
+    }
+    ErrCode Uninstall(const std::string &bundleName) override
+    {
+        return ERR_OK;
+    }
+
+    static void ResetCallCount()
+    {
+        installedCallCount = 0;
+        uninstalledCallCount = 0;
+    }
+
+    static int32_t installedCallCount;
+    static int32_t uninstalledCallCount;
+    static std::string lastInstalledBundleName;
+    static int32_t lastInstalledUserId;
+    static std::string lastUninstalledBundleName;
+    static int32_t lastUninstalledUserId;
+};
+int32_t MockBundleMgrExtForAppStatus::installedCallCount = 0;
+int32_t MockBundleMgrExtForAppStatus::uninstalledCallCount = 0;
+std::string MockBundleMgrExtForAppStatus::lastInstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastInstalledUserId = Constants::INVALID_USERID;
+std::string MockBundleMgrExtForAppStatus::lastUninstalledBundleName = "";
+int32_t MockBundleMgrExtForAppStatus::lastUninstalledUserId = Constants::INVALID_USERID;
+
+const std::string APP_STATUS_EXT_NAME = "test_appstatus_ext_uninst";
+
+/**
+ * @tc.number: NotifyAppStatus_ModuleUninstall_0100
+ * @tc.name: module uninstall does not notify extension AppUninstalled
+ * @tc.desc: 1.install multi-module bundle successfully;
+ *           2.uninstall one module successfully (application still installed);
+ *           3.AppUninstalled is NOT sent to the extension
+*/
+HWTEST_F(BmsBundleUninstallerTest, NotifyAppStatus_ModuleUninstall_0100, Function | SmallTest | Level0)
+{
+    BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(APP_STATUS_EXT_NAME,
+        []() -> std::shared_ptr<BundleMgrExt> {
+            return std::make_shared<MockBundleMgrExtForAppStatus>();
+        });
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    std::vector<std::string> filePaths;
+    filePaths.emplace_back(RESOURCE_TEST_PATH);
+    ErrCode installRes = InstallMultipleBundles(filePaths, true);
+    EXPECT_EQ(installRes, ERR_OK);
+    EXPECT_GE(MockBundleMgrExtForAppStatus::installedCallCount, 1);
+
+    // Module uninstall must not trigger an AppUninstalled notification.
+    ErrCode uninstallRes = UninstallModule(BUNDLE_NAME, MODULE_PACKAGE1, USERID);
+    EXPECT_EQ(uninstallRes, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
+
+    ClearBundleInfo(BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: NotifyAppStatus_ExtUninstallNoLoop_0100
+ * @tc.name: extension-side uninstall does not notify local extension again
+ * @tc.desc: 1.broker enabled + extension Uninstall returns success; 2.uninstall a locally missing bundle;
+ *           3.NotifyHapUninstalled is NOT sent (anti-loop), including module-level uninstall
+*/
+HWTEST_F(BmsBundleUninstallerTest, NotifyAppStatus_ExtUninstallNoLoop_0100, Function | SmallTest | Level0)
+{
+    BundleMgrExtRegister::GetInstance().RegisterBundleMgrExt(APP_STATUS_EXT_NAME,
+        []() -> std::shared_ptr<BundleMgrExt> {
+            return std::make_shared<MockBundleMgrExtForAppStatus>();
+        });
+    MockBundleMgrExtForAppStatus::ResetCallCount();
+    void *savedHandler = BmsExtensionDataMgr::handler_;
+    AppExecFwk::BmsExtension savedExt = BmsExtensionDataMgr::bmsExtension_;
+    BmsExtensionDataMgr::handler_ = reinterpret_cast<void *>(0x1);
+    BmsExtensionDataMgr::bmsExtension_.bmsExtensionBundleMgr.extensionName = APP_STATUS_EXT_NAME;
+
+    bool wasEnabled = false;
+    char prevValue[PARAM_VALUE_LEN_MAX] = {0};
+    EXPECT_EQ(GetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false",
+        prevValue, sizeof(prevValue)), static_cast<uint32_t>(strlen(prevValue)));
+    wasEnabled = (strcmp(prevValue, "true") == 0);
+    if (!wasEnabled) {
+        EXPECT_EQ(SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "true"), 0);
+    }
+    // The bundle does not exist locally: the uninstall falls back to the extension side (which
+    // reports success), so the local NotifyHapUninstalled must be suppressed to avoid a loop.
+    ErrCode result = UninstallBundle(ERROR_BUNDLE_NAME, USERID);
+    EXPECT_EQ(result, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+    // Module-level uninstall from the extension side must also be suppressed (anti-loop).
+    ErrCode moduleResult = UninstallModule(ERROR_BUNDLE_NAME, MODULE_PACKAGE1, USERID);
+    EXPECT_EQ(moduleResult, ERR_OK);
+    EXPECT_EQ(MockBundleMgrExtForAppStatus::uninstalledCallCount, 0);
+    if (!wasEnabled) {
+        EXPECT_EQ(SetParameter(ServiceConstants::ENABLE_HMOS_SERVICE_BROKER, "false"), 0);
+    }
+
+    BmsExtensionDataMgr::handler_ = savedHandler;
+    BmsExtensionDataMgr::bmsExtension_ = savedExt;
 }
 } // OHOS
