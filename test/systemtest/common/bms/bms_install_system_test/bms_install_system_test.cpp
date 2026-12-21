@@ -477,7 +477,7 @@ HWTEST_F(BmsInstallSystemTest, BMS_Install_0200, Function | MediumTest | Level2)
     std::string bundleName = THIRD_BASE_BUNDLE_NAME + "1";
 
     InstallBundle(bundleFilePath, InstallFlag::NORMAL, installMsg);
-    EXPECT_EQ(installMsg, "Success");
+    EXPECT_EQ(installMsg, "Failure[ERR_INSTALL_ALREADY_EXIST]");
 
     std::string version = "1.0";
     CheckBundleInfo(version, bundleName);
@@ -1287,7 +1287,7 @@ HWTEST_F(BmsInstallSystemTest, BMS_Install_3000, Function | MediumTest | Level2)
 
     bundleFilePath = THIRD_BUNDLE_PATH + "bmsThirdBundles1.hap";
     InstallBundle(bundleFilePath, InstallFlag::NORMAL, message);
-    EXPECT_EQ(message, "Success") << "reinstall fail!" << bundleFilePath;
+    EXPECT_EQ(message, "Failure[ERR_INSTALL_ALREADY_EXIST]") << "Success!" << bundleFilePath;
 
     UninstallBundle(bundleName, message);
     EXPECT_EQ(message, "Success") << "uninstall fail!";

@@ -1480,10 +1480,9 @@ HWTEST_F(BmsBundleInstallerTest, SystemUpdateData_0200, Function | SmallTest | L
 
 /**
  * @tc.number: SystemUpdateData_0300
- * @tc.name: test the already installed bundle can be reinstalled with the normal install flag
+ * @tc.name: test the already installed bundle can't be reinstalled and update its info to bms
  * @tc.desc: 1.the bundle is already installed
- *           2.the normal install flag is no longer rejected by the installer, so the already
- *             installed bundle can be reinstalled
+ *           2.the already installed  bundle can't be reinstalled and update its info to bms
  */
 HWTEST_F(BmsBundleInstallerTest, SystemUpdateData_0300, Function | SmallTest | Level0)
 {
@@ -1498,7 +1497,7 @@ HWTEST_F(BmsBundleInstallerTest, SystemUpdateData_0300, Function | SmallTest | L
     EXPECT_TRUE(result);
     EXPECT_EQ(info.name, BUNDLE_NAME);
     bool secondInstall = InstallSystemBundle(bundleFile);
-    EXPECT_TRUE(secondInstall);
+    EXPECT_FALSE(secondInstall);
     ClearBundleInfo();
 }
 
