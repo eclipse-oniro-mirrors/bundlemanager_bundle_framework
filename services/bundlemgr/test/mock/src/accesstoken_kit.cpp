@@ -93,6 +93,7 @@ std::map<std::string, std::string> g_spmTrustedAppIdsByHapFile;
 std::vector<TrustedBundleInfo> g_spmLastCheckHapSignInfoEntries;
 int32_t g_spmCheckHapPermissionInfoRet = 0;
 int32_t g_spmCheckHapPermissionInfoCallCount = 0;
+InstallTypeEnum g_bootInstallType = InstallTypeEnum::TYPE_REPLACE;
 // Records the MultipleMode of the last CheckHapPermissionInfo call (sentinel
 // -100 = no call yet): the AT side moved the install mode from
 // CheckHapSignInfo's BundleHapList to CheckHapPermissionInfo (AT PR #5133), so
@@ -185,6 +186,7 @@ void ResetSpmKitMockValuesForTest()
     g_spmLastCheckHapSignInfoEntries.clear();
     g_spmCheckHapPermissionInfoRet = 0;
     g_spmCheckHapPermissionInfoCallCount = 0;
+    g_bootInstallType = InstallTypeEnum::TYPE_REPLACE;
     g_spmCheckHapPermissionInfoLastMode = -100;
     g_spmCachePolicyReqPermissions.clear();
     g_spmPrepareHapIdentityRet = 0;
@@ -722,12 +724,14 @@ int32_t AccessTokenKit::CheckHapPermissionInfo(int32_t sessionId, InstallTypeEnu
     MultipleMode mode, HapInfoCheckResult& result)
 {
     ++g_spmCheckHapPermissionInfoCallCount;
+    g_bootInstallType = type;
     g_spmCheckHapPermissionInfoLastMode = static_cast<int32_t>(mode);
     return g_spmCheckHapPermissionInfoRet;
 }
 
 namespace {
 thread_local std::vector<HapTokenIdentity> bootIdentities;
+thread_local std::vector<HapTokenIdentity> bootCommittedIdentities;
 thread_local std::vector<int32_t> bootPathResults;
 thread_local std::vector<size_t> bootBatchSizes;
 thread_local int32_t bootListResult = ERR_SERVICE_ABNORMAL;
@@ -739,9 +743,15 @@ void SetBootReconcileResponses(int32_t listResult, const std::vector<HapTokenIde
 {
     bootListResult = listResult;
     bootIdentities = identities;
+    bootCommittedIdentities.clear();
     bootPathResults = pathResults;
     bootBatchSizes.clear();
     bootQueries = 0;
+}
+
+void SetBootCommittedIdentityForTest(const HapTokenIdentity& identity)
+{
+    bootCommittedIdentities = {identity};
 }
 
 std::vector<size_t> GetBootReconcileBatchSizes()
@@ -847,12 +857,16 @@ int32_t AccessTokenKit::FinishInstall(int32_t sessionId, bool isPersistent,
     ++g_spmFinishInstallCallCount;
     g_spmFinishInstallLastPersistent = isPersistent;
     g_spmFinishInstallLastModulePathCount = static_cast<int32_t>(modulePathMap.size());
+    int32_t ret = g_spmFinishInstallRet;
     if (!g_spmFinishInstallRetSeq.empty()) {
-        int32_t ret = g_spmFinishInstallRetSeq.front();
+        ret = g_spmFinishInstallRetSeq.front();
         g_spmFinishInstallRetSeq.erase(g_spmFinishInstallRetSeq.begin());
-        return ret;
     }
-    return g_spmFinishInstallRet;
+    if (isPersistent && ret == RET_SUCCESS && !bootCommittedIdentities.empty()) {
+        bootIdentities.insert(bootIdentities.end(), bootCommittedIdentities.begin(), bootCommittedIdentities.end());
+        bootCommittedIdentities.clear();
+    }
+    return ret;
 }
 
 int32_t AccessTokenKit::GetHapSignInfo(const std::string& bundleName, uint32_t flag,
