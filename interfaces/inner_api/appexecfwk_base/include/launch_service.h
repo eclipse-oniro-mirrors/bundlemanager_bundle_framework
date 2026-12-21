@@ -23,16 +23,26 @@
 
 namespace OHOS {
 namespace AppExecFwk {
-// Type of a launch service. Only daemon is supported for now.
 enum class LaunchServiceType : int32_t {
     DAEMON = 0,
+    AGENT = 1,
+
+    MAX_VALUE
 };
 
-inline constexpr const char *LAUNCH_SERVICE_TYPE_DAEMON = "daemon";
+inline constexpr const char* LAUNCH_SERVICE_TYPE_DAEMON = "daemon";
+inline constexpr const char* LAUNCH_SERVICE_TYPE_AGENT = "agent";
 
 inline std::string LaunchServiceTypeToString(LaunchServiceType type)
 {
-    return type == LaunchServiceType::DAEMON ? std::string(LAUNCH_SERVICE_TYPE_DAEMON) : std::string();
+    switch (type) {
+        case LaunchServiceType::DAEMON:
+            return std::string(LAUNCH_SERVICE_TYPE_DAEMON);
+        case LaunchServiceType::AGENT:
+            return std::string(LAUNCH_SERVICE_TYPE_AGENT);
+        default:
+            return std::string();
+    }
 }
 
 // Strictly parses a launch service type string; returns false for unknown values.
@@ -40,6 +50,10 @@ inline bool LaunchServiceTypeFromString(const std::string &typeStr, LaunchServic
 {
     if (typeStr == LAUNCH_SERVICE_TYPE_DAEMON) {
         type = LaunchServiceType::DAEMON;
+        return true;
+    }
+    if (typeStr == LAUNCH_SERVICE_TYPE_AGENT) {
+        type = LaunchServiceType::AGENT;
         return true;
     }
     return false;
@@ -52,6 +66,7 @@ struct LaunchService : public Parcelable {
     bool keepAlive = false;
     bool provideIpcService = false;
     LaunchServiceType type = LaunchServiceType::DAEMON;
+    bool activeOnInstall = false;
 
     bool ReadFromParcel(Parcel &parcel);
     virtual bool Marshalling(Parcel &parcel) const override;

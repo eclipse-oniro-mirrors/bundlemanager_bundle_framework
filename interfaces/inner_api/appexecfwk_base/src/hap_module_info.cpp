@@ -15,8 +15,11 @@
 
 #include "hap_module_info.h"
 
+#include <cstdint>
+
 #include "bundle_constants.h"
 #include "json_util.h"
+#include "launch_service.h"
 #include "message_parcel.h"
 #include "nlohmann/json.hpp"
 #include "parcel_macro.h"
@@ -118,6 +121,7 @@ const char* LAUNCH_SERVICE_KEY_BINARY_PATH = "binaryPath";
 const char* LAUNCH_SERVICE_KEY_RUN_AT_LOAD = "runAtLoad";
 const char* LAUNCH_SERVICE_KEY_KEEP_ALIVE = "keepAlive";
 const char* LAUNCH_SERVICE_KEY_PROVIDE_IPC_SERVICE = "provideIpcService";
+const char* LAUNCH_SERVICE_KEY_ACTIVE_ON_INSTALL = "activeOnInstall";
 const char* LAUNCH_SERVICE_KEY_TYPE = "type";
 const uint32_t MODULE_CAPACITY = 204800; // 200K
 }
@@ -303,11 +307,12 @@ bool LaunchService::ReadFromParcel(Parcel &parcel)
     provideIpcService = parcel.ReadBool();
     int32_t typeValue = 0;
     READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, typeValue);
-    if (typeValue != static_cast<int32_t>(LaunchServiceType::DAEMON)) {
+    if (typeValue < 0 || typeValue >= static_cast<int32_t>(LaunchServiceType::MAX_VALUE)) {
         APP_LOGE("invalid launch service type: %{public}d", typeValue);
         return false;
     }
     type = static_cast<LaunchServiceType>(typeValue);
+    READ_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, activeOnInstall);
     return true;
 }
 
@@ -319,6 +324,7 @@ bool LaunchService::Marshalling(Parcel &parcel) const
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, keepAlive);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, provideIpcService);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Int32, parcel, static_cast<int32_t>(type));
+    WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Bool, parcel, activeOnInstall);
     return true;
 }
 
@@ -381,6 +387,7 @@ void to_json(nlohmann::json &jsonObject, const LaunchService &launchService)
         {LAUNCH_SERVICE_KEY_RUN_AT_LOAD, launchService.runAtLoad},
         {LAUNCH_SERVICE_KEY_KEEP_ALIVE, launchService.keepAlive},
         {LAUNCH_SERVICE_KEY_PROVIDE_IPC_SERVICE, launchService.provideIpcService},
+        {LAUNCH_SERVICE_KEY_ACTIVE_ON_INSTALL, launchService.activeOnInstall},
         {LAUNCH_SERVICE_KEY_TYPE, LaunchServiceTypeToString(launchService.type)}
     };
 }
@@ -417,6 +424,12 @@ void from_json(const nlohmann::json &jsonObject, LaunchService &launchService)
         jsonObjectEnd,
         LAUNCH_SERVICE_KEY_PROVIDE_IPC_SERVICE,
         launchService.provideIpcService,
+        false,
+        parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_KEY_ACTIVE_ON_INSTALL,
+        launchService.activeOnInstall,
         false,
         parseResult);
     // Lenient semantics for this JSON round-trip path: on type parse failure the entry keeps the

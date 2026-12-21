@@ -7659,7 +7659,7 @@ HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0400, Function | SmallT
 /**
  * @tc.number: TransformTo_launchServices_0500
  * @tc.name: launchServices unsupported type value
- * @tc.desc: type is restricted to daemon; unknown value → entry skipped with log, parse OK with empty result
+ * @tc.desc: type is restricted to daemon/agent; unknown value → entry skipped with log, parse OK with empty result
  */
 HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0500, Function | SmallTest | Level1)
 {
@@ -7669,7 +7669,7 @@ HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0500, Function | SmallT
             {
                 "name": "svc",
                 "binaryPath": "/bin/launch_svc",
-                "type": "agent"
+                "type": "invalidType"
             }
         ]
     )"_json;
@@ -7832,6 +7832,155 @@ HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0800, Function | SmallT
     ASSERT_EQ(hapModule->launchServices.size(), 2);
     EXPECT_EQ(hapModule->launchServices[0].name, "svc-keep-one");
     EXPECT_EQ(hapModule->launchServices[1].name, "svc-keep-two");
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_0900
+ * @tc.name: launchServices with agent type and activeOnInstall
+ * @tc.desc: entry with type "agent" and activeOnInstall true is parsed into
+ *           InnerModuleInfo and HapModuleInfo on both paths
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_0900, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "agent-svc",
+                "binaryPath": "/bin/agent_svc",
+                "runAtLoad": false,
+                "keepAlive": true,
+                "provideIpcService": true,
+                "activeOnInstall": true,
+                "type": "agent"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    auto iter = innerBundleInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(iter, innerBundleInfo.innerModuleInfos_.end());
+    ASSERT_EQ(iter->second.launchServices.size(), 1);
+    EXPECT_EQ(iter->second.launchServices[0].name, "agent-svc");
+    EXPECT_EQ(iter->second.launchServices[0].binaryPath, "/bin/agent_svc");
+    EXPECT_FALSE(iter->second.launchServices[0].runAtLoad);
+    EXPECT_TRUE(iter->second.launchServices[0].keepAlive);
+    EXPECT_TRUE(iter->second.launchServices[0].provideIpcService);
+    EXPECT_EQ(iter->second.launchServices[0].type, LaunchServiceType::AGENT);
+    EXPECT_TRUE(iter->second.launchServices[0].activeOnInstall);
+
+    auto hapModule = innerBundleInfo.FindHapModuleInfo("entry");
+    ASSERT_NE(hapModule, std::nullopt);
+    ASSERT_EQ(hapModule->launchServices.size(), 1);
+    EXPECT_EQ(hapModule->launchServices[0].name, "agent-svc");
+    EXPECT_EQ(hapModule->launchServices[0].binaryPath, "/bin/agent_svc");
+    EXPECT_EQ(hapModule->launchServices[0].type, LaunchServiceType::AGENT);
+    EXPECT_TRUE(hapModule->launchServices[0].activeOnInstall);
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_1000
+ * @tc.name: launchServices persistence JSON round-trip
+ * @tc.desc: InnerBundleInfo ToJson writes the agent type and activeOnInstall
+ *           keys, FromJson restores them back into InnerModuleInfo
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_1000, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "agent-svc",
+                "binaryPath": "/bin/agent_svc",
+                "activeOnInstall": true,
+                "type": "agent"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    nlohmann::json jsonObject;
+    innerBundleInfo.ToJson(jsonObject);
+    ASSERT_TRUE(jsonObject.contains("innerModuleInfos"));
+    ASSERT_TRUE(jsonObject["innerModuleInfos"].contains("entry"));
+    ASSERT_TRUE(jsonObject["innerModuleInfos"]["entry"].contains("launchServices"));
+    const auto &launchServicesJson = jsonObject["innerModuleInfos"]["entry"]["launchServices"];
+    ASSERT_EQ(launchServicesJson.size(), 1);
+    EXPECT_EQ(launchServicesJson[0]["name"], "agent-svc");
+    EXPECT_EQ(launchServicesJson[0]["type"], "agent");
+    EXPECT_EQ(launchServicesJson[0]["activeOnInstall"], true);
+
+    InnerBundleInfo restoredInfo;
+    EXPECT_EQ(restoredInfo.FromJson(jsonObject), 0);
+    auto restoredIter = restoredInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(restoredIter, restoredInfo.innerModuleInfos_.end());
+    ASSERT_EQ(restoredIter->second.launchServices.size(), 1);
+    EXPECT_EQ(restoredIter->second.launchServices[0].name, "agent-svc");
+    EXPECT_EQ(restoredIter->second.launchServices[0].type, LaunchServiceType::AGENT);
+    EXPECT_TRUE(restoredIter->second.launchServices[0].activeOnInstall);
+}
+
+/**
+ * @tc.number: TransformTo_launchServices_1100
+ * @tc.name: launchServices persistence compatibility without activeOnInstall
+ * @tc.desc: A record written by an old version (no activeOnInstall key) still
+ *           loads with the default false value and the agent type preserved
+ */
+HWTEST_F(BmsBundleParserTest, TransformTo_launchServices_1100, Function | SmallTest | Level1)
+{
+    nlohmann::json profileJson = MODULE_JSON;
+    profileJson["module"]["launchServices"] = R"(
+        [
+            {
+                "name": "agent-svc",
+                "binaryPath": "/bin/agent_svc",
+                "activeOnInstall": true,
+                "type": "agent"
+            }
+        ]
+    )"_json;
+    ModuleProfile moduleProfile;
+    InnerBundleInfo innerBundleInfo;
+    std::ostringstream profileFileBuffer;
+    profileFileBuffer << profileJson.dump();
+    BundleExtractor bundleExtractor(EMPTY_NAME);
+    ErrCode result = moduleProfile.TransformTo(
+        profileFileBuffer, bundleExtractor, innerBundleInfo);
+    EXPECT_EQ(result, ERR_OK) << profileFileBuffer.str();
+
+    nlohmann::json jsonObject;
+    innerBundleInfo.ToJson(jsonObject);
+    ASSERT_TRUE(jsonObject.contains("innerModuleInfos"));
+    ASSERT_TRUE(jsonObject["innerModuleInfos"].contains("entry"));
+    ASSERT_TRUE(jsonObject["innerModuleInfos"]["entry"].contains("launchServices"));
+    auto &launchServicesJson = jsonObject["innerModuleInfos"]["entry"]["launchServices"];
+    ASSERT_EQ(launchServicesJson.size(), 1);
+    ASSERT_TRUE(launchServicesJson[0].contains("activeOnInstall"));
+    launchServicesJson[0].erase("activeOnInstall");
+    EXPECT_EQ(launchServicesJson[0]["type"], "agent");
+
+    InnerBundleInfo restoredInfo;
+    EXPECT_EQ(restoredInfo.FromJson(jsonObject), 0);
+    auto restoredIter = restoredInfo.innerModuleInfos_.find("entry");
+    ASSERT_NE(restoredIter, restoredInfo.innerModuleInfos_.end());
+    ASSERT_EQ(restoredIter->second.launchServices.size(), 1);
+    EXPECT_EQ(restoredIter->second.launchServices[0].name, "agent-svc");
+    EXPECT_EQ(restoredIter->second.launchServices[0].type, LaunchServiceType::AGENT);
+    EXPECT_FALSE(restoredIter->second.launchServices[0].activeOnInstall);
 }
 
 HWTEST_F(BmsBundleParserTest, AlternateModuleProfile_0001, Function | SmallTest | Level1)

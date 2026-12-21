@@ -773,6 +773,20 @@ void GenerateHapModuleInfo(FuzzedDataProvider& fdp, HapModuleInfo &hapModuleInfo
     hapModuleInfo.reqCapabilities = GenerateStringArray(fdp);
     hapModuleInfo.deviceTypes = GenerateStringArray(fdp);
     GenerateDeviceFeatureMap(fdp, hapModuleInfo.requiredDeviceFeatures);
+    uint8_t launchServicesSize = fdp.ConsumeIntegral<uint8_t>();
+    for (uint8_t i = 0; i < launchServicesSize; i++) {
+        LaunchService launchService;
+        launchService.name = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        launchService.binaryPath = GenAttackAwareString(fdp, ATTACK_PATH_TRAVERSAL);
+        launchService.runAtLoad = fdp.ConsumeBool();
+        launchService.keepAlive = fdp.ConsumeBool();
+        launchService.provideIpcService = fdp.ConsumeBool();
+        launchService.activeOnInstall = fdp.ConsumeBool();
+        // random full-range type: valid DAEMON/AGENT plus out-of-range values
+        // exercise the strict validation in LaunchService::ReadFromParcel
+        launchService.type = static_cast<LaunchServiceType>(fdp.ConsumeIntegral<int32_t>());
+        hapModuleInfo.launchServices.emplace_back(launchService);
+    }
 }
 
 void GenerateBundleOptionInfo(FuzzedDataProvider& fdp, BundleOptionInfo &bundleOptionInfo)

@@ -483,6 +483,7 @@ constexpr const char* LAUNCH_SERVICE_BINARY_PATH = "binaryPath";
 constexpr const char* LAUNCH_SERVICE_RUN_AT_LOAD = "runAtLoad";
 constexpr const char* LAUNCH_SERVICE_KEEP_ALIVE = "keepAlive";
 constexpr const char* LAUNCH_SERVICE_PROVIDE_IPC_SERVICE = "provideIpcService";
+constexpr const char* LAUNCH_SERVICE_ACTIVE_ON_INSTALL = "activeOnInstall";
 constexpr const char* LAUNCH_SERVICE_TYPE = "type";
 // metadata reserved
 constexpr const char* META_DATA_FORM = "ohos.extension.form";

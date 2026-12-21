@@ -182,6 +182,7 @@ constexpr const char* LAUNCH_SERVICE_BINARY_PATH = "binaryPath";
 constexpr const char* LAUNCH_SERVICE_RUN_AT_LOAD = "runAtLoad";
 constexpr const char* LAUNCH_SERVICE_KEEP_ALIVE = "keepAlive";
 constexpr const char* LAUNCH_SERVICE_PROVIDE_IPC_SERVICE = "provideIpcService";
+constexpr const char* LAUNCH_SERVICE_ACTIVE_ON_INSTALL = "activeOnInstall";
 constexpr const char* LAUNCH_SERVICE_TYPE = "type";
 // SkillsAgent field constants
 constexpr const char* SKILL_PROFILE_NAME = "name";
@@ -368,6 +369,12 @@ void from_json(const nlohmann::json &jsonObject, LaunchService &launchService)
         launchService.provideIpcService,
         false,
         parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_ACTIVE_ON_INSTALL,
+        launchService.activeOnInstall,
+        false,
+        parseResult);
     std::string typeStr;
     BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
         jsonObjectEnd,
@@ -391,6 +398,7 @@ void to_json(nlohmann::json &jsonObject, const LaunchService &launchService)
         {LAUNCH_SERVICE_RUN_AT_LOAD, launchService.runAtLoad},
         {LAUNCH_SERVICE_KEEP_ALIVE, launchService.keepAlive},
         {LAUNCH_SERVICE_PROVIDE_IPC_SERVICE, launchService.provideIpcService},
+        {LAUNCH_SERVICE_ACTIVE_ON_INSTALL, launchService.activeOnInstall},
         {LAUNCH_SERVICE_TYPE, LaunchServiceTypeToString(launchService.type)}
     };
 }

@@ -1018,6 +1018,7 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_001, Function | Small
     original.keepAlive = false;
     original.provideIpcService = true;
     original.type = LaunchServiceType::DAEMON;
+    original.activeOnInstall = true;
 
     Parcel parcel;
     ASSERT_TRUE(original.Marshalling(parcel));
@@ -1031,6 +1032,7 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_001, Function | Small
     EXPECT_EQ(unmarshalled->keepAlive, original.keepAlive);
     EXPECT_EQ(unmarshalled->provideIpcService, original.provideIpcService);
     EXPECT_EQ(unmarshalled->type, original.type);
+    EXPECT_EQ(unmarshalled->activeOnInstall, original.activeOnInstall);
     delete unmarshalled;
 }
 
@@ -1048,7 +1050,8 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_to_json_001, Function | SmallTest |
     original.runAtLoad = true;
     original.keepAlive = true;
     original.provideIpcService = false;
-    original.type = LaunchServiceType::DAEMON;
+    original.type = LaunchServiceType::AGENT;
+    original.activeOnInstall = true;
 
     nlohmann::json jsonObject;
     to_json(jsonObject, original);
@@ -1061,6 +1064,7 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_to_json_001, Function | SmallTest |
     EXPECT_EQ(result.keepAlive, original.keepAlive);
     EXPECT_EQ(result.provideIpcService, original.provideIpcService);
     EXPECT_EQ(result.type, original.type);
+    EXPECT_EQ(result.activeOnInstall, original.activeOnInstall);
 }
 
 /**
@@ -1083,6 +1087,7 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_from_json_002, Function | SmallTest
     EXPECT_EQ(result.keepAlive, false);
     EXPECT_EQ(result.provideIpcService, false);
     EXPECT_EQ(result.type, LaunchServiceType::DAEMON);
+    EXPECT_EQ(result.activeOnInstall, false);
 }
 
 /**
@@ -1195,6 +1200,90 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_003, Function | Small
 }
 
 /**
+ * @tc.number: LaunchService_Unmarshalling_004
+ * @tc.name: test LaunchService parcel field layout.
+ * @tc.desc: 1. write a well-formed launch service parcel manually
+ *           2. verify activeOnInstall is the last field after type
+ */
+HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_004, Function | SmallTest | Level0)
+{
+    Parcel parcel;
+    parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_NAME));
+    parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_BINARY_PATH));
+    parcel.WriteBool(true);
+    parcel.WriteBool(false);
+    parcel.WriteBool(true);
+    parcel.WriteInt32(static_cast<int32_t>(LaunchServiceType::AGENT));
+    parcel.WriteBool(true);
+
+    LaunchService *unmarshalled = LaunchService::Unmarshalling(parcel);
+    ASSERT_NE(unmarshalled, nullptr);
+    EXPECT_EQ(unmarshalled->name, LAUNCH_SERVICE_NAME);
+    EXPECT_EQ(unmarshalled->binaryPath, LAUNCH_SERVICE_BINARY_PATH);
+    EXPECT_EQ(unmarshalled->runAtLoad, true);
+    EXPECT_EQ(unmarshalled->keepAlive, false);
+    EXPECT_EQ(unmarshalled->provideIpcService, true);
+    EXPECT_EQ(unmarshalled->type, LaunchServiceType::AGENT);
+    EXPECT_EQ(unmarshalled->activeOnInstall, true);
+    delete unmarshalled;
+}
+
+/**
+ * @tc.number: LaunchService_Unmarshalling_005
+ * @tc.name: test LaunchService unmarshalling with boundary type values.
+ * @tc.desc: 1. write parcels whose type equals the lower boundary (-1) and
+ *              the sentinel value (MAX_VALUE)
+ *           2. strict range validation rejects both and Unmarshalling
+ *              returns nullptr
+ */
+HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_005, Function | SmallTest | Level0)
+{
+    const std::vector<int32_t> invalidTypeValues = {
+        -1, // just below the valid range
+        static_cast<int32_t>(LaunchServiceType::MAX_VALUE) // sentinel value, first invalid above AGENT
+    };
+    for (int32_t invalidType : invalidTypeValues) {
+        Parcel parcel;
+        parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_NAME));
+        parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_BINARY_PATH));
+        parcel.WriteBool(true);
+        parcel.WriteBool(false);
+        parcel.WriteBool(true);
+        parcel.WriteInt32(invalidType);
+        parcel.WriteBool(true);
+
+        LaunchService *unmarshalled = LaunchService::Unmarshalling(parcel);
+        EXPECT_EQ(unmarshalled, nullptr) << "invalidType: " << invalidType;
+        delete unmarshalled;
+    }
+}
+
+/**
+ * @tc.number: LaunchService_Unmarshalling_006
+ * @tc.name: test LaunchService unmarshalling from a parcel truncated after type.
+ * @tc.desc: 1. write a parcel that ends right after the type field (missing
+ *              the trailing activeOnInstall), as an old-version writer would
+ *              produce
+ *           2. the trailing ReadBool fails and Unmarshalling returns nullptr
+ *              instead of silently defaulting activeOnInstall to false
+ */
+HWTEST_F(BmsHapModuleInfoTest, LaunchService_Unmarshalling_006, Function | SmallTest | Level0)
+{
+    Parcel parcel;
+    parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_NAME));
+    parcel.WriteString16(Str8ToStr16(LAUNCH_SERVICE_BINARY_PATH));
+    parcel.WriteBool(true);
+    parcel.WriteBool(false);
+    parcel.WriteBool(true);
+    parcel.WriteInt32(static_cast<int32_t>(LaunchServiceType::DAEMON));
+    // no trailing Bool: simulates a parcel written by an old-version writer
+
+    LaunchService *unmarshalled = LaunchService::Unmarshalling(parcel);
+    EXPECT_EQ(unmarshalled, nullptr);
+    delete unmarshalled;
+}
+
+/**
  * @tc.number: LaunchServicesResult_Unmarshalling_001
  * @tc.name: test LaunchServicesResult parcel round-trip.
  * @tc.desc: 1. create LaunchServicesResult with two launch services and meta fields
@@ -1283,7 +1372,7 @@ HWTEST_F(BmsHapModuleInfoTest, HapModuleInfo_LaunchServices_Marshalling_002, Fun
  * @tc.number: LaunchService_to_json_002
  * @tc.name: test LaunchService to_json key set.
  * @tc.desc: 1. serialize a LaunchService with all fields set
- *           2. verify the json object carries exactly the six documented keys
+ *           2. verify the json object carries exactly the seven documented keys
  */
 HWTEST_F(BmsHapModuleInfoTest, LaunchService_to_json_002, Function | SmallTest | Level0)
 {
@@ -1297,12 +1386,14 @@ HWTEST_F(BmsHapModuleInfoTest, LaunchService_to_json_002, Function | SmallTest |
 
     nlohmann::json jsonObject;
     to_json(jsonObject, original);
-    EXPECT_EQ(jsonObject.size(), 6);
+    EXPECT_EQ(jsonObject.size(), 7);
     EXPECT_TRUE(jsonObject.contains("name"));
     EXPECT_TRUE(jsonObject.contains("binaryPath"));
     EXPECT_TRUE(jsonObject.contains("runAtLoad"));
     EXPECT_TRUE(jsonObject.contains("keepAlive"));
     EXPECT_TRUE(jsonObject.contains("provideIpcService"));
+    EXPECT_TRUE(jsonObject.contains("activeOnInstall"));
+    EXPECT_EQ(jsonObject["activeOnInstall"], false);
     EXPECT_TRUE(jsonObject.contains("type"));
     EXPECT_EQ(jsonObject["type"], "daemon");
 }
