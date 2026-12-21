@@ -32,6 +32,7 @@
 #include "bundle_mgr_service.h"
 #include "bundle_resource_constants.h"
 #include "bundle_resource_manager.h"
+#include "dual_mode_helper.h"
 #include "installd/installd_service.h"
 #include "installd_client.h"
 #include "mock_status_receiver.h"
@@ -623,6 +624,781 @@ HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_RebuildResourceDb_0
     // Restore data mgr
     bundleMgrService->dataMgr_ = savedDataMgr;
 }
+
+/**
+ * @tc.number: BundleResourceManager_GetBundleResourceInfo_0100
+ * @tc.name: GetBundleResourceInfo with valid bundle name
+ * @tc.desc: Test GetBundleResourceInfo returns resource info for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetBundleResourceInfo_0100, Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    BundleResourceInfo info;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetBundleResourceInfo(BUNDLE_NAME, flags, info);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetBundleResourceInfo_0200
+ * @tc.name: GetBundleResourceInfo with empty bundle name
+ * @tc.desc: Test GetBundleResourceInfo returns false for empty bundle name
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetBundleResourceInfo_0200, Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    BundleResourceInfo info;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetBundleResourceInfo("", flags, info);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetBundleResourceInfo_0300
+ * @tc.name: GetBundleResourceInfo with non-existent bundle name
+ * @tc.desc: Test GetBundleResourceInfo returns false for non-existent bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetBundleResourceInfo_0300, Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    BundleResourceInfo info;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_WITH_LABEL);
+    bool ret = manager->GetBundleResourceInfo("com.test.nonexistent", flags, info);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetBundleResourceInfo_0400
+ * @tc.name: GetBundleResourceInfo with icon flag
+ * @tc.desc: Test GetBundleResourceInfo with GET_RESOURCE_INFO_WITH_ICON flag
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetBundleResourceInfo_0400, Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    BundleResourceInfo info;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_WITH_ICON) |
+        static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_WITH_DRAWABLE_DESCRIPTOR);
+    bool ret = manager->GetBundleResourceInfo(BUNDLE_NAME, flags, info);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetSingleLauncherAbilityResourceInfo_0100
+ * @tc.name: GetSingleLauncherAbilityResourceInfo with valid bundle name
+ * @tc.desc: Test GetSingleLauncherAbilityResourceInfo returns info for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetSingleLauncherAbilityResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<LauncherAbilityResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetSingleLauncherAbilityResourceInfo(BUNDLE_NAME, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetLauncherAbilityResourceInfo_0100
+ * @tc.name: GetLauncherAbilityResourceInfo with valid bundle name
+ * @tc.desc: Test GetLauncherAbilityResourceInfo returns info for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetLauncherAbilityResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<LauncherAbilityResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetLauncherAbilityResourceInfo(BUNDLE_NAME, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllBundleResourceInfo_0100
+ * @tc.name: GetAllBundleResourceInfo with GET_RESOURCE_INFO_ALL flag
+ * @tc.desc: Test GetAllBundleResourceInfo returns all bundle resource infos
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetAllBundleResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<BundleResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetAllBundleResourceInfo(flags, infos);
+    EXPECT_TRUE(ret);
+    EXPECT_FALSE(infos.empty());
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllLauncherAbilityResourceInfo_0100
+ * @tc.name: GetAllLauncherAbilityResourceInfo with GET_RESOURCE_INFO_ALL flag
+ * @tc.desc: Test GetAllLauncherAbilityResourceInfo returns all launcher ability infos
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetAllLauncherAbilityResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<LauncherAbilityResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetAllLauncherAbilityResourceInfo(flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllResourceName_0100
+ * @tc.name: GetAllResourceName after install
+ * @tc.desc: Test GetAllResourceName returns resource names after bundle install
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetAllResourceName_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<std::string> keyNames;
+    bool ret = manager->GetAllResourceName(keyNames);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteResourceInfo_0100
+ * @tc.name: DeleteResourceInfo with non-existent key
+ * @tc.desc: Test DeleteResourceInfo succeeds for non-existent key (DELETE no-op returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteResourceInfo("non_existent_key");
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteAllResourceInfo_0100
+ * @tc.name: DeleteAllResourceInfo with fresh manager
+ * @tc.desc: Test DeleteAllResourceInfo on a fresh manager instance
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteAllResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteAllResourceInfo();
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteNotExistResourceInfo_0100
+ * @tc.name: DeleteNotExistResourceInfo with fresh manager
+ * @tc.desc: Test DeleteNotExistResourceInfo on a fresh manager instance
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteNotExistResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteNotExistResourceInfo();
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetTargetBundleName_0100
+ * @tc.name: GetTargetBundleName with valid bundle name
+ * @tc.desc: Test GetTargetBundleName returns target name for valid bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetTargetBundleName_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::string targetName;
+    manager->GetTargetBundleName(BUNDLE_NAME, targetName);
+    EXPECT_FALSE(targetName.empty());
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetExtensionAbilityResourceInfo_0100
+ * @tc.name: GetExtensionAbilityResourceInfo with valid bundle and FORM type
+ * @tc.desc: Test GetExtensionAbilityResourceInfo for FORM extension type
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetExtensionAbilityResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<LauncherAbilityResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetExtensionAbilityResourceInfo(
+        BUNDLE_NAME, ExtensionAbilityType::FORM, flags, infos);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_IsLauncherAbility_0100
+ * @tc.name: IsLauncherAbility with matching ability info
+ * @tc.desc: Test IsLauncherAbility returns true when ability info matches
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_IsLauncherAbility_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    LauncherAbilityResourceInfo resourceInfo;
+    resourceInfo.bundleName = BUNDLE_NAME;
+    resourceInfo.moduleName = MODULE_NAME;
+    resourceInfo.abilityName = "MainAbility";
+    std::vector<AbilityInfo> abilityInfos;
+    AbilityInfo abilityInfo;
+    abilityInfo.bundleName = BUNDLE_NAME;
+    abilityInfo.moduleName = MODULE_NAME;
+    abilityInfo.name = "MainAbility";
+    abilityInfos.push_back(abilityInfo);
+    bool ret = manager->IsLauncherAbility(resourceInfo, abilityInfos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_FilterLauncherAbilityResourceInfoWithFlag_0100
+ * @tc.name: FilterLauncherAbilityResourceInfoWithFlag without main ability flag
+ * @tc.desc: Test FilterLauncherAbilityResourceInfoWithFlag returns true without main ability flag
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_FilterLauncherAbilityResourceInfoWithFlag_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<LauncherAbilityResourceInfo> infos;
+    LauncherAbilityResourceInfo info;
+    info.bundleName = BUNDLE_NAME;
+    info.moduleName = MODULE_NAME;
+    info.abilityName = "MainAbility";
+    infos.push_back(info);
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->FilterLauncherAbilityResourceInfoWithFlag(flags, BUNDLE_NAME, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetLauncherAbilityInfos_0100
+ * @tc.name: GetLauncherAbilityInfos with valid bundle name
+ * @tc.desc: Test GetLauncherAbilityInfos returns ability infos for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetLauncherAbilityInfos_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<AbilityInfo> abilityInfos;
+    bool ret = manager->GetLauncherAbilityInfos(BUNDLE_NAME, abilityInfos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteBundleResourceInfo_0100
+ * @tc.name: DeleteBundleResourceInfo with valid params
+ * @tc.desc: Test DeleteBundleResourceInfo for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteBundleResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteBundleResourceInfo(BUNDLE_NAME, USER_ID, false);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteBundleResourceInfo_0200
+ * @tc.name: DeleteBundleResourceInfo with non-existent bundle
+ * @tc.desc: Test DeleteBundleResourceInfo succeeds for non-existent bundle (DELETE no-op returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteBundleResourceInfo_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteBundleResourceInfo("com.test.nonexistent", USER_ID, false);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteBundleResourceInfo_0300
+ * @tc.name: DeleteBundleResourceInfo with isExistInOtherUser true
+ * @tc.desc: Test DeleteBundleResourceInfo when bundle exists in other user
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteBundleResourceInfo_0300,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteBundleResourceInfo(BUNDLE_NAME, USER_ID, true);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteUninstallBundleResource_0100
+ * @tc.name: DeleteUninstallBundleResource with valid params
+ * @tc.desc: Test DeleteUninstallBundleResource succeeds for non-existent resource (DELETE no-op returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteUninstallBundleResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteUninstallBundleResource(BUNDLE_NAME, USER_ID, 0);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteUninstallBundleResourceForUser_0100
+ * @tc.name: DeleteUninstallBundleResourceForUser with valid user id
+ * @tc.desc: Test DeleteUninstallBundleResourceForUser for a specific user
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteUninstallBundleResourceForUser_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteUninstallBundleResourceForUser(USER_ID);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetUninstallBundleResource_0100
+ * @tc.name: GetUninstallBundleResource with non-existent bundle
+ * @tc.desc: Test GetUninstallBundleResource returns false for non-existent resource
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetUninstallBundleResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    BundleResourceInfo info;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetUninstallBundleResource(BUNDLE_NAME, USER_ID, 0, flags, info);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllUninstallBundleResourceInfo_0100
+ * @tc.name: GetAllUninstallBundleResourceInfo with valid user id
+ * @tc.desc: Test GetAllUninstallBundleResourceInfo returns info for valid user
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetAllUninstallBundleResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<BundleResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetAllUninstallBundleResourceInfo(USER_ID, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllUninstallBundleResourceInfo_0200
+ * @tc.name: GetAllUninstallBundleResourceInfo with default user id
+ * @tc.desc: Test GetAllUninstallBundleResourceInfo with DEFAULT_USERID
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetAllUninstallBundleResourceInfo_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<BundleResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_WITH_LABEL);
+    bool ret = manager->GetAllUninstallBundleResourceInfo(Constants::DEFAULT_USERID, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0100
+ * @tc.name: NormalizeDualModeUninstallResourceInfos with dual-mode prefixed names
+ * @tc.desc: Test NormalizeDualModeUninstallResourceInfos normalizes clone names
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0100,
+    Function | SmallTest | Level0)
+{
+    std::vector<BundleResourceInfo> infos;
+    BundleResourceInfo info1;
+    info1.bundleName = DualModeHelper::GetDualModeBundleName(BUNDLE_NAME);
+    info1.appIndex = 0;
+    infos.push_back(info1);
+    BundleResourceInfo info2;
+    info2.bundleName = "com.other.bundle";
+    info2.appIndex = 0;
+    infos.push_back(info2);
+    BundleResourceManager::NormalizeDualModeUninstallResourceInfos(infos);
+    EXPECT_EQ(infos[0].bundleName, BUNDLE_NAME);
+    EXPECT_EQ(infos[0].appIndex, ServiceConstants::DUAL_MODE_CLONE_APP_INDEX);
+    EXPECT_EQ(infos[1].bundleName, "com.other.bundle");
+    EXPECT_EQ(infos[1].appIndex, 0);
+}
+
+/**
+ * @tc.number: BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0200
+ * @tc.name: NormalizeDualModeUninstallResourceInfos with non-dual-mode names only
+ * @tc.desc: Test NormalizeDualModeUninstallResourceInfos leaves non-dual-mode names unchanged
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0200,
+    Function | SmallTest | Level0)
+{
+    std::vector<BundleResourceInfo> infos;
+    BundleResourceInfo info1;
+    info1.bundleName = BUNDLE_NAME;
+    info1.appIndex = 0;
+    infos.push_back(info1);
+    BundleResourceManager::NormalizeDualModeUninstallResourceInfos(infos);
+    EXPECT_EQ(infos[0].bundleName, BUNDLE_NAME);
+    EXPECT_EQ(infos[0].appIndex, 0);
+}
+
+/**
+ * @tc.number: BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0300
+ * @tc.name: NormalizeDualModeUninstallResourceInfos with empty vector
+ * @tc.desc: Test NormalizeDualModeUninstallResourceInfos handles empty vector
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_NormalizeDualModeUninstallResourceInfos_0300,
+    Function | SmallTest | Level0)
+{
+    std::vector<BundleResourceInfo> infos;
+    BundleResourceManager::NormalizeDualModeUninstallResourceInfos(infos);
+    EXPECT_TRUE(infos.empty());
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetUserId_0100
+ * @tc.name: GetUserId returns valid user id
+ * @tc.desc: Test GetUserId returns a valid user id
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_GetUserId_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    int32_t userId = manager->GetUserId();
+    EXPECT_GE(userId, Constants::DEFAULT_USERID);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddResourceInfoByBundleNameWhenInstall_0100
+ * @tc.name: AddResourceInfoByBundleNameWhenInstall with valid bundle
+ * @tc.desc: Test AddResourceInfoByBundleNameWhenInstall for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddResourceInfoByBundleNameWhenInstall_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddResourceInfoByBundleNameWhenInstall(BUNDLE_NAME, USER_ID);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddResourceInfoByBundleNameWhenInstall_0200
+ * @tc.name: AddResourceInfoByBundleNameWhenInstall with non-existent bundle
+ * @tc.desc: Test AddResourceInfoByBundleNameWhenInstall returns false for non-existent bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddResourceInfoByBundleNameWhenInstall_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddResourceInfoByBundleNameWhenInstall("com.test.nonexistent", USER_ID);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddResourceInfoByBundleNameWhenUpdate_0100
+ * @tc.name: AddResourceInfoByBundleNameWhenUpdate with valid bundle
+ * @tc.desc: Test AddResourceInfoByBundleNameWhenUpdate for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddResourceInfoByBundleNameWhenUpdate_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddResourceInfoByBundleNameWhenUpdate(BUNDLE_NAME, USER_ID);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddResourceInfoByBundleNameWhenUpdate_0200
+ * @tc.name: AddResourceInfoByBundleNameWhenUpdate with non-existent bundle
+ * @tc.desc: Test AddResourceInfoByBundleNameWhenUpdate returns false for non-existent bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddResourceInfoByBundleNameWhenUpdate_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddResourceInfoByBundleNameWhenUpdate("com.test.nonexistent", USER_ID);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteDynamicIconResource_0100
+ * @tc.name: DeleteDynamicIconResource with valid params
+ * @tc.desc: Test DeleteDynamicIconResource succeeds with specific user id (DELETE no-op returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteDynamicIconResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteDynamicIconResource(BUNDLE_NAME, USER_ID, 0);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteDynamicIconResource_0200
+ * @tc.name: DeleteDynamicIconResource with UNSPECIFIED_USERID
+ * @tc.desc: Test DeleteDynamicIconResource succeeds with UNSPECIFIED_USERID (DELETE no-op returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteDynamicIconResource_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->DeleteDynamicIconResource(
+        BUNDLE_NAME, Constants::UNSPECIFIED_USERID, 0, IconResourceType::DYNAMIC_ICON);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddDynamicIconResource_0100
+ * @tc.name: AddDynamicIconResource with valid params
+ * @tc.desc: Test AddDynamicIconResource succeeds with specific user id (INSERT returns true)
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddDynamicIconResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    ResourceInfo resourceInfo;
+    resourceInfo.bundleName_ = BUNDLE_NAME;
+    resourceInfo.iconId_ = APP_ICON_ID;
+    bool ret = manager->AddDynamicIconResource(
+        BUNDLE_NAME, USER_ID, 0, resourceInfo, IconResourceType::DYNAMIC_ICON);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddDynamicIconResource_0200
+ * @tc.name: AddDynamicIconResource with UNSPECIFIED_USERID
+ * @tc.desc: Test AddDynamicIconResource with UNSPECIFIED_USERID falls back to dataMgr
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddDynamicIconResource_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    ResourceInfo resourceInfo;
+    resourceInfo.bundleName_ = BUNDLE_NAME;
+    resourceInfo.iconId_ = APP_ICON_ID;
+    bool ret = manager->AddDynamicIconResource(
+        BUNDLE_NAME, Constants::UNSPECIFIED_USERID, 0, resourceInfo, IconResourceType::DYNAMIC_ICON);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteBundleResourceInfoWithInfo_0100
+ * @tc.name: DeleteBundleResourceInfo with InnerBundleInfo
+ * @tc.desc: Test DeleteBundleResourceInfo overload with InnerBundleInfo parameter
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteBundleResourceInfoWithInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    InnerBundleInfo info;
+    bool found = dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, info);
+    ASSERT_TRUE(found);
+    bool ret = manager->DeleteBundleResourceInfo(info, USER_ID, false);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_DeleteBundleResourceInfoWithInfo_0200
+ * @tc.name: DeleteBundleResourceInfo with InnerBundleInfo and isExistInOtherUser
+ * @tc.desc: Test DeleteBundleResourceInfo with isExistInOtherUser=true
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_DeleteBundleResourceInfoWithInfo_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    InnerBundleInfo info;
+    bool found = dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, info);
+    ASSERT_TRUE(found);
+    bool ret = manager->DeleteBundleResourceInfo(info, USER_ID, true);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_SetIsOnlineThemeWhenBoot_0100
+ * @tc.name: SetIsOnlineThemeWhenBoot completes without crash
+ * @tc.desc: Test SetIsOnlineThemeWhenBoot runs safely
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_SetIsOnlineThemeWhenBoot_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    manager->SetIsOnlineThemeWhenBoot();
+    EXPECT_TRUE(true);
+}
+
+/**
+ * @tc.number: BundleResourceManager_RefreshPreCompressBundleResource_0100
+ * @tc.name: RefreshPreCompressBundleResource completes without crash
+ * @tc.desc: Test RefreshPreCompressBundleResource runs safely
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_RefreshPreCompressBundleResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    manager->RefreshPreCompressBundleResource();
+    EXPECT_TRUE(true);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllUninstallPreCompressBundleResourceInfo_0100
+ * @tc.name: GetAllUninstallPreCompressBundleResourceInfo with valid user
+ * @tc.desc: Test GetAllUninstallPreCompressBundleResourceInfo returns true for valid user
+ */
+HWTEST_F(BmsBundleResourceManagerTest,
+    BundleResourceManager_GetAllUninstallPreCompressBundleResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<BundleResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_ALL);
+    bool ret = manager->GetAllUninstallPreCompressBundleResourceInfo(USER_ID, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_GetAllUninstallPreCompressBundleResourceInfo_0200
+ * @tc.name: GetAllUninstallPreCompressBundleResourceInfo with default user
+ * @tc.desc: Test GetAllUninstallPreCompressBundleResourceInfo with DEFAULT_USERID
+ */
+HWTEST_F(BmsBundleResourceManagerTest,
+    BundleResourceManager_GetAllUninstallPreCompressBundleResourceInfo_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::vector<BundleResourceInfo> infos;
+    uint32_t flags = static_cast<uint32_t>(ResourceFlag::GET_RESOURCE_INFO_WITH_LABEL);
+    bool ret = manager->GetAllUninstallPreCompressBundleResourceInfo(Constants::DEFAULT_USERID, flags, infos);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_ProcessThemeAndDynamicIconWhenOta_0100
+ * @tc.name: ProcessThemeAndDynamicIconWhenOta with empty set
+ * @tc.desc: Test ProcessThemeAndDynamicIconWhenOta with empty update bundle names
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_ProcessThemeAndDynamicIconWhenOta_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    std::set<std::string> updateBundleNames;
+    bool ret = manager->ProcessThemeAndDynamicIconWhenOta(updateBundleNames);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddUninstallBundleResource_0100
+ * @tc.name: AddUninstallBundleResource with non-existent bundle
+ * @tc.desc: Test AddUninstallBundleResource returns false for non-existent bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddUninstallBundleResource_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddUninstallBundleResource("com.test.nonexistent", USER_ID, 0);
+    EXPECT_FALSE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddUninstallBundleResource_0200
+ * @tc.name: AddUninstallBundleResource with valid bundle
+ * @tc.desc: Test AddUninstallBundleResource for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddUninstallBundleResource_0200,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddUninstallBundleResource(BUNDLE_NAME, USER_ID, 0);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddUninstallBundleResource_0300
+ * @tc.name: AddUninstallBundleResource with InnerBundleInfo
+ * @tc.desc: Test AddUninstallBundleResource overload with InnerBundleInfo
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_AddUninstallBundleResource_0300,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    auto dataMgr = GetBundleDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    InnerBundleInfo info;
+    bool found = dataMgr->FetchInnerBundleInfo(BUNDLE_NAME, info);
+    ASSERT_TRUE(found);
+    bool ret = manager->AddUninstallBundleResource(info, USER_ID, 0);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_UpdateAlternateResourceInfo_0100
+ * @tc.name: UpdateAlternateResourceInfo with valid bundle
+ * @tc.desc: Test UpdateAlternateResourceInfo for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest, BundleResourceManager_UpdateAlternateResourceInfo_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->UpdateAlternateResourceInfo(BUNDLE_NAME);
+    EXPECT_TRUE(ret);
+}
+
+/**
+ * @tc.number: BundleResourceManager_AddResourceInfoByBundleNameWhenCreateUser_0100
+ * @tc.name: AddResourceInfoByBundleNameWhenCreateUser with valid bundle
+ * @tc.desc: Test AddResourceInfoByBundleNameWhenCreateUser for installed bundle
+ */
+HWTEST_F(BmsBundleResourceManagerTest,
+    BundleResourceManager_AddResourceInfoByBundleNameWhenCreateUser_0100,
+    Function | SmallTest | Level0)
+{
+    auto manager = DelayedSingleton<BundleResourceManager>::GetInstance();
+    ASSERT_NE(manager, nullptr);
+    bool ret = manager->AddResourceInfoByBundleNameWhenCreateUser(BUNDLE_NAME, USER_ID);
+    EXPECT_TRUE(ret);
+}
+
 }
 
 // Timestamp storage uses its own table in bundleResource.db; these users are reserved for this fixture.

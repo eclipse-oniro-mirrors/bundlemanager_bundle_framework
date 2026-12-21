@@ -56,12 +56,25 @@ ohos_unittest("BmsBundleResourceManagerTest") {
   sources += [ "bms_bundle_resource_manager_test.cpp" ]
 
   sources += [
-    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_manager.cpp",
-    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_rdb.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_configuration.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_drawable.cpp",
     "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_icon_rdb.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_image_info.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_manager.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_parser.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_process.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_rdb.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_theme_process.cpp",
     "${services_path}/bundlemgr/src/bundle_resource/pre_compress_bundle_resource_rdb.cpp",
     "${services_path}/bundlemgr/src/bundle_resource/pre_compress_theme_resource_rdb.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/resource_info.cpp",
     "${services_path}/bundlemgr/src/bundle_resource/uninstall_bundle_resource_rdb.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_callback.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_event_subscriber.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_host_impl.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_observer.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_param.cpp",
+    "${services_path}/bundlemgr/src/bundle_resource/bundle_resource_register.cpp",
   ]
 
   configs = [ "${services_path}/bundlemgr/test:bundlemgr_test_config" ]
@@ -204,6 +217,21 @@ ohos_unittest("BmsBundleResourceManagerTest") {
       "device_info_manager:distributed_device_profile_sdk",
     ]
     defines += [ "BMS_DEVICE_INFO_MANAGER_ENABLE" ]
+  }
+  if (global_i18n_enable) {
+    defines += [ "GLOBAL_I18_ENABLE" ]
+    external_deps += [ "i18n:intl_util" ]
+  }
+  if (bundle_framework_bundle_resource) {
+    defines += [ "BUNDLE_FRAMEWORK_BUNDLE_RESOURCE" ]
+    external_deps += [ "ability_base:configuration" ]
+    if (bundle_framework_graphics) {
+      defines += [ "BUNDLE_FRAMEWORK_GRAPHICS" ]
+      external_deps += [
+        "ace_engine:drawable_descriptor",
+        "image_framework:image_native",
+      ]
+    }
   }
 }
 
