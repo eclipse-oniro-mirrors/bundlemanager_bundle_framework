@@ -84,7 +84,8 @@ constexpr const char* BUNDLE_PERMISSIONS =
     "ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED";
 constexpr const char* BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS =
     "ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED or "
-    "((ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED) and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
+    "((ohos.permission.GET_BUNDLE_INFO or ohos.permission.GET_BUNDLE_INFO_PRIVILEGED) "
+    "and ohos.permission.INTERACT_ACROSS_LOCAL_ACCOUNTS)";
 constexpr const char* GET_BUNDLE_INFO = "GetBundleInfo";
 constexpr const char* GET_APPLICATION_INFO = "GetApplicationInfo";
 constexpr const char* FLAGS = "flags";

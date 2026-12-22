@@ -1614,7 +1614,8 @@ void InstallPreexistingAppComplete(napi_env env, napi_status status, void *data)
         NAPI_CALL_RETURN_VOID(env, napi_get_null(env, &result[FIRST_PARAM]));
     } else {
         result[FIRST_PARAM] = BusinessError::CreateInstallError(env, asyncCallbackInfo->err,
-            innerCode, INSTALL_PREEXISTING_APP, Constants::PERMISSION_INSTALL_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
+            innerCode, INSTALL_PREEXISTING_APP,
+            Constants::PERMISSION_INSTALL_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS, false);
     }
     CommonFunc::NapiReturnDeferred<InstallPreexistingAppCallbackInfo>(env, asyncCallbackInfo, result, ARGS_SIZE_ONE);
 }

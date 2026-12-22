@@ -53,7 +53,7 @@ static void AniAddDesktopShortcutInfo(ani_env* env, ani_object info, ani_int ani
         APP_LOGE("AddDesktopShortcutInfo failed ret:%{public}d,userId:%{public}d", ret, aniUserId);
         BusinessErrorAni::ThrowCommonError(
             env, CommonFunc::ConvertErrCode(ret), ADD_DESKTOP_SHORTCUT_INFO,
-            Constants::PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
+            PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 
@@ -124,7 +124,7 @@ static ani_ref AniGetAllDesktopShortcutInfo(ani_env* env, ani_int aniUserId)
         BusinessErrorAni::ThrowCommonError(
             env, CommonFunc::ConvertErrCode(ret),
             GET_ALL_DESKTOP_SHORTCUT_INFO,
-            Constants::PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
+            PERMISSION_MANAGER_SHORTCUT_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     ani_ref shortcutInfosRef = CommonFunAni::ConvertAniArray(env, shortcutInfos, CommonFunAni::ConvertShortcutInfo);

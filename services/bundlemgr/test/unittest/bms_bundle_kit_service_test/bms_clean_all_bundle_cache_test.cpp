@@ -888,6 +888,7 @@ HWTEST_F(BmsCleanAllBundleCacheTest, CleanBundleCacheFilesAutomatic_0100, Functi
 {
     auto hostImpl = std::make_unique<BundleMgrHostImpl>();
     uint64_t cacheSize = 0;
+
     auto result = hostImpl->CleanBundleCacheFilesAutomatic(cacheSize);
     EXPECT_EQ(result, ERR_BUNDLE_MANAGER_INVALID_PARAMETER);
 }
