@@ -48,8 +48,12 @@ void *FdOpenFileFunc(void *opaque, const char *filename, int mode)
 
     if (mode_fopen != nullptr) {
         int fd = dup(*static_cast<int *>(opaque));
-        if (fd != -1)
+        if (fd != -1) {
             file = fdopen(fd, mode_fopen);
+            if (file == nullptr) {
+                close(fd);
+            }
+        }
     }
 
     return file;
