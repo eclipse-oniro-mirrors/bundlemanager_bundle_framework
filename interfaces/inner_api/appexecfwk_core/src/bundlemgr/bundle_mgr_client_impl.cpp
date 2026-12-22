@@ -774,10 +774,40 @@ ErrCode BundleMgrClientImpl::GetExtensionSandboxDataDir(const std::string &exten
     return bundleMgr_->GetExtensionSandboxDataDir(extensionName, dir);
 }
 
+bool BundleMgrClientImpl::HasDeadProxy() const
+{
+    if ((bundleMgr_ != nullptr) && (bundleMgr_->AsObject() != nullptr) &&
+        (bundleMgr_->AsObject()->IsObjectDead())) {
+        return true;
+    }
+    return (bundleInstaller_ != nullptr) && (bundleInstaller_->AsObject() != nullptr) &&
+        (bundleInstaller_->AsObject()->IsObjectDead());
+}
+
+void BundleMgrClientImpl::ResetProxy()
+{
+    // Same reset state as OnDeath() (minus the plugin callback cleanup, see the header
+    // comment for the lock-order constraint); the stale deathRecipient_ is overwritten
+    // by RegisterDeathRecipient() when the enclosing Connect() reconnects.
+    APP_LOGW_NOFUNC("bms proxy is dead, reset for reconnect, errCode:%{public}d",
+        ERR_APPEXECFWK_SERVICE_NOT_CONNECTED);
+    proxyGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    bundleMgr_ = nullptr;
+    bundleInstaller_ = nullptr;
+}
+
 ErrCode BundleMgrClientImpl::Connect()
 {
     APP_LOGD("connect begin");
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    // Death notifications can be lost (the service died before AddDeathRecipient took
+    // effect, or the obituary was dropped): a proxy the IPC layer has already marked
+    // dead must be discarded here, otherwise bundleMgr_ stays stale forever and every
+    // later call fails without any recovery. OnDeath() covers the normal notification
+    // path; this liveness check covers the lost-notification corner case.
+    if (HasDeadProxy()) {
+        ResetProxy();
+    }
     if (bundleMgr_ == nullptr) {
         sptr<ISystemAbilityManager> systemAbilityManager =
             SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
@@ -804,6 +834,11 @@ ErrCode BundleMgrClientImpl::ConnectInstaller()
 {
     APP_LOGD("ConnectInstaller begin");
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    // Same lost-notification guard as Connect(): a dead installer proxy also means the
+    // whole foundation process is gone, so both cached proxies are reset together.
+    if (HasDeadProxy()) {
+        ResetProxy();
+    }
     if (bundleMgr_ == nullptr) {
         sptr<ISystemAbilityManager> systemAbilityManager =
             SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
@@ -841,6 +876,7 @@ void BundleMgrClientImpl::OnDeath()
     pluginEventCallbackList_.clear();
     pluginEventCallback_ = nullptr;
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    proxyGeneration_.fetch_add(1, std::memory_order_acq_rel);
     bundleMgr_ = nullptr;
     bundleInstaller_ = nullptr;
 }
@@ -885,11 +921,44 @@ ErrCode BundleMgrClientImpl::RegisterPluginEventCallback(const sptr<IBundleEvent
         }
         auto ret = bundleMgr_->RegisterPluginEventCallback(pluginEventCallback_);
         if (ret == ERR_OK) {
+            registeredGeneration_ = proxyGeneration_.load(std::memory_order_acquire);
             pluginEventCallbackList_.push_back(pluginEventCallback);
         } else {
             APP_LOGE_NOFUNC("RegisterPluginEventCallback failed %{public}d", ret);
         }
         return ret;
+    }
+    // The service can die without a death notification and come back through the
+    // Connect() liveness check: in that case pluginEventCallback_ still looks healthy
+    // locally, but the restarted service never received it, so events stop arriving.
+    // Two marks expose that stale state: the generation counter advances once
+    // ResetProxy()/OnDeath() discarded the cached proxies, and the liveness probe
+    // below catches a dead-but-not-yet-reset proxy (the service died quietly and no
+    // other client call has triggered a reset since). Either way, re-register before
+    // accepting the new callback, otherwise this call succeeds while nothing is ever
+    // delivered.
+    bool proxyStale = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(mutex_);
+        proxyStale = HasDeadProxy();
+    }
+    if (proxyStale || registeredGeneration_ != proxyGeneration_.load(std::memory_order_acquire)) {
+        ErrCode result = Connect();
+        if (result != ERR_OK) {
+            APP_LOGE_NOFUNC("connect fail %{public}d", result);
+            return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+        }
+        std::shared_lock<std::shared_mutex> lock(mutex_);
+        if (bundleMgr_ == nullptr) {
+            APP_LOGE_NOFUNC("bundleMgr_ nullptr");
+            return ERR_APPEXECFWK_NULL_PTR;
+        }
+        auto ret = bundleMgr_->RegisterPluginEventCallback(pluginEventCallback_);
+        if (ret != ERR_OK) {
+            APP_LOGE_NOFUNC("re-register plugin event callback failed %{public}d", ret);
+            return ret;
+        }
+        registeredGeneration_ = proxyGeneration_.load(std::memory_order_acquire);
     }
     pluginEventCallbackList_.push_back(pluginEventCallback);
     return ERR_OK;

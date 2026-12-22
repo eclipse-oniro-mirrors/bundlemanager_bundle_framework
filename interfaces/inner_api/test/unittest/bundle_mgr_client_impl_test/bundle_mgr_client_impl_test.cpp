@@ -29,6 +29,7 @@
 #include "app_log_wrapper.h"
 #include "app_log_tag_wrapper.h"
 #include "bundle_constants.h"
+#include "bundle_installer_proxy.h"
 #include "bundle_mgr_interface.h"
 #include "bundle_mgr_proxy.h"
 #include "bundle_mgr_service.h"
@@ -585,7 +586,9 @@ HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_1000, Function | S
 
 namespace {
 // Controllable IRemoteObject double for driving RegisterDeathRecipient branches:
-// isProxy selects the IsProxyObject short-circuit, addDeathResult drives AddDeathRecipient.
+// isProxy selects the IsProxyObject short-circuit, addDeathResult drives AddDeathRecipient,
+// isDead drives IsObjectDead (the IPC-layer dead flag set by a failed ERR_DEAD_OBJECT
+// request or a delivered obituary).
 class MockDeathRemoteObject : public IRemoteObject {
 public:
     MockDeathRemoteObject(bool isProxy, bool addDeathResult)
@@ -598,13 +601,16 @@ public:
     sptr<IRemoteBroker> AsInterface() override { return nullptr; }
     int32_t GetObjectRefCount() override { return 0; }
     bool IsProxyObject() const override { return isProxy_; }
+    bool IsObjectDead() const override { return isDead_; }
     bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override { return addDeathResult_; }
     bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override { return true; }
     int Dump(int fd, const std::vector<std::u16string> &args) override { return 0; }
+    void SetDead(bool isDead) { isDead_ = isDead; }
 
 private:
     bool isProxy_;
     bool addDeathResult_;
+    bool isDead_ = false;
 };
 } // namespace
 
@@ -913,5 +919,204 @@ HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0500, Function | Sma
         EXPECT_EQ(profile, content) << name;
     }
 }
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2300
+ * @tc.name: test HasDeadProxy and ResetProxy
+ * @tc.desc: the IPC-layer dead flag on either cached proxy must be detected (a dead
+ *           installer proxy implies the whole foundation process is gone), and the
+ *           reset must clear both cached proxies.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2300, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    sptr<IRemoteObject> healthyRemote = new MockDeathRemoteObject(true, true);
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    EXPECT_FALSE(impl->HasDeadProxy());
+
+    auto *rawDead = new MockDeathRemoteObject(true, true);
+    rawDead->SetDead(true);
+    sptr<IRemoteObject> deadRemote = rawDead;
+    impl->bundleMgr_ = new BundleMgrProxy(deadRemote);
+    EXPECT_TRUE(impl->HasDeadProxy());
+    impl->ResetProxy();
+    EXPECT_EQ(impl->bundleMgr_, nullptr);
+    EXPECT_EQ(impl->bundleInstaller_, nullptr);
+    EXPECT_FALSE(impl->HasDeadProxy());
+
+    // a dead installer proxy alone must also be detected
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    impl->bundleInstaller_ = new BundleInstallerProxy(deadRemote);
+    EXPECT_TRUE(impl->HasDeadProxy());
+    impl->ResetProxy();
+    EXPECT_EQ(impl->bundleMgr_, nullptr);
+    EXPECT_EQ(impl->bundleInstaller_, nullptr);
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2400
+ * @tc.name: test Connect keeps a healthy cached proxy untouched
+ * @tc.desc: with a live proxy cached, Connect must take the fast path (no reset, no
+ *           samgr round trip), preserving the existing proxy object identity.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2400, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    sptr<IRemoteObject> healthyRemote = new MockDeathRemoteObject(true, true);
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    auto ret = impl->Connect();
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_NE(impl->bundleMgr_, nullptr);
+    EXPECT_TRUE(impl->bundleMgr_->AsObject() == healthyRemote);
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2500
+ * @tc.name: test Connect discards a proxy the IPC layer marked dead
+ * @tc.desc: simulate a lost death notification: the cached proxy carries the dead flag
+ *           set by a failed request; Connect must drop the stale object and either
+ *           reconnect to a fresh proxy or fail cleanly, never keep the dead object.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2500, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    auto *rawDead = new MockDeathRemoteObject(true, true);
+    rawDead->SetDead(true);
+    sptr<IRemoteObject> deadRemote = rawDead;
+    impl->bundleMgr_ = new BundleMgrProxy(deadRemote);
+    auto ret = impl->Connect();
+    // samgr availability differs between host and device targets: acquiring a fresh
+    // proxy (ERR_OK) and failing cleanly (NOT_CONNECTED) are both valid recovery ends;
+    // keeping the dead object cached is the only failure mode.
+    EXPECT_TRUE((ret == ERR_OK) || (ret == ERR_APPEXECFWK_SERVICE_NOT_CONNECTED));
+    EXPECT_TRUE((impl->bundleMgr_ == nullptr) || (impl->bundleMgr_->AsObject() != deadRemote));
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2600
+ * @tc.name: test ConnectInstaller keeps healthy cached proxies untouched
+ * @tc.desc: with live proxies cached, ConnectInstaller must take the fast path (no
+ *           reset, no samgr round trip, no installer re-acquisition).
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2600, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    sptr<IRemoteObject> healthyRemote = new MockDeathRemoteObject(true, true);
+    sptr<IRemoteObject> healthyInstallerRemote = new MockDeathRemoteObject(true, true);
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    impl->bundleInstaller_ = new BundleInstallerProxy(healthyInstallerRemote);
+    auto ret = impl->ConnectInstaller();
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(impl->bundleMgr_->AsObject() == healthyRemote);
+    EXPECT_TRUE(impl->bundleInstaller_->AsObject() == healthyInstallerRemote);
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2700
+ * @tc.name: test ConnectInstaller resets when the cached installer proxy is dead
+ * @tc.desc: a dead installer proxy (foundation died, notification lost, dead flag set
+ *           only on the installer) must reset both cached proxies; the dead object
+ *           must never survive the call.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2700, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    sptr<IRemoteObject> healthyRemote = new MockDeathRemoteObject(true, true);
+    auto *rawDead = new MockDeathRemoteObject(true, true);
+    rawDead->SetDead(true);
+    sptr<IRemoteObject> deadInstallerRemote = rawDead;
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    impl->bundleInstaller_ = new BundleInstallerProxy(deadInstallerRemote);
+    auto ret = impl->ConnectInstaller();
+    // same dual-outcome contract as Test_2500: fresh proxies or clean failure
+    EXPECT_TRUE((ret == ERR_OK) || (ret == ERR_APPEXECFWK_SERVICE_NOT_CONNECTED));
+    EXPECT_TRUE((impl->bundleMgr_ == nullptr) || (impl->bundleMgr_->AsObject() != healthyRemote));
+    EXPECT_TRUE((impl->bundleInstaller_ == nullptr) || (impl->bundleInstaller_->AsObject() != deadInstallerRemote));
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2800
+ * @tc.name: test RegisterPluginEventCallback heals a stale server registration
+ * @tc.desc: when the service died without a notification and was reconnected via
+ *           the Connect() liveness check, the server-side registration is gone while
+ *           pluginEventCallback_ still looks healthy locally; the generation
+ *           mismatch must trigger re-registration before the new callback is
+ *           accepted, and a register within the healed generation stays on the
+ *           fast path.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2800, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    // simulate a reset that bypassed OnDeath(): the proxies were reconnected (here a
+    // fresh healthy proxy is already cached) and the generation moved from 0 to 1,
+    // while pluginEventCallback_ survived with its stale registeredGeneration_.
+    sptr<IRemoteObject> healthyRemote = new MockDeathRemoteObject(true, true);
+    impl->bundleMgr_ = new BundleMgrProxy(healthyRemote);
+    impl->pluginEventCallback_ = new PluginEventCallback(impl);
+    impl->proxyGeneration_.store(1);
+    impl->registeredGeneration_ = 0;
+
+    sptr<IBundleEventCallback> userCallback = new MockEventCallback();
+    auto ret = impl->RegisterPluginEventCallback(userCallback);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(impl->registeredGeneration_, 1u);
+    EXPECT_EQ(impl->pluginEventCallbackList_.size(), static_cast<size_t>(1));
+
+    // within the healed generation the fast path applies: local push only
+    sptr<IBundleEventCallback> userCallback2 = new MockEventCallback();
+    ret = impl->RegisterPluginEventCallback(userCallback2);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(impl->pluginEventCallbackList_.size(), static_cast<size_t>(2));
+}
+
+/**
+ * @tc.number: Bundle_Mgr_Client_Impl_Test_2900
+ * @tc.name: test RegisterPluginEventCallback heals a quiet service death
+ * @tc.desc: when the service died and no other client call triggered a reset in
+ *           between, the generations still match while the cached proxy is already
+ *           dead and the server-side registration is gone; the fast-path liveness
+ *           probe must detect the dead proxy, re-register through the healed
+ *           connection (generation advances) or fail cleanly instead of silently
+ *           accepting the callback.
+ */
+HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2900, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> impl = std::make_shared<BundleMgrClientImpl>();
+
+    // quiet death: cached proxy carries the dead flag, but no reset has run yet
+    // (generations match), so only the liveness probe can expose the stale state
+    auto *rawDead = new MockDeathRemoteObject(true, true);
+    rawDead->SetDead(true);
+    sptr<IRemoteObject> deadRemote = rawDead;
+    impl->bundleMgr_ = new BundleMgrProxy(deadRemote);
+    impl->pluginEventCallback_ = new PluginEventCallback(impl);
+    impl->proxyGeneration_.store(0);
+    impl->registeredGeneration_ = 0;
+
+    sptr<IBundleEventCallback> userCallback = new MockEventCallback();
+    auto ret = impl->RegisterPluginEventCallback(userCallback);
+    // The contract under test is the state machine, not an environment-specific error
+    // code: either the registration fully heals (generation advances through the
+    // reset+re-register roundtrip and the callback is accepted) or it fails cleanly
+    // (nothing accepted, no generation advance). On a real device the healed
+    // connection reaches the live foundation service, which may reject the native
+    // test caller for uid reasons (e.g. ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+    // asserting a fixed error-code set would be asserting the environment instead of
+    // the behavior. The registeredGeneration_ check also fails on the original bug:
+    // a silent accept returns ERR_OK with the generation still stale.
+    if (ret == ERR_OK) {
+        EXPECT_EQ(impl->registeredGeneration_, 1u);
+        EXPECT_EQ(impl->pluginEventCallbackList_.size(), static_cast<size_t>(1));
+    } else {
+        EXPECT_EQ(impl->registeredGeneration_, 0u);
+        EXPECT_EQ(impl->pluginEventCallbackList_.size(), static_cast<size_t>(0));
+    }
+}
+
 } // AppExecFwk
 } // OHOS

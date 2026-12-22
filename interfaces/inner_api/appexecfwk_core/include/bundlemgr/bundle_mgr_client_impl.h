@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_APPEXECFWK_INTERFACES_INNERKITS_APPEXECFWK_CORE_INCLUDE_BUNDLEMGR_BUNDLE_MGR_CLIENT_IMPL_H
 #define FOUNDATION_APPEXECFWK_INTERFACES_INNERKITS_APPEXECFWK_CORE_INCLUDE_BUNDLEMGR_BUNDLE_MGR_CLIENT_IMPL_H
 
+#include <atomic>
 #include <shared_mutex>
 #include <vector>
 
@@ -90,6 +91,17 @@ private:
     // Create deathRecipient_ and register it on bundleMgr_; returns an error when bundleMgr_
     // is null, allocation fails, or registration fails (resetting bundleMgr_/deathRecipient_).
     ErrCode RegisterDeathRecipient();
+    // Check whether the IPC layer has marked either cached proxy dead: a failed request
+    // (ERR_DEAD_OBJECT) or a delivered obituary sets the flag, so it stays reliable even
+    // when the death notification itself is lost. The caller must hold mutex_.
+    bool HasDeadProxy() const;
+    // Reset the cached proxies so the enclosing Connect()/ConnectInstaller() re-acquires
+    // fresh ones from samgr within the same call. The caller must hold mutex_ uniquely.
+    // Plugin event callbacks are left to OnDeath() (the normal death-notification path):
+    // clearing them requires taking pluginCallbackMutex_ before mutex_ (lock order),
+    // which is not possible here because Register/UnregisterPluginEventCallback call
+    // Connect() while already holding pluginCallbackMutex_.
+    void ResetProxy();
     void OnDeath();
     bool ConvertResourcePath(const std::string &bundleName, std::string &resPath, bool isCompressed) const;
     bool GetResProfileByMetadata(const std::vector<Metadata> &metadata, const std::string &metadataName,
@@ -112,6 +124,16 @@ private:
     std::mutex pluginCallbackMutex_;
     sptr<PluginEventCallback> pluginEventCallback_ = nullptr;
     std::vector<sptr<IBundleEventCallback>> pluginEventCallbackList_;
+    // Monotonic counter bumped by ResetProxy()/OnDeath() (both under mutex_): it marks
+    // "the cached proxies were discarded", so the service no longer holds anything the
+    // client registered through them. Atomic because it is read while holding only
+    // pluginCallbackMutex_ (taking mutex_ there would invert the OnDeath lock order).
+    std::atomic<uint32_t> proxyGeneration_ {0};
+    // Generation in which pluginEventCallback_ was last accepted by the service;
+    // guarded by pluginCallbackMutex_. A mismatch with proxyGeneration_ means the
+    // service never saw the current callback and must be re-registered, otherwise
+    // RegisterPluginEventCallback succeeds locally while no event is ever delivered.
+    uint32_t registeredGeneration_ = 0;
 };
 
 class PluginEventCallback : public BundleEventCallbackHost {
