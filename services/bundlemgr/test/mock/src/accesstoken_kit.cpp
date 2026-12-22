@@ -59,6 +59,12 @@ int32_t g_resetRecoveryStatusRet = 0;
 int32_t g_resetRecoveryStatusCallCount = 0;
 int32_t g_updateHapTokenCallCount = 0;
 int32_t g_updateHapTokenRet = 0;
+// Recording knobs for UpdatePreAuthorizationList (the SPM ON OTA pre-auth
+// batch refresh): the last call's list snapshot and the call count let tests
+// pin the batch content and the 2048-bundle chunking contract.
+int32_t g_spmUpdatePreAuthorizationListRet = 0;
+int32_t g_spmUpdatePreAuthorizationListCallCount = 0;
+std::vector<BundlePreAuthorization> g_spmUpdatePreAuthorizationListLastList;
 // ---- SPM ON-mode control variables: default values keep the symbol-only stub
 // behavior for the OFF-mode targets; the ON-mode target
 // (unittest/bms_spm_manager_on_test) drives the SPM branches through them. ----
@@ -153,6 +159,17 @@ int32_t g_spmFinishInstallLastModulePathCount = 0;
 // TryRecoverAlreadyExistError) and the module-uninstall re-sign flow.
 int32_t g_spmMigrateInstalledBundlesRet = 0;
 bool g_spmMigratePopulateResults = false;
+// Injectable handshake gap for CheckMigratedUidSet: when non-empty the mock
+// reports exactly these uids as unreceived (drives the partial-failure
+// fallback marking tests where only the uninstall-retained identity is
+// missing).
+std::set<int32_t> g_spmCheckMigratedUidSetUnreceived;
+// Optional per-call errcode sequence for MigrateInstalledBundles: when
+// non-empty each call pops the front entry as the errcode populated into
+// every per-bundle result (still gated by g_spmMigratePopulateResults); when
+// exhausted or empty the scalar g_spmMigrateInstalledBundlesRet applies.
+// Lets a suite play "first migration succeeds, retry fails" through one knob.
+std::vector<int32_t> g_spmMigrateErrcodeSeq;
 int32_t g_spmFinishMigrationRet = 0;
 int32_t g_spmIsMigrationDoneRet = 0;
 bool g_spmIsMigrationDoneValue = false;
@@ -207,6 +224,8 @@ void ResetSpmKitMockValuesForTest()
     g_spmFinishInstallLastModulePathCount = 0;
     g_spmMigrateInstalledBundlesRet = 0;
     g_spmMigratePopulateResults = false;
+    g_spmCheckMigratedUidSetUnreceived.clear();
+    g_spmMigrateErrcodeSeq.clear();
     g_spmFinishMigrationRet = 0;
     g_spmIsMigrationDoneRet = 0;
     g_spmIsMigrationDoneValue = false;
@@ -217,6 +236,9 @@ void ResetSpmKitMockValuesForTest()
     g_lastDeleteIdentityBundleName.clear();
     g_lastDeleteIdentityType = 0;
     g_spmGetHapTokenIDRet = 0;
+    g_spmUpdatePreAuthorizationListRet = 0;
+    g_spmUpdatePreAuthorizationListCallCount = 0;
+    g_spmUpdatePreAuthorizationListLastList.clear();
 }
 
 void SetAccessTokenIDForTest(unsigned int value)
@@ -616,6 +638,14 @@ int32_t AccessTokenKit::UpdateHapToken(AccessTokenIDEx& tokenIdEx, const UpdateH
     return 0;
 }
 
+int32_t AccessTokenKit::UpdatePreAuthorizationList(
+    const std::vector<BundlePreAuthorization>& preAuthorizationList)
+{
+    ++g_spmUpdatePreAuthorizationListCallCount;
+    g_spmUpdatePreAuthorizationListLastList = preAuthorizationList;
+    return g_spmUpdatePreAuthorizationListRet;
+}
+
 int AccessTokenKit::GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes)
 {
     hapTokenInfoRes.bundleName = "tokenBundle";
@@ -919,9 +949,15 @@ int32_t AccessTokenKit::MigrateInstalledBundles(const std::vector<MigratedInfo>&
     }
     if (g_spmMigratePopulateResults) {
         results.clear();
+        int32_t errcode = (g_spmMigrateInstalledBundlesRet == 0)
+            ? 0 : g_spmMigrateInstalledBundlesRet;
+        if (!g_spmMigrateErrcodeSeq.empty()) {
+            errcode = g_spmMigrateErrcodeSeq.front();
+            g_spmMigrateErrcodeSeq.erase(g_spmMigrateErrcodeSeq.begin());
+        }
         for (size_t i = 0; i < migratedInfoList.size(); ++i) {
             BundleMigrateResult r;
-            r.errcode = (g_spmMigrateInstalledBundlesRet == 0) ? 0 : g_spmMigrateInstalledBundlesRet;
+            r.errcode = errcode;
             results.push_back(r);
         }
     }
@@ -944,7 +980,7 @@ int32_t AccessTokenKit::CheckMigratedUidSet(
     std::set<int32_t, std::less<int32_t>, std::allocator<int32_t>>& unreceivedUids)
 {
     (void)totalUids;
-    unreceivedUids.clear();
+    unreceivedUids = g_spmCheckMigratedUidSetUnreceived;
     return 0;
 }
 

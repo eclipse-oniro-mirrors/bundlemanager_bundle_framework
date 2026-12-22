@@ -625,7 +625,6 @@ void BMSEventHandler::BundleBootStartEvent()
     // real install pipeline: mark the one-shot OTA rebuild as done so the
     // next OTA upgrade skips the redundant stock rebuild.
     UpdateOtaFlag(OTAFlag::REBUILD_RECONCILE_CACHE);
-    (void)SaveUpdatePermissionsFlag();
     PerfProfile::GetInstance().Dump();
 }
 
@@ -1961,8 +1960,6 @@ void BMSEventHandler::ProcessRebootBundle()
     ProcessRebootBundleUninstall();
     ProcessRebootAppServiceUninstall();
     ProcessRebootSkillsUninstall();
-    //refresh application permissions
-    ProcessUpdatePermissions();
     //refresh pre-authorization for all installed apps during OTA (every OTA)
     if (BundlePermissionMgr::RefreshPreAuthorizationForOTA()) {
         LOG_NOFUNC_I(BMS_TAG_DEFAULT, "Refresh pre-authorization success");
@@ -6588,53 +6585,6 @@ void BMSEventHandler::RemoveUninstalledPreloadFile()
     }
 }
 
-void BMSEventHandler::ProcessUpdatePermissions()
-{
-    LOG_I(BMS_TAG_DEFAULT, "update permissions begin");
-    if (IsPermissionsUpdated()) {
-        LOG_I(BMS_TAG_DEFAULT, "permissions already updated");
-        return;
-    }
-    auto dataMgr = GetDataMgrFromService();
-    if (dataMgr == nullptr) {
-        LOG_E(BMS_TAG_DEFAULT, "DataMgr is nullptr");
-        return;
-    }
-    bool updatePermissionsFlag = true;
-    std::map<std::string, InnerBundleInfo> infos = dataMgr->GetAllInnerBundleInfos();
-    for (auto &infoPair : infos) {
-        auto &innerBundleInfo = infoPair.second;
-        std::string bundleName = innerBundleInfo.GetBundleName();
-        auto &userInfos = innerBundleInfo.GetInnerBundleUserInfos();
-        if (userInfos.empty()) {
-            continue;
-        }
-        AppProvisionInfo appProvisionInfo;
-        if (dataMgr->GetAppProvisionInfo(bundleName, userInfos.begin()->second.bundleUserInfo.userId,
-            appProvisionInfo) != ERR_OK) {
-            LOG_W(BMS_TAG_DEFAULT, "GetAppProvisionInfo failed -n:%{public}s", bundleName.c_str());
-        }
-        for (auto &uerInfo : userInfos) {
-            if (uerInfo.second.accessTokenId == 0) {
-                continue;
-            }
-            int32_t userId = uerInfo.second.bundleUserInfo.userId;
-            Security::AccessToken::AccessTokenIDEx accessTokenIdEx;
-            accessTokenIdEx.tokenIDEx = uerInfo.second.accessTokenIdEx;
-            Security::AccessToken::HapInfoCheckResult checkResult;
-            if (BundlePermissionMgr::UpdateHapToken(accessTokenIdEx, innerBundleInfo, userId, checkResult,
-                appProvisionInfo.appServiceCapabilities, true) != ERR_OK) {
-                LOG_W(BMS_TAG_DEFAULT, "UpdateHapToken failed %{public}s", bundleName.c_str());
-                updatePermissionsFlag = false;
-            }
-        }
-    }
-    if (updatePermissionsFlag) {
-        (void)SaveUpdatePermissionsFlag();
-    }
-    LOG_I(BMS_TAG_DEFAULT, "update permissions end");
-}
-
 ErrCode BMSEventHandler::CheckSystemOptimizeBundleShaderCache(const std::string &bundleName,
     int32_t appIndex, int32_t userId, int32_t uid)
 {
@@ -6722,36 +6672,6 @@ ErrCode BMSEventHandler::CleanSystemOptimizeShaderCache()
         }
     }
     return ERR_OK;
-}
-
-bool BMSEventHandler::IsPermissionsUpdated()
-{
-    auto bmsParam = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
-    if (bmsParam == nullptr) {
-        LOG_W(BMS_TAG_DEFAULT, "bmsParam is nullptr");
-        return false;
-    }
-    std::string value;
-    if (bmsParam->GetBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG, value)) {
-        LOG_I(BMS_TAG_DEFAULT, "already update permissions");
-        return true;
-    }
-    return false;
-}
-
-bool BMSEventHandler::SaveUpdatePermissionsFlag()
-{
-    auto bmsPara = DelayedSingleton<BundleMgrService>::GetInstance()->GetBmsParam();
-    if (bmsPara == nullptr) {
-        LOG_E(BMS_TAG_DEFAULT, "bmsPara is nullptr");
-        return false;
-    }
-    if (!bmsPara->SaveBmsParam(ServiceConstants::UPDATE_PERMISSIONS_FLAG,
-        std::string{ ServiceConstants::UPDATE_PERMISSIONS_FLAG_UPDATED })) {
-        LOG_E(BMS_TAG_DEFAULT, "save updatePermissionsFlag failed");
-        return false;
-    }
-    return true;
 }
 
 bool BMSEventHandler::IsStockCategoryRefreshed()
@@ -9106,19 +9026,24 @@ const Security::AccessToken::MigratedInfo* FindMigratedInfo(
 }
 
 bool PrepareSpmFallbackSession(const InnerBundleInfo &info,
-    const Security::AccessToken::MigratedInfo *migratedInfo, int32_t &sessionId)
+    const Security::AccessToken::MigratedInfo *migratedInfo, int32_t userId, int32_t &sessionId)
 {
     Security::AccessToken::BundleHapList hapList;
     hapList.hapPaths = migratedInfo ? migratedInfo->pathList.hapPaths : info.GetAllHapPaths();
     hapList.isPreInstalled = info.IsPreInstallApp();
-    hapList.userIdForEnterpriseSign = info.GetUserId();
+    // The enterprise resign cert dir is per-user (enterprise_cert/<userId>):
+    // the session must be engaged with the ENTRY's user, not the bundle's
+    // first user — a hap carrying an ENTERPRISE_RESIGN blob is verified by the
+    // AT side against that user's dir.
+    hapList.userIdForEnterpriseSign = userId;
     std::vector<Security::AccessToken::TrustedBundleInfo> trustedBundleInfos;
     Security::AccessToken::HapVerifyResultInfo resultInfo;
     int32_t signRet = Security::AccessToken::AccessTokenKit::CheckHapSignInfo(
         hapList, Security::AccessToken::QUERY_PROFILE,
         sessionId, trustedBundleInfos, resultInfo);
     if (signRet != 0) {
-        LOG_E(BMS_TAG_DEFAULT, "Fallback: CheckHapSignInfo failed ret=%{public}d", signRet);
+        LOG_E(BMS_TAG_DEFAULT, "Fallback: CheckHapSignInfo failed userId=%{public}d ret=%{public}d",
+            userId, signRet);
         if (sessionId != 0) {
             Security::AccessToken::AccessTokenKit::FinishInstall(sessionId, false, {});
         }
@@ -9155,35 +9080,42 @@ void BuildModulePathMap(const Security::AccessToken::MigratedInfo *migratedInfo,
     }
 }
 
-// Check whether the variant identified by (bundleName, isDualModeClone) has
-// uninstall-retained data whose checkBySpm is still false (not yet migrated).
-// The primary variant's record is keyed by the plain bundleName; the dual-mode
-// clone variant's record is keyed by the prefixed name. The two variants are
-// independent — each has its own checkBySpm — so only the matching key is probed.
-bool HasUnmigratedUninstallData(const std::shared_ptr<BundleDataMgr> &dataMgr,
-    const std::string &bundleName, bool isDualModeClone)
+// Fallback marking criterion: only the install-side entries (ReservedType
+// NONE) gate the marking. Uninstall-retained entries (RESERVED_DATA) carry no
+// installed identity — the fallback can never resolve them — and their
+// migration state stays owned by the migration path (the uninstall record's
+// checkBySpm), so they are skipped. A bundle without any install-side entry
+// (pure uninstall-retained) is not marked.
+bool IsInstallDataAllResolved(const Security::AccessToken::MigratedInfo &m,
+    const std::vector<Security::AccessToken::HapBaseInfo> &failedHapList,
+    const std::vector<bool> &resolved)
 {
-    std::string dbKey = isDualModeClone
-        ? DualModeHelper::GetDualModeBundleName(bundleName) : bundleName;
-    UninstallBundleInfo uninstInfo;
-    return dataMgr->GetUninstallBundleInfo(dbKey, uninstInfo) && !uninstInfo.checkBySpm;
+    bool hasInstallEntry = false;
+    for (size_t k = 0; k < m.hapBaseInfoList.size() && k < m.uidList.size(); ++k) {
+        if (k < m.reservedTypeList.size() &&
+            m.reservedTypeList[k] == Security::AccessToken::ReservedType::RESERVED_DATA) {
+            continue;
+        }
+        hasInstallEntry = true;
+        size_t foundIdx = 0;
+        if (!FindHapInFailedList(m.hapBaseInfoList[k], failedHapList, foundIdx)) {
+            continue;
+        }
+        if (!resolved[foundIdx]) {
+            return false;
+        }
+    }
+    return hasInstallEntry;
 }
 
+// Mark the INSTALL record's checkBySpm after a successful fallback. The
+// uninstall-retained data plays no role here: the fallback only resolves the
+// installed identities, so the install table is marked directly and the
+// uninstall record's checkBySpm stays managed solely by the migration path
+// (MarkSingleBundleCheckBySpm).
 void MarkBundleCheckBySpm(const std::shared_ptr<BundleDataMgr> &dataMgr,
     const std::string &bundleName, bool isDualModeClone)
 {
-    // The uninstall-retained data for this variant can't be resolved in the
-    // fallback (no UpdateHapPolicy for uninstalled entries). If it is still
-    // unmigrated (checkBySpm=false on the variant's own uninstall record),
-    // keep checkBySpm=false to protect the retained data from being cleaned
-    // during reinstall. Each variant is checked independently.
-    if (HasUnmigratedUninstallData(dataMgr, bundleName, isDualModeClone)) {
-        LOG_I(BMS_TAG_DEFAULT,
-            "Fallback: bundle=%{public}s isDualModeClone=%{public}d has unmigrated "
-            "uninstall-retained data, keep checkBySpm=false",
-            bundleName.c_str(), isDualModeClone);
-        return;
-    }
     InnerBundleInfo updateInfo;
     if (dataMgr->FetchInnerBundleInfo(bundleName, updateInfo) &&
         updateInfo.IsDualModeCloneApp() == isDualModeClone) {
@@ -9215,9 +9147,8 @@ void GroupFailedByBundle(const std::shared_ptr<BundleDataMgr> &dataMgr,
                     failedHapList[i].bundleName.c_str());
                 // The uninstall record's checkBySpm is managed solely by the
                 // migration path (MarkSingleBundleCheckBySpm). The fallback
-                // never writes it — HasUnmigratedUninstallData in
-                // MarkBundleCheckBySpm is the guard that prevents premature
-                // marking while retained data is still unmigrated.
+                // never writes it — the install table is marked independently
+                // of the uninstall-retained records.
                 ++uninstalledCount;
                 continue;
             }
@@ -9645,9 +9576,9 @@ bool BMSEventHandler::ProcessSingleFallbackEntry(
     const std::string &bundleName)
 {
     int32_t sessionId = 0;
-    if (!PrepareSpmFallbackSession(info, migratedInfo, sessionId)) {
-        LOG_E(BMS_TAG_DEFAULT, "Fallback: bundle=%{public}s session failed",
-            bundleName.c_str());
+    if (!PrepareSpmFallbackSession(info, migratedInfo, hapInfo.userID, sessionId)) {
+        LOG_E(BMS_TAG_DEFAULT, "Fallback: bundle=%{public}s userId=%{public}d session failed",
+            bundleName.c_str(), hapInfo.userID);
         return false;
     }
     FallbackResult result;
@@ -9706,7 +9637,7 @@ void BMSEventHandler::UpdateSuccessFlagsAndCheckBySpm(
         if (successFlags[i]) {
             continue;
         }
-        if (!IsBundleAllResolved(migratedList[i], failedHapList, resolved)) {
+        if (!IsInstallDataAllResolved(migratedList[i], failedHapList, resolved)) {
             continue;
         }
         successFlags[i] = true;

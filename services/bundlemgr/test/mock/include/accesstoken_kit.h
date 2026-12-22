@@ -87,6 +87,8 @@ public:
         AccessTokenIDEx& fullTokenId, HapInfoCheckResult& checkResult);
     static int32_t UpdateHapToken(AccessTokenIDEx& tokenIdEx, const UpdateHapInfoParams& info,
         const HapPolicyParams& policy, HapInfoCheckResult& checkResult);
+    static int32_t UpdatePreAuthorizationList(
+        const std::vector<BundlePreAuthorization>& preAuthorizationList);
     static int GetHapTokenInfo(AccessTokenID tokenID, HapTokenInfo& hapTokenInfoRes);
     static int32_t ResetDatabaseRecoveryStatus();
     static bool IsCliToolToken(uint64_t tokenId);

@@ -924,9 +924,6 @@ private:
     void SaveUninstalledPreloadAppToFile(const std::vector<std::string> &preloadBundleNames);
     void CreateUninstalledPreloadDir();
     void RemoveUninstalledPreloadFile();
-    void ProcessUpdatePermissions();
-    bool IsPermissionsUpdated();
-    bool SaveUpdatePermissionsFlag();
     bool IsStockCategoryRefreshed();
     bool SaveStockCategoryRefreshedFlag();
     void ProcessUpdateExtensionDirsApl();
