@@ -178,6 +178,12 @@ constexpr const char *DEVICE_TYPE_PARAM = "const.product.devicetype";
 constexpr const char *DEVICE_TYPE_DEFAULT = "default";
 #endif
 
+struct AppExtractionPaths {
+    const std::string &outFilePath;
+    std::vector<std::string> &filePaths;
+    const std::vector<std::string> &filterSuffixes;
+};
+
 int64_t GetPackageSizeLimit(PackageCheckMode mode)
 {
     if (mode == PackageCheckMode::PREINSTALL || mode == PackageCheckMode::LEGACY_INSTALL) {
@@ -864,14 +870,18 @@ std::string BundleUtil::CreateSharedBundleTempDir(uint32_t installerId, uint32_t
     return CreateTempDir(tempDir);
 }
 
-int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset)
+int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset, bool exclusive)
 {
     int fd = -1;
     if (bundlePath.length() > ServiceConstants::PATH_MAX_SIZE) {
         APP_LOGE("the length of the bundlePath exceeds maximum limitation");
         return fd;
     }
-    if ((fd = open(bundlePath.c_str(), O_CREAT | O_RDWR | O_UNCACHE, S_IRUSR | S_IWUSR)) < 0) {
+    int32_t flags = O_CREAT | O_RDWR | O_UNCACHE;
+    if (exclusive) {
+        flags |= O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+    }
+    if ((fd = open(bundlePath.c_str(), flags, S_IRUSR | S_IWUSR)) < 0) {
         APP_LOGE("open bundlePath %{public}s failed errno:%{public}d", bundlePath.c_str(), errno);
         return fd;
     }
@@ -1864,9 +1874,8 @@ std::vector<std::string> BundleUtil::FileTypeNormalize(const std::string &fileTy
 #endif
 }
 
-static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::string &outFilePath,
-    std::vector<std::string> &filePaths, const std::vector<std::string> &filterSuffixes, PackageCheckMode mode,
-    ErrCode *sizeError)
+static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const AppExtractionPaths &paths,
+    PackageCheckMode mode, ErrCode *sizeError)
 {
     const int64_t packageLimit = GetPackageSizeLimit(mode);
     const uint64_t maxChildSize = static_cast<uint64_t>(packageLimit);
@@ -1889,7 +1898,7 @@ static bool ExtractAppEntries(unzFile zipFile, uint64_t entryCount, const std::s
             return false;
         }
 
-        if (!ExtractFileFromZip(zipFile, outFilePath, filename, filePaths, filterSuffixes)) {
+        if (!ExtractFileFromZip(zipFile, paths.outFilePath, filename, paths.filePaths, paths.filterSuffixes)) {
             return false;
         }
 
@@ -1950,8 +1959,8 @@ bool BundleUtil::DecompressToFile(const std::string &zipFilePath, const std::str
         return false;
     }
 
-    return ExtractAppEntries(zipFile, globalInfo.number_entry, outFilePath, filePaths, filterSuffixes, mode,
-        sizeError);
+    const AppExtractionPaths paths {outFilePath, filePaths, filterSuffixes};
+    return ExtractAppEntries(zipFile, globalInfo.number_entry, paths, mode, sizeError);
 }
 
 ErrCode BundleUtil::GetEnterpriseReSignatureCert(int32_t userId, std::vector<std::string> &certificateAlias)
