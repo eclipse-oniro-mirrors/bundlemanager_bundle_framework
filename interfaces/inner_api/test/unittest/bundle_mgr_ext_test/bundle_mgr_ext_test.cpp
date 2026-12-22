@@ -191,5 +191,19 @@ HWTEST_F(BundleMgrExtTest, GetDetermineCloneNumList_0100, Function | SmallTest |
     std::vector<std::tuple<std::string, std::string, uint32_t>> determineCloneNumList;
     EXPECT_NO_THROW(bundleMgrExtToTest.GetDetermineCloneNumList(determineCloneNumList));
 }
+
+/**
+ * @tc.number: NotifyHapInstalled_0100
+ * @tc.name: test the NotifyHapInstalled
+ * @tc.desc: 1. system running normally
+ *           2. test NotifyHapInstalled
+ */
+HWTEST_F(BundleMgrExtTest, NotifyHapInstalled_0100, Function | SmallTest | Level0)
+{
+    BundleMgrExtToTest bundleMgrExtToTest;
+    BundleInfo bundleInfo;
+    EXPECT_NO_THROW(bundleMgrExtToTest.NotifyHapInstalled(bundleInfo, 100));
+    EXPECT_NO_THROW(bundleMgrExtToTest.NotifyHapUninstalled("com.example.test", 100));
+}
 }
 }
