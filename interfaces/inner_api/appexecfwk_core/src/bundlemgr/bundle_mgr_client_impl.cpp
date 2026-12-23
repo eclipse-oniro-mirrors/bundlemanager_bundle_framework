@@ -15,7 +15,9 @@
 #include "bundle_mgr_client_impl.h"
 
 #include <cerrno>
+#include <cstdint>
 #include <fstream>
+#include <stack>
 #include <unistd.h>
 
 #include "app_log_wrapper.h"
@@ -41,6 +43,48 @@ const char* DATA_APP_PATH = "/data/app";
 constexpr const char* PROFILE_FILE_PREFIX = "$profile:";
 #endif
 const char* PATH_SEPARATOR = "/";
+// Maximum nesting depth (root = 1) accepted for a profile json read through
+// BundleMgrClientImpl, aligned with BundleUtil::JSON_MAX_NESTING_DEPTH.
+// dump() recurses once per nesting level, so a deeper profile is rejected before
+// it can overflow the thread stack of the process reading it.
+constexpr uint32_t MAX_PROFILE_JSON_DEPTH = 1000;
+
+// Iteratively checks the nesting depth of json against MAX_PROFILE_JSON_DEPTH (root = 1,
+// and every child sits one level below its parent, even a scalar leaf), the same rule as
+// BundleUtil::IsJsonNestedWithinDepth. One explicit-stack frame per open container: the
+// check itself must not add another recursion over hostile input, and the stack stays
+// bounded by the nesting depth, not the node count. Returns true only when the nesting
+// depth is within the limit.
+[[nodiscard]] bool IsProfileJsonWithinDepth(const nlohmann::json &json)
+{
+    if (!json.is_object() && !json.is_array()) {
+        return true;
+    }
+    struct DepthFrame {
+        uint32_t depth;
+        nlohmann::json::const_iterator it;
+        nlohmann::json::const_iterator end;
+    };
+    std::stack<DepthFrame> frames;
+    frames.push({1, json.begin(), json.end()});
+    while (!frames.empty()) {
+        DepthFrame &frame = frames.top();
+        if (frame.it == frame.end) {
+            frames.pop();
+            continue;
+        }
+        const nlohmann::json &child = *frame.it;
+        ++frame.it;
+        // every child sits one level below its parent, even a scalar leaf
+        if (frame.depth + 1 > MAX_PROFILE_JSON_DEPTH) {
+            return false;
+        }
+        if (child.is_object() || child.is_array()) {
+            frames.push({frame.depth + 1, child.begin(), child.end()});
+        }
+    }
+    return true;
+}
 } // namespace
 
 BundleMgrClientImpl::BundleMgrClientImpl()
@@ -410,6 +454,11 @@ bool BundleMgrClientImpl::GetResFromResMgr(const std::string &resName, const std
             APP_LOGE("bad profile file");
             return false;
         }
+        if (!IsProfileJsonWithinDepth(profileJson)) {
+            APP_LOGW("GetResFromResMgr profile nesting depth exceeds max %{public}d",
+                static_cast<int32_t>(MAX_PROFILE_JSON_DEPTH));
+            return false;
+        }
         profileInfos.emplace_back(profileJson.dump());
         return true;
     }
@@ -472,6 +521,12 @@ bool BundleMgrClientImpl::TransformFileToJsonString(const std::string &resPath, 
         in.close();
         return false;
     }
+    if (!IsProfileJsonWithinDepth(profileJson)) {
+        APP_LOGW("TransformFileToJsonString profile nesting depth exceeds max %{public}d",
+            static_cast<int32_t>(MAX_PROFILE_JSON_DEPTH));
+        in.close();
+        return false;
+    }
     profile = profileJson.dump();
     in.close();
     return true;
@@ -493,7 +548,9 @@ bool BundleMgrClientImpl::GetProfileFromSharedHap(const HapModuleInfo &hapModule
         return false;
     }
     for (const auto &meta : extensionInfo.metadata) {
-        GetResFromResMgr(meta.resource, resMgr, isCompressed, profileInfos);
+        if (!GetResFromResMgr(meta.resource, resMgr, isCompressed, profileInfos)) {
+            APP_LOGW("GetProfileFromSharedHap GetResFromResMgr failed");
+        }
     }
     return true;
 #else

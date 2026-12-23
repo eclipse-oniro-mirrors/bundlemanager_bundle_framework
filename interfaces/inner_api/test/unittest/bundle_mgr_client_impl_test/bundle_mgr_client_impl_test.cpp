@@ -22,6 +22,7 @@
 #include "bundle_mgr_client_impl.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <fstream>
 #include <unistd.h>
 
@@ -664,6 +665,253 @@ HWTEST_F(BundleMgrClientImplTest, Bundle_Mgr_Client_Impl_Test_2200, Function | S
     auto ret = impl->RegisterDeathRecipient();
     EXPECT_EQ(ret, ERR_APPEXECFWK_SERVICE_NOT_CONNECTED);
     EXPECT_EQ(impl->deathRecipient_, nullptr);
+}
+
+namespace {
+const char* TMP_PROFILE_DIR = "/data/local/tmp/";
+// Nesting limit the client applies to a profile json (root = 1). Pinned here on purpose:
+// the limit is internal to the client, and changing it is a behavior change this test
+// must notice.
+constexpr uint32_t PROFILE_DEPTH_LIMIT = 1000;
+// Nesting used by the hostile file-based case: far beyond the limit, so the test
+// process would die from a stack overflow inside dump() if the depth guard regressed.
+constexpr uint32_t HOSTILE_PROFILE_DEPTH = 50000;
+// Nesting of the "merely deep" case: far below the limit, so it must stay accepted.
+constexpr uint32_t MERELY_DEEP_PROFILE_DEPTH = 100;
+// shortcuts metadata sample written in dump() key order (nlohmann::json sorts keys),
+// 7 levels deep at most: root -> array -> object -> array -> object -> object -> leaf
+const char* SHORTCUTS_PROFILE =
+    R"({"shortcuts":[{"icon":"$media:shortcut_icon","label":"$string:shortcut_label","shortcutId":"id",)"
+    R"("wants":[{"abilityName":"MainAbility","bundleName":"com.example.bms","moduleName":"entry",)"
+    R"("parameters":{"key":"value"}}]}]})";
+
+// Builds depth nested arrays around leaf: with an empty leaf the innermost array
+// sits at the requested depth, with a scalar leaf the leaf sits one level deeper.
+std::string BuildNestedProfile(uint32_t depth, const std::string &leaf = "")
+{
+    std::string content;
+    for (uint32_t i = 0; i < depth; ++i) {
+        content += "[";
+    }
+    content += leaf;
+    for (uint32_t i = 0; i < depth; ++i) {
+        content += "]";
+    }
+    return content;
+}
+
+// Builds depth containers alternating between arrays and objects (the outermost
+// is an array) around a scalar leaf, so the leaf sits at depth + 1.
+std::string BuildAlternatingProfile(uint32_t depth)
+{
+    std::string open;
+    std::string close;
+    for (uint32_t i = 0; i < depth; ++i) {
+        if (i % 2 == 0) {
+            open += "[";
+            close = "]" + close;
+        } else {
+            open += R"({"key":)";
+            close = "}" + close;
+        }
+    }
+    return open + "1" + close;
+}
+
+// The client rejects malformed input as well, so every reject case first checks here
+// that its text is valid json: a broken case can never pass as "rejected by the guard".
+bool IsParsableProfile(const std::string &text)
+{
+    return !nlohmann::json::parse(text, nullptr, false, true).is_discarded();
+}
+
+// Writes content under /data/local/tmp on construction and removes the file on
+// destruction, so early ASSERT returns never leave temp files behind.
+class TempProfileFile {
+public:
+    TempProfileFile(const std::string &name, const std::string &content) : path_(TMP_PROFILE_DIR + name)
+    {
+        std::ofstream out(path_, std::ios_base::out | std::ios_base::trunc);
+        isWritten_ = out.is_open();
+        if (isWritten_) {
+            out << content;
+            isWritten_ = static_cast<bool>(out);
+        }
+    }
+    ~TempProfileFile()
+    {
+        remove(path_.c_str());
+    }
+    TempProfileFile(const TempProfileFile &) = delete;
+    TempProfileFile &operator=(const TempProfileFile &) = delete;
+    bool IsWritten() const
+    {
+        return isWritten_;
+    }
+    const std::string &Path() const
+    {
+        return path_;
+    }
+private:
+    std::string path_;
+    bool isWritten_ = false;
+};
+} // namespace
+
+/**
+ * @tc.number: TransformFileToJsonString_0100
+ * @tc.name: test TransformFileToJsonString with a hostile over-deep profile
+ * @tc.desc: a profile nested far beyond the limit must be rejected before dump()
+ *           recurses: the caller gets false and the output stays untouched, while
+ *           without the depth guard the test process would die from a stack overflow
+ */
+HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0100, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> bundleMgrClientImpl = std::make_shared<BundleMgrClientImpl>();
+    std::string hostile = BuildNestedProfile(HOSTILE_PROFILE_DEPTH, "1");
+    ASSERT_TRUE(IsParsableProfile(hostile));
+    TempProfileFile profileFile("bms_profile_json_guard_hostile.json", hostile);
+    ASSERT_TRUE(profileFile.IsWritten());
+    std::string profile = "untouched";
+    EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile));
+    EXPECT_EQ(profile, "untouched");
+}
+
+/**
+ * @tc.number: TransformFileToJsonString_0200
+ * @tc.name: test TransformFileToJsonString at the depth boundary
+ * @tc.desc: 1. the root counts as level 1, so a leaf or an empty container at exactly
+ *           level 1000 is accepted and dumped as is
+ *           2. a leaf or a container at level 1001 is rejected and nothing is dumped
+ */
+HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0200, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> bundleMgrClientImpl = std::make_shared<BundleMgrClientImpl>();
+    const std::vector<std::pair<std::string, std::string>> accepted = {
+        {"bms_profile_json_guard_boundary_leaf.json", BuildNestedProfile(PROFILE_DEPTH_LIMIT - 1, "1")},
+        {"bms_profile_json_guard_boundary_container.json", BuildNestedProfile(PROFILE_DEPTH_LIMIT)},
+    };
+    for (const auto &[name, content] : accepted) {
+        TempProfileFile profileFile(name, content);
+        ASSERT_TRUE(profileFile.IsWritten());
+        std::string profile;
+        EXPECT_TRUE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile)) << name;
+        EXPECT_EQ(profile, content) << name;
+    }
+    const std::vector<std::pair<std::string, std::string>> rejected = {
+        {"bms_profile_json_guard_over_boundary_leaf.json", BuildNestedProfile(PROFILE_DEPTH_LIMIT, "1")},
+        {"bms_profile_json_guard_over_boundary_container.json", BuildNestedProfile(PROFILE_DEPTH_LIMIT + 1)},
+    };
+    for (const auto &[name, content] : rejected) {
+        ASSERT_TRUE(IsParsableProfile(content)) << name;
+        TempProfileFile profileFile(name, content);
+        ASSERT_TRUE(profileFile.IsWritten());
+        std::string profile;
+        EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile)) << name;
+        EXPECT_TRUE(profile.empty()) << name;
+    }
+}
+
+/**
+ * @tc.number: TransformFileToJsonString_0300
+ * @tc.name: test TransformFileToJsonString keeps accepting ordinary profiles
+ * @tc.desc: scalar roots, empty containers, bracket-like text inside strings, escaped
+ *           quotes, bracket-like keys, a shortcuts-shaped profile and a merely deep
+ *           profile are all within the depth limit and dump unchanged
+ */
+HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0300, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> bundleMgrClientImpl = std::make_shared<BundleMgrClientImpl>();
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"bms_profile_json_guard_scalar.json", R"("plain text")"},
+        {"bms_profile_json_guard_number.json", "123"},
+        {"bms_profile_json_guard_null.json", "null"},
+        {"bms_profile_json_guard_empty_object.json", "{}"},
+        {"bms_profile_json_guard_empty_array.json", "[]"},
+        {"bms_profile_json_guard_brackets.json",
+            R"({"key":")" + std::string(static_cast<size_t>(PROFILE_DEPTH_LIMIT) * 2, '[') + R"("})"},
+        {"bms_profile_json_guard_escaped_quotes.json", R"({"key":"a\"[[[b{\"c\":[[[[[["})"},
+        {"bms_profile_json_guard_bracket_keys.json", R"({"[[[":{"]]]":"[[["}})"},
+        {"bms_profile_json_guard_shortcuts.json", SHORTCUTS_PROFILE},
+        {"bms_profile_json_guard_merely_deep.json", BuildAlternatingProfile(MERELY_DEEP_PROFILE_DEPTH)},
+    };
+    for (const auto &[name, content] : cases) {
+        TempProfileFile profileFile(name, content);
+        ASSERT_TRUE(profileFile.IsWritten());
+        std::string profile;
+        EXPECT_TRUE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile)) << name;
+        EXPECT_EQ(profile, content) << name;
+    }
+}
+
+/**
+ * @tc.number: TransformFileToJsonString_0400
+ * @tc.name: test TransformFileToJsonString with unreadable or malformed input
+ * @tc.desc: a missing file, an empty file and a malformed profile still fail as before
+ *           the depth guard was added, and nothing is written to the output
+ */
+HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0400, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> bundleMgrClientImpl = std::make_shared<BundleMgrClientImpl>();
+    std::string profile;
+    EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(
+        TMP_PROFILE_DIR + std::string("bms_profile_json_guard_missing.json"), profile));
+    EXPECT_TRUE(profile.empty());
+
+    TempProfileFile emptyFile("bms_profile_json_guard_empty.json", "");
+    ASSERT_TRUE(emptyFile.IsWritten());
+    EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(emptyFile.Path(), profile));
+    EXPECT_TRUE(profile.empty());
+
+    TempProfileFile malformedFile("bms_profile_json_guard_malformed.json", R"({"key":)");
+    ASSERT_TRUE(malformedFile.IsWritten());
+    EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(malformedFile.Path(), profile));
+    EXPECT_TRUE(profile.empty());
+}
+
+/**
+ * @tc.number: TransformFileToJsonString_0500
+ * @tc.name: test TransformFileToJsonString with mixed containers and wide input
+ * @tc.desc: 1. brackets outside a string are real nesting and are rejected once deep enough
+ *           2. arrays and objects nested interchangeably are accepted up to level 1000 and
+ *              rejected one level deeper
+ *           3. many siblings stay shallow no matter how many there are
+ */
+HWTEST_F(BundleMgrClientImplTest, TransformFileToJsonString_0500, Function | SmallTest | Level0)
+{
+    std::shared_ptr<BundleMgrClientImpl> bundleMgrClientImpl = std::make_shared<BundleMgrClientImpl>();
+    std::string brackets(static_cast<size_t>(PROFILE_DEPTH_LIMIT), '[');
+    const std::vector<std::pair<std::string, std::string>> rejected = {
+        {"bms_profile_json_guard_nested_in_object.json",
+            R"({"key":)" + brackets + "1" + std::string(static_cast<size_t>(PROFILE_DEPTH_LIMIT), ']') + "}"},
+        {"bms_profile_json_guard_alternating_over_boundary.json",
+            BuildAlternatingProfile(PROFILE_DEPTH_LIMIT)},
+    };
+    for (const auto &[name, content] : rejected) {
+        ASSERT_TRUE(IsParsableProfile(content)) << name;
+        TempProfileFile profileFile(name, content);
+        ASSERT_TRUE(profileFile.IsWritten());
+        std::string profile;
+        EXPECT_FALSE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile)) << name;
+        EXPECT_TRUE(profile.empty()) << name;
+    }
+    // wide-but-flat input: 5000 scalar siblings only ever reach depth 2
+    std::string wide = "[";
+    for (int32_t i = 0; i < 5000; ++i) {
+        wide += (i == 0) ? "1" : ",1";
+    }
+    wide += "]";
+    const std::vector<std::pair<std::string, std::string>> accepted = {
+        {"bms_profile_json_guard_alternating_boundary.json", BuildAlternatingProfile(PROFILE_DEPTH_LIMIT - 1)},
+        {"bms_profile_json_guard_wide.json", wide},
+    };
+    for (const auto &[name, content] : accepted) {
+        TempProfileFile profileFile(name, content);
+        ASSERT_TRUE(profileFile.IsWritten());
+        std::string profile;
+        EXPECT_TRUE(bundleMgrClientImpl->TransformFileToJsonString(profileFile.Path(), profile)) << name;
+        EXPECT_EQ(profile, content) << name;
+    }
 }
 } // AppExecFwk
 } // OHOS
