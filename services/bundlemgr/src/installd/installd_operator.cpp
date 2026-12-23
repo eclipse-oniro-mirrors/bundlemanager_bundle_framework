@@ -3466,7 +3466,7 @@ ErrCode InstalldOperator::DecryptSoFile(const std::string &filePath, const std::
         fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
         return result;
     }
-    int32_t outputFd = BundleUtil::CreateFileDescriptor(tmpPath, 0, true);
+    int32_t outputFd = BundleUtil::CreateFileDescriptor(tmpPath, 0);
     if (outputFd < 0) {
         LOG_E(BMS_TAG_INSTALLD, "create fd for tmp hap file failed");
         fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
@@ -3480,7 +3480,7 @@ ErrCode InstalldOperator::DecryptSoFile(const std::string &filePath, const std::
     fdsan_close_with_tag(outputFd, BMS_FDSAN_TEMP_TAG);
     fdsan_close_with_tag(inputFd, BMS_FDSAN_INSTALLD_TAG);
     fdsan_close_with_tag(devFd, BMS_FDSAN_CODE_DECRYPT_TAG);
-    // The output was created exclusively. Clean up the temporary file when decryption fails.
+    // Clean up the temporary file when decryption fails.
     if (result != ERR_OK && unlink(tmpPath.c_str()) != 0) {
         LOG_E(BMS_TAG_INSTALLD, "remove temp so file failed errno:%{public}d", errno);
     }
