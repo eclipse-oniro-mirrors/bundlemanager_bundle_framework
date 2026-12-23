@@ -93,10 +93,10 @@ public:
         bool skipEnterpriseResign = false);
 
     /**
-     * @brief Check the enterprise resign state of the given provision. Also used
-     *        by the SPM ON path on the AT-returned provision.
+     * @brief Check the enterprise re-signing policy for all HAPs verified locally or by AccessToken.
      */
-    bool CheckEnterpriseResign(const Security::Verify::ProvisionInfo &provisionInfo, const int32_t userId);
+    bool CheckEnterpriseResign(const std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes,
+        const int32_t userId);
 
     /**
      * @brief Check the cross-hap consistency of the provision info (appId/apl/

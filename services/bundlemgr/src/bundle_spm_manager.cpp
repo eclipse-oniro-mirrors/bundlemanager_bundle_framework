@@ -311,7 +311,7 @@ BundleSpmManager::InstallSession BundleSpmManager::InstallSession::CheckSignAndI
     // it and is marked isEnterpriseResigned).
     if (skipEnterpriseResign) {
         LOG_I(BMS_TAG_INSTALLER, "skip enterprise resign check for permission-granted caller");
-    } else if (!checker.CheckEnterpriseResign(session.hapVerifyResults_[0].GetProvisionInfo(), userId)) {
+    } else if (!checker.CheckEnterpriseResign(session.hapVerifyResults_, userId)) {
         LOG_E(BMS_TAG_INSTALLER, "enterprise resign check failed");
         outErrCode = ERR_APPEXECFWK_INSTALL_FAILED_APP_SOURCE_NOT_TRUESTED;
         return session;
