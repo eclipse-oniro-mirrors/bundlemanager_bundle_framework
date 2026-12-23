@@ -24,6 +24,7 @@
 #include "ability_info.h"
 #include "app_provision_info.h"
 #include "application_info.h"
+#include "device_mode_distribution_policy.h"
 #include "extension_ability_info.h"
 #include "hap_module_info.h"
 #include "message_parcel.h"
@@ -159,20 +160,6 @@ struct BundleInfoForException : public Parcelable {
     bool ReadFromParcel(Parcel &parcel);
     virtual bool Marshalling(Parcel &parcel) const override;
     static BundleInfoForException *Unmarshalling(Parcel &parcel);
-};
-
-// Device mode distribution policy for dual-mode (2IN1/TABLET) scenarios.
-// Values are consecutive integers (mutually exclusive, no bitwise-or combination).
-enum class DeviceModeDistributionPolicy : int32_t {
-    UNSPECIFIED = 0,                              // Unspecified policy (default)
-    MAIN_ONLY = 1,                                // Primary-mode only
-    SUB_ONLY = 2,                                 // Secondary-mode only
-    UNIVERSAL_IDENTICAL_PACKAGE = 3,              // Universal, identical package body
-    UNIVERSAL_DIFFERENT_PACKAGE = 4,              // Universal, different package body
-    PARTIAL_COMPATIBLE_IDENTICAL_PACKAGE = 5,     // Partial-compatible, identical package body
-    PARTIAL_COMPATIBLE_DIFFERENT_PACKAGE = 6,     // Partial-compatible, different package body
-    FULL_COMPATIBLE_IDENTICAL_PACKAGE = 7,        // Full-compatible, identical package body
-    FULL_COMPATIBLE_DIFFERENT_PACKAGE = 8,        // Full-compatible, different package body
 };
 
 // App sandbox policy for dual-mode (2IN1/TABLET) scenarios.

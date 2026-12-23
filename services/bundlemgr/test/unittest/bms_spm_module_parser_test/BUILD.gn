@@ -66,8 +66,8 @@ ohos_unittest("AtmRecoveryDecoderTest") {
     "${services_path}/bundlemgr/spm_module_parser/include",
     "${services_path}/bundlemgr/spm_module_parser/src",
     "${base_path}/include",
+    "${common_path}/log/include",
   ]
-  deps = [ "${base_path}:appexecfwk_base" ]
   external_deps = [
     "c_utils:utils",
     "googletest:gtest_main",
@@ -109,7 +109,6 @@ ohos_unittest("AtmRecoveryQueryTest") {
     "${base_path}/include",
     "${common_path}/log/include",
   ]
-  deps = [ "${base_path}:appexecfwk_base" ]
   external_deps = [
     "access_token:libaccesstoken_sdk",
     "access_token:libtokensetproc_shared",

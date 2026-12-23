@@ -17,7 +17,6 @@
 #include <limits>
 #include "atm_recovery_record_decoder.h"
 #include "bundle_constants.h"
-#include "bundle_info.h"
 #include "nlohmann/json.hpp"
 
 using namespace testing::ext;
@@ -307,6 +306,44 @@ HWTEST_F(AtmRecoveryDecoderTest, LegacyOptionalFieldsKeepTheirDefaults, Function
     EXPECT_FALSE(infos[0].isPreInstallApp);
     EXPECT_EQ(infos[0].hapPaths, std::vector<std::string>{""});
     EXPECT_EQ(infos[0].mode, -1);
+}
+
+/**
+ * @tc.name: HapPathRespectsJsonStringLimit
+ * @tc.desc: Accept a path at the persisted string limit and reject a longer one without partial output.
+ */
+HWTEST_F(AtmRecoveryDecoderTest, HapPathRespectsJsonStringLimit, Function | SmallTest | Level1)
+{
+    auto record = Record();
+    const std::string path(Constants::MAX_JSON_STRING_LENGTH, 'a');
+    record["innerModuleInfos"]["entry"]["hapPath"] = path;
+    auto infos = Decode(record);
+    ASSERT_EQ(infos.size(), 1U);
+    EXPECT_EQ(infos[0].hapPaths, std::vector<std::string>{path});
+
+    record["innerModuleInfos"]["entry"]["hapPath"] = path + "b";
+    EXPECT_FALSE(ParseAtmRecoveryRecord(BUNDLE_NAME, record.dump(), infos));
+    EXPECT_TRUE(infos.empty());
+}
+
+/**
+ * @tc.name: RejectsNonObjectMembersInRecoveryMaps
+ * @tc.desc: One malformed member invalidates the entire record, including any valid siblings.
+ */
+HWTEST_F(AtmRecoveryDecoderTest, RejectsNonObjectMembersInRecoveryMaps, Function | SmallTest | Level1)
+{
+    for (const char *path : {"/innerModuleInfos/extra", "/innerBundleUserInfos/com.example.app_1",
+        "/innerBundleUserInfos/com.example.app_0/cloneInfos/1"}) {
+        SCOPED_TRACE(path);
+        auto record = Record();
+        for (const Json &value : std::vector<Json>{nullptr, Json::array({Json::object()})}) {
+            SCOPED_TRACE(value.dump());
+            record[Json::json_pointer(path)] = value;
+            auto infos = Decode(Record());
+            EXPECT_FALSE(ParseAtmRecoveryRecord(BUNDLE_NAME, record.dump(), infos));
+            EXPECT_TRUE(infos.empty());
+        }
+    }
 }
 
 /**

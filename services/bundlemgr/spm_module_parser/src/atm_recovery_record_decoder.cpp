@@ -17,10 +17,14 @@
 
 #include <set>
 #include <utility>
+#include "nlohmann/json.hpp"
+
+#include "app_log_wrapper.h"
+#include "appexecfwk_errors.h"
 #include "bundle_constants.h"
-#include "bundle_info.h"
 #include "bundle_service_constants.h"
-#include "json_util.h"
+#include "device_mode_distribution_policy.h"
+#include "string_ex.h"
 
 namespace OHOS::AppExecFwk::AtmRecovery {
 namespace {
@@ -47,6 +51,179 @@ constexpr const char* DEVICE_MODE_DISTRIBUTION_POLICY = "deviceModeDistributionP
 constexpr const char* USER_INFOS = "userInfos";
 const std::string SECONDARY_PREFIX = std::string(ServiceConstants::CLONE_PREFIX) +
     std::to_string(Constants::DUAL_MODE_CLONE_APP_INDEX) + "+";
+
+// Keep these copies in sync with appexecfwk_base/include/json_util.h and src/bms_json_util.cpp.
+// Local definitions let ATM decode the same records without linking libappexecfwk_base.
+enum class JsonType : int8_t {
+    NULLABLE,
+    BOOLEAN,
+    NUMBER,
+    OBJECT,
+    ARRAY,
+    STRING,
+};
+
+enum class ArrayType : int8_t {
+    NUMBER,
+    OBJECT,
+    STRING,
+    NOT_ARRAY,
+};
+
+void GetStrValueIfFindKey(const nlohmann::json &jsonObject,
+    const nlohmann::detail::iter_impl<const nlohmann::json> &end,
+    const std::string &key, std::string &data, bool isNecessary, int32_t &parseResult)
+{
+    if (parseResult) {
+        return;
+    }
+    auto iter = jsonObject.find(key);
+    if (iter != end) {
+        if (!iter->is_string()) {
+            APP_LOGE("type error %{public}s not string", key.c_str());
+            parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+            return;
+        }
+        data = iter->get<std::string>();
+        if (data.length() > Constants::MAX_JSON_STRING_LENGTH) {
+            parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_SIZE_CHECK_ERROR;
+        }
+        return;
+    }
+    if (isNecessary) {
+        APP_LOGE("profile prop %{public}s mission", key.c_str());
+        parseResult = ERR_APPEXECFWK_PARSE_PROFILE_MISSING_PROP;
+    }
+}
+
+void GetBoolValueIfFindKey(const nlohmann::json &jsonObject,
+    const nlohmann::detail::iter_impl<const nlohmann::json> &end,
+    const std::string &key, bool &data, bool isNecessary, int32_t &parseResult)
+{
+    if (parseResult) {
+        return;
+    }
+    auto iter = jsonObject.find(key);
+    if (iter != end) {
+        if (!iter->is_boolean()) {
+            APP_LOGE("type error %{public}s not bool", key.c_str());
+            parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+            return;
+        }
+        data = iter->get<bool>();
+        return;
+    }
+    if (isNecessary) {
+        APP_LOGE("profile prop %{public}s mission", key.c_str());
+        parseResult = ERR_APPEXECFWK_PARSE_PROFILE_MISSING_PROP;
+    }
+}
+
+bool CheckArrayValueType(const nlohmann::json &value, ArrayType arrayType)
+{
+    if (!value.is_array()) {
+        APP_LOGE("not array");
+        return false;
+    }
+    switch (arrayType) {
+        case ArrayType::NUMBER:
+            for (const auto &item : value) {
+                if (!item.is_number()) {
+                    APP_LOGE("array item not number");
+                    return false;
+                }
+            }
+            return true;
+        case ArrayType::STRING:
+            for (const auto &item : value) {
+                if (!item.is_string()) {
+                    APP_LOGE("array item not string");
+                    return false;
+                }
+            }
+            return true;
+        default:
+            APP_LOGE("not support arrayType: %{public}d", static_cast<int32_t>(arrayType));
+            return false;
+    }
+}
+
+// Validate a map value that is an array of objects (used by GetMapObject for vector-value maps).
+// Separate from CheckArrayValueType because the latter is called by GetMapValueIfFindKey
+// which deliberately rejects OBJECT as an unsupported arrayType.
+static bool CheckArrayOfObjects(const nlohmann::json &value)
+{
+    if (!value.is_array()) {
+        return false;
+    }
+    for (const auto &item : value) {
+        if (!item.is_object() || item.is_null()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CheckMapValueType(const nlohmann::json &value, JsonType valueType, ArrayType arrayType)
+{
+    switch (valueType) {
+        case JsonType::BOOLEAN:
+            return value.is_boolean();
+        case JsonType::NUMBER:
+            return value.is_number();
+        case JsonType::STRING:
+            return value.is_string();
+        case JsonType::OBJECT:
+            return value.is_object() && !value.is_null() && !value.is_discarded();
+        case JsonType::ARRAY:
+            return CheckArrayValueType(value, arrayType);
+        default:
+            APP_LOGE("not support valueType: %{public}d", static_cast<int32_t>(valueType));
+            return false;
+    }
+}
+
+void GetMapObject(const nlohmann::json &jsonObject,
+    const nlohmann::detail::iter_impl<const nlohmann::json> &end,
+    const std::string &key, const nlohmann::json *&outPtr,
+    JsonType valueType, ArrayType arrayType,
+    bool isNecessary, int32_t &parseResult)
+{
+    if (parseResult != ERR_OK) {
+        return;
+    }
+    auto iter = jsonObject.find(key);
+    if (iter != end) {
+        if (!iter->is_object()) {
+            APP_LOGE("type error %{public}s not map object", key.c_str());
+            parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+            return;
+        }
+        for (const auto &[mapKey, mapValue] : iter->items()) {
+            if (valueType == JsonType::ARRAY && arrayType == ArrayType::OBJECT) {
+                // vector-value map: use dedicated validator to avoid changing
+                // CheckArrayValueType which is shared with GetMapValueIfFindKey
+                if (!CheckArrayOfObjects(mapValue)) {
+                    APP_LOGE("type error %{public}s.%{public}s value not array of objects",
+                        key.c_str(), std::string(mapKey).c_str());
+                    parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+                    return;
+                }
+            } else if (!CheckMapValueType(mapValue, valueType, arrayType)) {
+                APP_LOGE("type error %{public}s.%{public}s value type mismatch",
+                    key.c_str(), std::string(mapKey).c_str());
+                parseResult = ERR_APPEXECFWK_PARSE_PROFILE_PROP_TYPE_ERROR;
+                return;
+            }
+        }
+        outPtr = &(*iter);
+        return;
+    }
+    if (isNecessary) {
+        APP_LOGE("profile prop %{public}s missing", key.c_str());
+        parseResult = ERR_APPEXECFWK_PARSE_PROFILE_MISSING_PROP;
+    }
+}
 
 bool ParseUninstallUserKey(const std::string &key, int32_t &userId, int32_t &appIndex)
 {
@@ -91,7 +268,7 @@ bool ParseModulePaths(const Json &root, std::vector<std::string> &paths)
 {
     const Json *modules = nullptr;
     int32_t parseResult = ERR_OK;
-    BMSJsonUtil::GetMapObject(root, root.end(), INNER_MODULE_INFO, modules,
+    GetMapObject(root, root.end(), INNER_MODULE_INFO, modules,
         JsonType::OBJECT, ArrayType::NOT_ARRAY, true, parseResult);
     if (modules == nullptr || modules->empty()) {
         return false;
@@ -99,7 +276,7 @@ bool ParseModulePaths(const Json &root, std::vector<std::string> &paths)
     for (const auto &module : *modules) {
         std::string path;
         // Missing hapPath has the historical empty-string meaning (unpacked installation).
-        BMSJsonUtil::GetStrValueIfFindKey(module, module.end(), MODULE_HAP_PATH, path, false, parseResult);
+        GetStrValueIfFindKey(module, module.end(), MODULE_HAP_PATH, path, false, parseResult);
         if (parseResult != ERR_OK) {
             return false;
         }
@@ -113,7 +290,7 @@ bool ParseInstances(const Json &user, const char *field, const AtmBundleRecovery
 {
     const Json *children = nullptr;
     int32_t parseResult = ERR_OK;
-    BMSJsonUtil::GetMapObject(user, user.end(), field, children,
+    GetMapObject(user, user.end(), field, children,
         JsonType::OBJECT, ArrayType::NOT_ARRAY, false, parseResult);
     if (parseResult != ERR_OK) {
         return false;
@@ -138,7 +315,7 @@ bool ParseUsers(const Json &root, const AtmBundleRecoveryInfo &base, std::vector
 {
     const Json *users = nullptr;
     int32_t parseResult = ERR_OK;
-    BMSJsonUtil::GetMapObject(root, root.end(), INNER_BUNDLE_USER_INFOS, users,
+    GetMapObject(root, root.end(), INNER_BUNDLE_USER_INFOS, users,
         JsonType::OBJECT, ArrayType::NOT_ARRAY, true, parseResult);
     if (users == nullptr || users->empty()) {
         return false;
@@ -155,7 +332,7 @@ bool ParseUsers(const Json &root, const AtmBundleRecoveryInfo &base, std::vector
             return false;
         }
         std::string name = base.bundleName;
-        BMSJsonUtil::GetStrValueIfFindKey(value, value.end(), BUNDLE_NAME, name, false, parseResult);
+        GetStrValueIfFindKey(value, value.end(), BUNDLE_NAME, name, false, parseResult);
         if (parseResult != ERR_OK || name != base.bundleName) {
             return false;
         }
@@ -177,10 +354,10 @@ bool ParseBundleInfo(const std::string &key, const Json &root, AtmBundleRecovery
     bool secondary = false;
     int32_t policy = static_cast<int32_t>(Policy::UNSPECIFIED);
     int32_t parseResult = ERR_OK;
-    BMSJsonUtil::GetStrValueIfFindKey(bundle, bundle.end(), NAME, info.bundleName, true, parseResult);
-    BMSJsonUtil::GetBoolValueIfFindKey(bundle, bundle.end(), IS_PREINSTALL_APP,
+    GetStrValueIfFindKey(bundle, bundle.end(), NAME, info.bundleName, true, parseResult);
+    GetBoolValueIfFindKey(bundle, bundle.end(), IS_PREINSTALL_APP,
         info.isPreInstallApp, false, parseResult);
-    BMSJsonUtil::GetBoolValueIfFindKey(root, root.end(), IS_DUAL_MODE_CLONE_APP, secondary, false, parseResult);
+    GetBoolValueIfFindKey(root, root.end(), IS_DUAL_MODE_CLONE_APP, secondary, false, parseResult);
     if (parseResult != ERR_OK || info.bundleName.empty() ||
         !ReadInteger(bundle, DEVICE_MODE_DISTRIBUTION_POLICY, policy, false) ||
         policy > static_cast<int32_t>(Policy::FULL_COMPATIBLE_DIFFERENT_PACKAGE) ||
