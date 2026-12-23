@@ -487,7 +487,7 @@ napi_value QueryExtensionInfosSync(napi_env env, napi_callback_info info)
     if (ret != NO_ERROR) {
         APP_LOGE("QueryExtensionAbilityInfosV9 failed");
         napi_value businessError = BusinessError::CreateCommonError(
-            env, ret, QUERY_EXTENSION_INFOS_SYNC, BUNDLE_PERMISSIONS);
+            env, ret, QUERY_EXTENSION_INFOS_SYNC, BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }
@@ -982,7 +982,8 @@ napi_value GetAppProvisionInfoSync(napi_env env, napi_callback_info info)
         APP_LOGD("GetAppProvisionInfoSync fail -n %{public}s -u %{public}d ret:%{public}d",
             bundleName.c_str(), userId, ret);
         napi_value businessError = BusinessError::CreateCommonError(
-            env, ret, GET_APP_PROVISION_INFO_SYNC, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            env, ret, GET_APP_PROVISION_INFO_SYNC,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         napi_throw(env, businessError);
         return nullptr;
     }

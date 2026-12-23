@@ -328,7 +328,8 @@ static ani_object GetApplicationInfoNative(ani_env* env,
     bool isSync = CommonFunAni::AniBooleanToBool(aniIsSync);
     if (isSync && bundleName.size() == 0) {
         BusinessErrorAni::ThrowCommonError(
-            env, ERROR_BUNDLE_NOT_EXIST, GET_APPLICATION_INFO_SYNC, BUNDLE_PERMISSIONS);
+            env, ERROR_BUNDLE_NOT_EXIST, GET_APPLICATION_INFO_SYNC,
+            BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -353,7 +354,8 @@ static ani_object GetApplicationInfoNative(ani_env* env,
         APP_LOGE("GetApplicationInfoV9 failed ret: %{public}d,userId: %{public}d", ret, aniUserId);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? GET_APPLICATION_INFO_SYNC : GET_APPLICATION_INFO,
-            isSync ? BUNDLE_PERMISSIONS : Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            isSync ? BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS :
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -381,7 +383,7 @@ static ani_object GetAllBundleInfoNative(ani_env* env, ani_int aniBundleFlags, a
     if (ret != ERR_OK) {
         APP_LOGE("GetBundleInfosV9 failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret), GET_BUNDLE_INFOS,
-            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST);
+            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     APP_LOGD("GetBundleInfosV9 ret: %{public}d, bundleInfos size: %{public}zu", ret, bundleInfos.size());
@@ -431,7 +433,7 @@ static ani_object GetAllApplicationInfoNative(ani_env* env, ani_int aniApplicati
     if (ret != ERR_OK) {
         APP_LOGE("GetApplicationInfosV9 failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret), GET_APPLICATION_INFOS,
-            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST);
+            Constants::PERMISSION_GET_INSTALLED_BUNDLE_LIST_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     APP_LOGD("applicationInfos size: %{public}zu", appInfos.size());
@@ -753,7 +755,7 @@ static ani_object GetLaunchWantForBundleNative(ani_env* env,
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? GET_LAUNCH_WANT_FOR_BUNDLE_SYNC : GET_LAUNCH_WANT_FOR_BUNDLE,
             isSync ? Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS :
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     return CommonFunAni::ConvertWantInfo(env, want);
@@ -784,7 +786,7 @@ static ani_object GetAppCloneBundleInfoNative(ani_env* env, ani_string aniBundle
     if (ret != ERR_OK) {
         APP_LOGE("GetCloneBundleInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
-            GET_APP_CLONE_BUNDLE_INFO, Constants::PERMISSION_GET_BUNDLE_INFO);
+            GET_APP_CLONE_BUNDLE_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_BASE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -1135,7 +1137,8 @@ static ani_object QueryExtensionAbilityInfoNative(ani_env* env,
     if (ret != ERR_OK) {
         APP_LOGE("QueryExtensionAbilityInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
-            isSync ? QUERY_EXTENSION_INFOS_SYNC : QUERY_EXTENSION_INFOS, BUNDLE_PERMISSIONS);
+            isSync ? QUERY_EXTENSION_INFOS_SYNC : QUERY_EXTENSION_INFOS,
+            BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     ani_object aniExtensionAbilityInfos =
@@ -1627,7 +1630,7 @@ static ani_object GetAppProvisionInfoNative(
     if (ret != ERR_OK) {
         APP_LOGE("InnerGetAppProvisionInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, ret, isSync ? GET_APP_PROVISION_INFO_SYNC : GET_APP_PROVISION_INFO,
-            Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     return CommonFunAni::ConvertAppProvisionInfo(env, appProvisionInfo);
@@ -1843,7 +1846,8 @@ static ani_object GetAllAppCloneBundleInfoNative(
     if (ret != ERR_OK) {
         APP_LOGE("InnerGetAllAppCloneBundleInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(
-            env, ret, GET_ALL_APP_CLONE_BUNDLE_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            env, ret, GET_ALL_APP_CLONE_BUNDLE_INFO,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     APP_LOGD("GetAllAppCloneBundleInfoNative bundleInfos size: %{public}zu", bundleInfos.size());
@@ -1988,7 +1992,8 @@ static ani_string GetJsonProfileNative(ani_env* env, ani_enum_item aniProfileTyp
     }
     if (bundleName.empty()) {
         APP_LOGE("bundleName is empty");
-        BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_NOT_EXIST, GET_JSON_PROFILE, BUNDLE_PERMISSIONS);
+        BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_NOT_EXIST, GET_JSON_PROFILE,
+            BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     std::string moduleName;
@@ -1996,7 +2001,8 @@ static ani_string GetJsonProfileNative(ani_env* env, ani_enum_item aniProfileTyp
         APP_LOGW("parse moduleName failed, try to get profile from entry module");
     } else if (moduleName.empty()) {
         APP_LOGE("moduleName is empty");
-        BusinessErrorAni::ThrowCommonError(env, ERROR_MODULE_NOT_EXIST, GET_JSON_PROFILE, BUNDLE_PERMISSIONS);
+        BusinessErrorAni::ThrowCommonError(env, ERROR_MODULE_NOT_EXIST, GET_JSON_PROFILE,
+            BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     if (moduleName == EMPTY_STRING) {
@@ -2012,7 +2018,8 @@ static ani_string GetJsonProfileNative(ani_env* env, ani_enum_item aniProfileTyp
     ErrCode ret = iBundleMgr->GetJsonProfile(profileType, bundleName, moduleName, profile, aniUserId);
     if (ret != ERR_OK) {
         APP_LOGE("GetJsonProfile failed ret: %{public}d", ret);
-        BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret), GET_JSON_PROFILE, BUNDLE_PERMISSIONS);
+        BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret), GET_JSON_PROFILE,
+            BUNDLE_PERMISSIONS_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
     ani_string aniProfile = nullptr;
@@ -2509,7 +2516,7 @@ static ani_object GetAllPluginInfoNative(ani_env* env, ani_string aniHostBundleN
     if (ret != ERR_OK) {
         APP_LOGE("InnerGetAllPluginInfo failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(
-            env, ret, GET_ALL_PLUGIN_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            env, ret, GET_ALL_PLUGIN_INFO, Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -2689,7 +2696,8 @@ static void RecoverBackupBundleDataNative(ani_env* env,
     if (ret != ERR_OK) {
         APP_LOGE("RecoverBackupBundleData failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env,
-            CommonFunc::ConvertErrCode(ret), RECOVER_BACKUP_BUNDLE_DATA, Constants::PERMISSION_RECOVER_BUNDLE);
+            CommonFunc::ConvertErrCode(ret), RECOVER_BACKUP_BUNDLE_DATA,
+            Constants::PERMISSION_RECOVER_BUNDLE_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 
@@ -2714,7 +2722,8 @@ static void RemoveBackupBundleDataNative(ani_env* env,
     if (ret != ERR_OK) {
         APP_LOGE("RemoveBackupBundleData failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env,
-            CommonFunc::ConvertErrCode(ret), REMOVE_BACKUP_BUNDLE_DATA, Constants::PERMISSION_CLEAN_APPLICATION_DATA);
+            CommonFunc::ConvertErrCode(ret), REMOVE_BACKUP_BUNDLE_DATA,
+            Constants::PERMISSION_CLEAN_APPLICATION_DATA_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 

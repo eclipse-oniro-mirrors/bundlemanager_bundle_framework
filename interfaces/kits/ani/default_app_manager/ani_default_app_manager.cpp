@@ -93,7 +93,7 @@ static ani_object AniGetDefaultApplication(ani_env *env,
         APP_LOGE("defaultAppProxy is null");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
             isSync ? GET_DEFAULT_APPLICATION_SYNC : GET_DEFAULT_APPLICATION,
-            isSync ? "" : Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+            isSync ? "" : PERMISSION_GET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -103,7 +103,7 @@ static ani_object AniGetDefaultApplication(ani_env *env,
         APP_LOGE("GetDefaultApplication failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? GET_DEFAULT_APPLICATION_SYNC : GET_DEFAULT_APPLICATION,
-            Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+            PERMISSION_GET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -128,7 +128,8 @@ static ani_object AniGetDefaultApplicationCandidates(ani_env *env,
     if (defaultAppProxy == nullptr) {
         APP_LOGE("defaultAppProxy is null");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
-            GET_DEFAULT_APPLICATION_CANDIDATES, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_DEFAULT_APPLICATION_CANDIDATES,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -138,7 +139,8 @@ static ani_object AniGetDefaultApplicationCandidates(ani_env *env,
     if (ret != ERR_OK) {
         APP_LOGE("GetDefaultApplicationCandidates failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
-            GET_DEFAULT_APPLICATION_CANDIDATES, Constants::PERMISSION_GET_BUNDLE_INFO_PRIVILEGED);
+            GET_DEFAULT_APPLICATION_CANDIDATES,
+            Constants::PERMISSION_GET_BUNDLE_INFO_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return nullptr;
     }
 
@@ -172,7 +174,7 @@ static void AniSetDefaultApplication(ani_env *env,
         APP_LOGE("defaultAppProxy is null");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
             isSync ? SET_DEFAULT_APPLICATION_SYNC : SET_DEFAULT_APPLICATION,
-            isSync ? "" : Constants::PERMISSION_SET_DEFAULT_APPLICATION);
+            isSync ? "" : PERMISSION_SET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return;
     }
 
@@ -181,7 +183,7 @@ static void AniSetDefaultApplication(ani_env *env,
         APP_LOGE("SetDefaultApplication failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? SET_DEFAULT_APPLICATION_SYNC : SET_DEFAULT_APPLICATION,
-            Constants::PERMISSION_SET_DEFAULT_APPLICATION);
+            PERMISSION_SET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 
@@ -203,7 +205,7 @@ static void AniResetDefaultApplication(ani_env *env, ani_string aniType, ani_int
         APP_LOGE("defaultAppProxy is null");
         BusinessErrorAni::ThrowCommonError(env, ERROR_BUNDLE_SERVICE_EXCEPTION,
             isSync ? RESET_DEFAULT_APPLICATION_SYNC : RESET_DEFAULT_APPLICATION,
-            isSync ? "" : Constants::PERMISSION_SET_DEFAULT_APPLICATION);
+            isSync ? "" : PERMISSION_SET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
         return;
     }
 
@@ -212,7 +214,7 @@ static void AniResetDefaultApplication(ani_env *env, ani_string aniType, ani_int
         APP_LOGE("ResetDefaultApplication failed ret: %{public}d", ret);
         BusinessErrorAni::ThrowCommonError(env, CommonFunc::ConvertErrCode(ret),
             isSync ? RESET_DEFAULT_APPLICATION_SYNC : RESET_DEFAULT_APPLICATION,
-            Constants::PERMISSION_SET_DEFAULT_APPLICATION);
+            PERMISSION_SET_DEFAULT_APPLICATION_AND_INTERACT_ACROSS_LOCAL_ACCOUNTS);
     }
 }
 
