@@ -16,10 +16,28 @@
 #ifndef FOUNDATION_DEFAULT_APPLICATION_FRAMEWORK_BROWSER_PERMISSION_CONFIG_H
 #define FOUNDATION_DEFAULT_APPLICATION_FRAMEWORK_BROWSER_PERMISSION_CONFIG_H
 
+#include <cstdint>
 #include <string>
 
 namespace OHOS {
 namespace AppExecFwk {
+class ArkwebPushGlobalVersion {
+public:
+    ArkwebPushGlobalVersion() = default;
+    explicit ArkwebPushGlobalVersion(const std::string& version);
+    bool IsValid() const;
+    bool operator>=(const ArkwebPushGlobalVersion& other) const;
+    std::string ToString() const;
+
+private:
+    uint32_t major_ = 0;
+    uint32_t minor_ = 0;
+    uint32_t build_ = 0;
+    uint32_t revision_ = 0;
+
+    bool valid_ = false;
+};
+
 class BrowserPermissionConfig {
 public:
     // Whether the default browser permission check (DEFAULT_WEB_BROWSER) is enabled by cloud push.
@@ -27,6 +45,11 @@ public:
     // A missing file, a missing enable=true line, or enable=false all return false,
     // i.e. the permission check is off by default.
     static bool IsPermissionCheckEnabled();
+
+private:
+    static ArkwebPushGlobalVersion ParseVersion(const std::string& path);
+    static bool IsConfEnabled(const std::string& path);
+    static bool IsPermissionCheckEnabled(const std::string& prefabDir, const std::string& downloadDir);
 };
 } // namespace AppExecFwk
 } // namespace OHOS
