@@ -26,7 +26,7 @@ ohos_fuzztest("BMSDispatcherInfoUnmarshalFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsdispatchinfounmarshal_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

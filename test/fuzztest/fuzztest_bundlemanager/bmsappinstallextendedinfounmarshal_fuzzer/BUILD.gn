@@ -26,7 +26,7 @@ ohos_fuzztest("BMSAppInstallExtendedInfoUnmarshalFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsappinstallextendedinfounmarshal_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

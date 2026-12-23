@@ -25,7 +25,7 @@ ohos_fuzztest("BMSCleanCacheCallbackProxyFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmscleancachecallbackproxy_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

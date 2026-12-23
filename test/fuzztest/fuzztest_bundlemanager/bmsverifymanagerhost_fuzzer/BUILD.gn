@@ -25,7 +25,7 @@ ohos_fuzztest("BMSVerifyManagerHostFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmsverifymanagerhost_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

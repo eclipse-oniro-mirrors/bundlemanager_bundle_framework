@@ -166,16 +166,19 @@ bool BundleMgrService::Init()
 
 void BundleMgrService::InitBmsParam()
 {
+    APP_LOGD("InitBmsParam begin");
     bmsParam_ = std::make_shared<BmsParam>();
 }
 
 void BundleMgrService::InitPreInstallExceptionMgr()
 {
+    APP_LOGD("InitPreInstallExceptionMgr begin");
     preInstallExceptionMgr_ = std::make_shared<PreInstallExceptionMgr>();
 }
 
 void BundleMgrService::InitOobePreloadUninstallMgr()
 {
+    APP_LOGD("InitOobePreloadUninstallMgr begin");
     oobePreloadUninstallMgr_ = std::make_shared<OobePreloadUninstallMgr>();
     if (oobePreloadUninstallMgr_ != nullptr) {
         oobePreloadUninstallMgr_->RecoverPendingBundles(Constants::DEFAULT_USERID);
@@ -185,6 +188,7 @@ void BundleMgrService::InitOobePreloadUninstallMgr()
 
 bool BundleMgrService::InitBundleMgrHost()
 {
+    APP_LOGD("InitBundleMgrHost begin");
     if (host_ == nullptr) {
         host_ = new (std::nothrow) BundleMgrHostImpl();
     }

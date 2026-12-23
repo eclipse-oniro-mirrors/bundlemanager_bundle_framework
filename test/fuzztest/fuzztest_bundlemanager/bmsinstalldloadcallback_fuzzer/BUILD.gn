@@ -55,7 +55,7 @@ ohos_fuzztest("BMSInstalldLoadCallbackFuzzTest") {
     ":no_thinlto",
   ]
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

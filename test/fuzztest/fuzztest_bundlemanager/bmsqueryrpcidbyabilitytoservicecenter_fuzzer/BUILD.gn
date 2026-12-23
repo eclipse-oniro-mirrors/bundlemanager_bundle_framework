@@ -39,7 +39,7 @@ ohos_fuzztest("BMSQueryRpcIdByAbilityToServiceCenterFuzzTest") {
     "${inner_api_path}/appexecfwk_base:appexecfwk_base_sdk_config",
   ]
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",

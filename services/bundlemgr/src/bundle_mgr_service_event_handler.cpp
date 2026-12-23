@@ -489,6 +489,7 @@ void BMSEventHandler::NotifyFWKAfterBmsStart()
 
 void BMSEventHandler::ClearCache()
 {
+    LOG_I(BMS_TAG_DEFAULT, "ClearCache begin");
     hapParseInfoMap_.clear();
     loadExistData_.clear();
     hasLoadAllPreInstallBundleInfosFromDb_ = false;

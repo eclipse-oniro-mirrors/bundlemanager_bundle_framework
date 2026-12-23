@@ -25,7 +25,7 @@ ohos_fuzztest("BMSHapModuleInfoFuzzTest") {
       "../../../fuzztest/fuzztest_bundlemanager/bmshapmoduleinfo_fuzzer"
 
   cflags = [
-    "-g",
+    "-gline-tables-only",
     "-O0",
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
