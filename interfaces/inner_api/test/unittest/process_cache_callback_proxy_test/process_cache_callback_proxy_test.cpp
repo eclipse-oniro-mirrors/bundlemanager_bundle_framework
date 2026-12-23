@@ -52,6 +52,20 @@ void ProcessCacheCallbackProxyTest::SetUp()
 void ProcessCacheCallbackProxyTest::TearDown()
 {}
 
+class IProcessCacheCallbackDefaultTest : public IProcessCacheCallback {
+public:
+    void OnGetAllBundleCacheFinished(uint64_t cacheStat) override {}
+    void OnCleanAllBundleCacheFinished(int32_t result) override {}
+    uint64_t GetCacheStat() override
+    {
+        return 0;
+    }
+    sptr<IRemoteObject> AsObject() override
+    {
+        return nullptr;
+    }
+};
+
 /**
  * @tc.number: Process_Cache_Callback_Proxy_Test_0100
  * @tc.name: test the OnGetAllBundleCacheFinished
@@ -88,6 +102,18 @@ HWTEST_F(ProcessCacheCallbackProxyTest, Process_Cache_Callback_Proxy_Test_0300, 
     sptr<IRemoteObject> object = nullptr;
     ProcessCacheCallbackProxy processCacheCallbackProxy(object);
     EXPECT_NO_THROW(processCacheCallbackProxy.GetCacheStat());
+}
+
+/**
+ * @tc.number: Process_Cache_Callback_Proxy_Test_0400
+ * @tc.name: test the OnCleanAllBundleCacheFinishedWithSize
+ * @tc.desc: 1. OnCleanAllBundleCacheFinishedWithSize default implementation of IProcessCacheCallback
+ */
+HWTEST_F(ProcessCacheCallbackProxyTest, Process_Cache_Callback_Proxy_Test_0400, Function | SmallTest | Level0)
+{
+    sptr<IProcessCacheCallbackDefaultTest> processCacheCallback =
+        new (std::nothrow) IProcessCacheCallbackDefaultTest();
+    EXPECT_NO_THROW(processCacheCallback->OnCleanAllBundleCacheFinishedWithSize(0, 0));
 }
 } // AppExecFwk
 } // OHOS

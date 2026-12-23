@@ -152,6 +152,14 @@ constexpr const char* HAP_EXTEND_DATASIZE_RELATIONS = "hap.extend.datasize.ralat
 constexpr const char* BUNDLE_NAME_KEY = "bundle_name";
 constexpr const char* SA_UID = "sa_uid";
 
+// BundleExtractor::GetMaxProfileUncompressedSize() returns KB while the
+// profile extraction caps work in bytes.
+constexpr size_t KILOBYTE = 1024;
+size_t GetMaxProfileJsonSize()
+{
+    return static_cast<size_t>(BundleExtractor::GetMaxProfileUncompressedSize()) * KILOBYTE;
+}
+
 const std::map<ProfileType, const char*> PROFILE_TYPE_MAP = {
     { ProfileType::INTENT_PROFILE, INTENT_PROFILE_PATH },
     { ProfileType::ADDITION_PROFILE, ADDITION_PROFILE_PATH},
@@ -14887,7 +14895,7 @@ ErrCode BundleDataMgr::GetJsonProfile(ProfileType profileType, const std::string
         }
         hapPath = moduleInfo->hapPath;
     }
-    return GetJsonProfileByExtractor(hapPath, profilePath, profile);
+    return GetJsonProfileByExtractor(hapPath, profilePath, profile, GetMaxProfileJsonSize());
 }
 
 ErrCode BundleDataMgr::GetShareFilesJsonFromHap(const std::string &hapPath, const InnerModuleInfo &moduleInfo,
@@ -14913,7 +14921,7 @@ ErrCode BundleDataMgr::GetShareFilesJsonFromHap(const std::string &hapPath, cons
     }
 
     // 3. Use existing GetJsonProfileByExtractor method to extract file content
-    ErrCode ret = GetJsonProfileByExtractor(hapPath, profilePath, jsonContent);
+    ErrCode ret = GetJsonProfileByExtractor(hapPath, profilePath, jsonContent, GetMaxProfileJsonSize());
     if (ret != ERR_OK) {
         APP_LOGW("failed to extract shareFiles json for module: %{public}s, err=%{public}d",
             moduleInfo.moduleName.c_str(), ret);
@@ -14926,7 +14934,7 @@ ErrCode BundleDataMgr::GetShareFilesJsonFromHap(const std::string &hapPath, cons
 }
 
 ErrCode __attribute__((no_sanitize("cfi"))) BundleDataMgr::GetJsonProfileByExtractor(const std::string &hapPath,
-    const std::string &profilePath, std::string &profile) const
+    const std::string &profilePath, std::string &profile, size_t maxProfileSize) const
 {
     HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
     APP_LOGD("GetJsonProfileByExtractor with hapPath %{private}s and profilePath %{private}s",
@@ -14941,8 +14949,10 @@ ErrCode __attribute__((no_sanitize("cfi"))) BundleDataMgr::GetJsonProfileByExtra
         return ERR_BUNDLE_MANAGER_PROFILE_NOT_EXIST;
     }
     std::stringstream profileStream;
-    if (!bundleExtractor.ExtractByName(profilePath, profileStream)) {
-        APP_LOGE("extract profile failed");
+    // Cap the inflated output; maxProfileSize == 0 means no limit.
+    if (!bundleExtractor.ExtractByName(profilePath, profileStream, maxProfileSize)) {
+        APP_LOGE("extract profile failed or exceed max size %{public}zu, profilePath: %{private}s",
+            maxProfileSize, profilePath.c_str());
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }
     profile = profileStream.str();
@@ -19922,13 +19932,22 @@ ErrCode BundleDataMgr::GetAllJsonProfile(ProfileType profileType, int32_t userId
         return ERR_OK;
     }
     profileInfos.reserve(profileDataList.size());
+    size_t totalProfileSize = 0;
+    size_t totalBudget = GetMaxProfileJsonSize();
     for (const auto &data : profileDataList) {
         std::string profile;
-        if (GetJsonProfileByExtractor(data.hapPath, data.profilePath, profile) != ERR_OK) {
+        if (GetJsonProfileByExtractor(data.hapPath, data.profilePath, profile,
+            GetMaxProfileJsonSize()) != ERR_OK) {
             APP_LOGW("get json string from %{public}s failed -n %{public}s", data.profilePath.c_str(),
                 data.bundleName.c_str());
             continue;
         }
+        if ((totalBudget > 0) && (totalProfileSize + profile.size() > totalBudget)) {
+            APP_LOGW("total profile size exceed budget %{public}zu, skip bundle %{public}s, size %{public}zu",
+                totalBudget, data.bundleName.c_str(), profile.size());
+            continue;
+        }
+        totalProfileSize += profile.size();
         JsonProfileInfo profileInfo;
         profileInfo.profileType = profileType;
         profileInfo.bundleName = data.bundleName;
