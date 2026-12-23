@@ -42,11 +42,6 @@
 
 using namespace testing::ext;
 
-namespace OHOS::Security::AccessToken {
-extern int32_t g_spmPrepareHapIdentityCallCount;
-extern int32_t g_spmPrepareIdentitySessionId;
-}
-
 namespace OHOS::AppExecFwk {
 void ResetMockInstalldReconcileCache();
 void SetMockReconcileCacheResult(ErrCode result);
@@ -126,6 +121,13 @@ public:
 
     PreInstallBundleInfo source;
 };
+
+void SetUpBootInstallSignInfo(int32_t sessionId = 7)
+{
+    AT::SetSpmTrustedProvisionForHapFileForTest(HAP.substr(HAP.find_last_of('/') + 1),
+        AT::MakeSpmReleaseProvisionRawForTest(NAME, "app_gallery"));
+    AT::SetSpmCheckHapSignInfoSessionIdForTest(sessionId);
+}
 
 AT::HapTokenIdentity IdentityFor(int32_t id)
 {
@@ -703,14 +705,84 @@ HWTEST_F(BmsBootReconcileTest, AtmMissingIdentityRequiresValidSession, Function 
     Cache(file_);
     AT::SetBootReconcileResponses(ERR_OK, {}, {});
     AT::SetSpmPrepareIdentityForTest(TOKEN, IdentityFor(USER).identity.appUid);
+    // A session without a trusted profile must stop before permission checks.
+    AT::SetSpmCheckHapSignInfoSessionIdForTest(7);
     RunBoot();
-    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 1);
-    AT::g_spmPrepareIdentitySessionId = 7;
+    EXPECT_EQ(AT::g_spmCheckHapPermissionInfoCallCount, 0);
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 0);
+    SetUpBootInstallSignInfo(0);
+    RunBoot();
+    EXPECT_EQ(AT::g_spmCheckHapPermissionInfoCallCount, 0);
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 0);
+    AT::SetSpmCheckHapSignInfoSessionIdForTest(7);
     AT::SetSpmPrepareIdentityResultForTest(AT::ERR_PARAM_INVALID);
     RunBoot();
-    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 2);
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 1);
+    EXPECT_FALSE(AT::g_spmFinishInstallLastPersistent);
     EXPECT_EQ(storage_->identityWrites, 0);
-    EXPECT_EQ(AT::GetBootReconcileBatchSizes(), (std::vector<size_t> {1, 1}));
+    EXPECT_EQ(AT::GetBootReconcileBatchSizes(), (std::vector<size_t> {1, 1, 1}));
+}
+
+HWTEST_F(BmsBootReconcileTest, AtmMissingIdentityInstallsBeforePublishing, Function | SmallTest | Level1)
+{
+    if (!BundleSpmManager::IsEnabled()) {
+        GTEST_SKIP();
+    }
+    Seed();
+    ASSERT_TRUE(ReconcileCacheHelper::BuildParam(db_.bundleInfos_.at(NAME), file_));
+    Cache(file_);
+    AT::SetBootReconcileResponses(ERR_OK, {}, {});
+    SetUpBootInstallSignInfo();
+    auto item = IdentityFor(USER);
+    AT::SetSpmPrepareIdentityForTest(item.identity.tokenId, item.identity.appUid);
+    AT::SetBootCommittedIdentityForTest(item);
+    AT::g_spmCheckHapPermissionInfoRet = AT::ERR_PARAM_INVALID;
+    RunBoot();
+    EXPECT_EQ(AT::g_spmCheckHapPermissionInfoCallCount, 1);
+    EXPECT_EQ(AT::g_spmCheckHapSignInfoLastUserId, USER);
+    EXPECT_EQ(AT::g_bootInstallType, AT::InstallTypeEnum::TYPE_INSTALL);
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 0);
+    EXPECT_FALSE(AT::g_spmFinishInstallLastPersistent);
+    EXPECT_EQ(storage_->identityWrites, 0);
+
+    AT::g_spmCheckHapPermissionInfoRet = ERR_OK;
+    RunBoot();
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 1);
+    EXPECT_TRUE(AT::g_spmFinishInstallLastPersistent);
+    EXPECT_EQ(AT::g_spmFinishInstallLastModulePathCount, 1);
+    EXPECT_EQ(storage_->identityWrites, 1);
+    EXPECT_EQ(storage_->lastToken, item.identity.tokenId);
+    RunBoot();
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 1);
+    EXPECT_EQ(storage_->identityWrites, 1);
+}
+
+HWTEST_F(BmsBootReconcileTest, MissingIdentityDefersWriteOnCommitOrReadbackFailure, Function | SmallTest | Level1)
+{
+    if (!BundleSpmManager::IsEnabled()) {
+        GTEST_SKIP();
+    }
+    Seed();
+    ASSERT_TRUE(ReconcileCacheHelper::BuildParam(db_.bundleInfos_.at(NAME), file_));
+    Cache(file_);
+    AT::SetBootReconcileResponses(ERR_OK, {}, {});
+    SetUpBootInstallSignInfo();
+    const auto item = IdentityFor(USER);
+    AT::SetSpmPrepareIdentityForTest(item.identity.tokenId, item.identity.appUid);
+    AT::g_spmFinishInstallRet = AT::ERR_PARAM_INVALID;
+    RunBoot();
+    EXPECT_EQ(AT::g_spmPrepareHapIdentityCallCount, 1);
+    EXPECT_FALSE(AT::g_spmFinishInstallLastPersistent);
+    EXPECT_EQ(storage_->identityWrites, 0);
+    AT::g_spmFinishInstallRet = ERR_OK;
+    RunBoot();
+    EXPECT_TRUE(AT::g_spmFinishInstallLastPersistent);
+    EXPECT_EQ(storage_->identityWrites, 0);
+    EXPECT_EQ(GetMigrateBundleDirsOwnerCallCountForTest(), 0);
+    InnerBundleUserInfo current;
+    ASSERT_TRUE(db_.bundleInfos_.at(NAME).GetInnerBundleUserInfo(USER, current));
+    EXPECT_EQ(current.uid, item.identity.appUid);
+    EXPECT_EQ(current.accessTokenIdEx, TOKEN);
 }
 
 HWTEST_F(BmsBootReconcileTest, OnlyScannedFieldsChangeAndSecondMergeIsNoOp, Function | SmallTest | Level1)

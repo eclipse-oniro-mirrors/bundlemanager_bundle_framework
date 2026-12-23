@@ -169,6 +169,55 @@ bool RestoreIdentity(const InnerBundleInfo &info, const AT::HapBaseInfo &base,
 using InstanceKey = std::tuple<std::string, int32_t, int32_t>;
 using IdentityMap = std::map<InstanceKey, AT::Identity>;
 
+bool InstallMissingAtmIdentity(const BootScope &scope, const InnerBundleInfo &info,
+    const AT::HapBaseInfo &base, AT::Identity &identity)
+{
+    const auto &name = base.bundleName;
+    std::unique_lock packageLock(scope.db.GetBundleMutex(name), std::try_to_lock);
+    if (!packageLock.owns_lock() || !scope.CanSubmit(name)) {
+        return false;
+    }
+    const auto paths = info.GetAllHapPaths();
+    BundleInstallChecker checker;
+    ErrCode ret = ERR_OK;
+    auto session = BundleSpmManager::InstallSession::CheckSignAndInitSession(
+        base.userID, paths, info.IsPreInstallApp(), checker, ret);
+    if (ret != ERR_OK || session.GetSessionId() == 0 || !scope.CanSubmit(name)) {
+        return false;
+    }
+    const auto mode = info.IsDualModeCloneApp() ? AT::MultipleMode::SUB_MODE : AT::MultipleMode::DEFAULT_OR_MAIN_MODE;
+    AT::HapInfoCheckResult checkResult {};
+    ret = session.CheckPermissionInfo(AT::InstallTypeEnum::TYPE_INSTALL, checkResult, mode);
+    // Another user may still have the package registered in ATM.
+    if (ret == AT::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST) {
+        ret = session.CheckPermissionInfo(AT::InstallTypeEnum::TYPE_REPLACE, checkResult, mode);
+    }
+    if (ret != ERR_OK || !scope.CanSubmit(name)) {
+        return false;
+    }
+    InnerBundleInfo installing = info;
+    installing.SetAppIndex(base.instIndex);
+    AT::AccessTokenIDEx token {};
+    const bool debug = info.GetBaseApplicationInfo().appProvisionType == Constants::APP_PROVISION_TYPE_DEBUG;
+    if (session.InitToken(installing, base.userID, 0, token, checkResult, {}, nullptr, debug) != ERR_OK) {
+        return false;
+    }
+    // The verified HAPs are already installed at their final paths.
+    std::map<std::string, std::string> modulePaths;
+    for (const auto &path : paths) {
+        modulePaths.emplace(path, path);
+    }
+    if (!scope.CanSubmit(name) || session.Commit(modulePaths) != ERR_OK) {
+        return false;
+    }
+    // Read the committed appUid before migrating directories or publishing the identity.
+    if (AT::AccessTokenKit::GetHapIdentity(base, identity) != ERR_OK) {
+        return false;
+    }
+    NormalizeReconcileIdentity(identity);
+    return identity.uid > 0 && BundleUtil::GetUserIdByUid(identity.uid) == base.userID;
+}
+
 void ReconcileIdentity(const BootScope &scope, const InnerBundleInfo &info, const InnerBundleUserInfo &user,
     const IdentityMap &identities)
 {
@@ -180,8 +229,7 @@ void ReconcileIdentity(const BootScope &scope, const InnerBundleInfo &info, cons
     auto it = identities.find({name, base.userID, base.instIndex});
     AT::Identity identity {};
     if (it == identities.end()) {
-        if (!scope.CanSubmit(name) ||
-            !RestoreIdentity(info, base, user, identity, [&scope, &name] { return scope.CanSubmit(name); })) {
+        if (!InstallMissingAtmIdentity(scope, info, base, identity)) {
             APP_LOGW("boot reconcile identity recovery deferred for %{public}s user %{public}d",
                 name.c_str(), base.userID);
             return;

@@ -16,6 +16,7 @@
 #ifndef FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_TEST_MOCK_ACCESS_TOKEN_KIT_H
 #define FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_TEST_MOCK_ACCESS_TOKEN_KIT_H
 
+#include <cstdint>
 #include <map>
 #include <set>
 #include <string>
@@ -97,6 +98,15 @@ public:
 };
 
 // Test hooks for BMS unit tests only.
+extern int32_t g_spmPrepareHapIdentityCallCount;
+extern int32_t g_spmCheckHapPermissionInfoCallCount;
+extern int32_t g_spmCheckHapPermissionInfoRet;
+extern int32_t g_spmCheckHapSignInfoLastUserId;
+extern int32_t g_spmFinishInstallRet;
+extern bool g_spmFinishInstallLastPersistent;
+extern int32_t g_spmFinishInstallLastModulePathCount;
+extern InstallTypeEnum g_bootInstallType;
+void SetBootCommittedIdentityForTest(const HapTokenIdentity& identity);
 void SetBootReconcileResponses(int32_t listResult, const std::vector<HapTokenIdentity>& identities,
     const std::vector<int32_t>& pathResults);
 std::vector<size_t> GetBootReconcileBatchSizes();
