@@ -33,6 +33,12 @@ using namespace OHOS::AAFwk;
 namespace {
 constexpr const char* NS_NAME_DEFAULTAPPMANAGER = "@ohos.bundle.defaultAppManager.defaultAppManager";
 constexpr const char* APPLICATIONTYPE_CLASSNAME = "@ohos.bundle.defaultAppManager.defaultAppManager.ApplicationType";
+constexpr const char* MAP_CLASS_NAME = "std.core.Map";
+constexpr const char* MAP_CONSTRUCTOR_NAME = "<ctor>";
+constexpr const char* MAP_CONSTRUCTOR_SIGNATURE =
+    "X{C{std.core.Iterable}C{std.core.Null}C{std.core.ReadonlyArray}}:";
+constexpr const char* MAP_SET_METHOD_NAME = "set";
+constexpr const char* MAP_SET_METHOD_SIGNATURE = "YY:C{std.core.Map}";
 } // namespace
 
 static bool ParseType(ani_env *env, ani_string aniType, std::string& result)
@@ -152,14 +158,12 @@ static ani_object AniGetDefaultApplicationCandidates(ani_env *env,
 static ani_object ConvertPresetBundleInfoMap(ani_env *env, const std::map<std::string, BundleInfo> &bundleInfos)
 {
     ani_class cls = nullptr;
-    static const std::string className = "std.core.Map";
-    if (env->FindClass(className.c_str(), &cls) != ANI_OK || cls == nullptr) {
+    if (env->FindClass(MAP_CLASS_NAME, &cls) != ANI_OK || cls == nullptr) {
         APP_LOGE("FindClass std.core.Map failed");
         return nullptr;
     }
     ani_method mapCtor = nullptr;
-    if (env->Class_FindMethod(cls, "<ctor>",
-        "X{C{std.core.Iterable}C{std.core.Null}C{std.core.ReadonlyArray}}:", &mapCtor) != ANI_OK) {
+    if (env->Class_FindMethod(cls, MAP_CONSTRUCTOR_NAME, MAP_CONSTRUCTOR_SIGNATURE, &mapCtor) != ANI_OK) {
         APP_LOGE("Find Map ctor failed");
         return nullptr;
     }
@@ -174,7 +178,7 @@ static ani_object ConvertPresetBundleInfoMap(ani_env *env, const std::map<std::s
         return nullptr;
     }
     ani_method setMethod = nullptr;
-    if (env->Class_FindMethod(cls, "set", "YY:C{std.core.Map}", &setMethod) != ANI_OK) {
+    if (env->Class_FindMethod(cls, MAP_SET_METHOD_NAME, MAP_SET_METHOD_SIGNATURE, &setMethod) != ANI_OK) {
         APP_LOGE("Find Map set failed");
         return nullptr;
     }

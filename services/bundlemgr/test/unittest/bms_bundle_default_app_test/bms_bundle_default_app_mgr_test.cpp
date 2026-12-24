@@ -3124,7 +3124,6 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetBundleInfo_NotPreInstall_0001,
     dataMgr->AddUserId(USER_ID);
     AddInnerBundleInfo(BUNDLE_NAME, 0); // installed, but isPreInstallApp stays false
     ScopeGuard guard([&] { ResetDataMgr(); });
- 
     BundleInfo bundleInfo;
     auto ret = DefaultAppMgr::GetInstance().GetPresetBundleInfo(USER_ID, BUNDLE_NAME, bundleInfo);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
@@ -3142,7 +3141,6 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_DbNull_0001,
     auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
     DefaultAppMgr::GetInstance().defaultAppDb_ = nullptr;
     ScopeGuard guard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
- 
     std::map<std::string, BundleInfo> bundleInfos;
     auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("", bundleInfos);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
@@ -3167,7 +3165,6 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_InvalidAppType
     auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
     DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
     ScopeGuard guard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
- 
     std::map<std::string, BundleInfo> bundleInfos;
     auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("abc/*", bundleInfos);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INVALID_TYPE);
@@ -3224,7 +3221,6 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, HostImpl_GetPresetDelegates_0001,
         DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
         ResetDataMgr();
     });
- 
     DefaultAppHostImpl hostImpl;
     std::map<std::string, BundleInfo> bundleInfos;
     auto ret = hostImpl.GetPresetDefaultApplications("", bundleInfos);
