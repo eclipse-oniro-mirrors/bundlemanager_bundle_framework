@@ -76,7 +76,7 @@ private:
         InnerBundleInfo &newInfo,
         bool copyHapToInstallPath = false);
     ErrCode MoveSoToRealPath(
-        const std::string &moduleName, const std::string &versionDir,
+        const std::string &moduleName, uint32_t versionCode,
         const std::string &nativeLibraryPath);
     void MergeBundleInfos(InnerBundleInfo &info);
     ErrCode SaveBundleInfoToStorage();

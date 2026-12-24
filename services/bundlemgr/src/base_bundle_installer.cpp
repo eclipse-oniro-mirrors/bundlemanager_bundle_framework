@@ -119,7 +119,6 @@ constexpr const char* BACKUP_BUNDLES = "/backup/bundles/";
 const int64_t FIVE_MB = 1024 * 1024 * 5; // 5MB
 constexpr const char* DEBUG_APP_IDENTIFIER = "DEBUG_LIB_ID";
 constexpr const char* SKILL_URI_SCHEME_HTTPS = "https";
-constexpr const char* LIBS_TMP = "libs+tmp";
 constexpr const char* PRIVILEGE_ALLOW_HDC_INSTALL = "AllowHdcInstall";
 constexpr const char* KEY_STORAGE_SIZE = "storageSize";
 constexpr int32_t KEEP_DATA_PRELOAD_ENABLED = 1;
@@ -10308,7 +10307,7 @@ std::string BaseBundleInstaller::GetRealSoPath(const std::string &bundleName,
     if (isNeedDeleteOldPath) {
         realSoDir.append(Constants::BUNDLE_CODE_DIR).append(ServiceConstants::PATH_SEPARATOR)
             .append(bundleName).append(ServiceConstants::PATH_SEPARATOR)
-            .append(LIBS_TMP);
+            .append(ServiceConstants::LIBS_TMP_DIR);
     } else {
         realSoDir.append(Constants::BUNDLE_CODE_DIR).append(ServiceConstants::PATH_SEPARATOR)
             .append(bundleName).append(ServiceConstants::PATH_SEPARATOR)
@@ -10399,7 +10398,8 @@ ErrCode BaseBundleInstaller::MoveSoFileToRealInstallationDir(
         // first delete libs+tmp dir, make sure is empty
         std::string tempSoDir;
         tempSoDir.append(Constants::BUNDLE_CODE_DIR).append(ServiceConstants::PATH_SEPARATOR)
-            .append(bundleCodePathName).append(ServiceConstants::PATH_SEPARATOR).append(LIBS_TMP);
+            .append(bundleCodePathName).append(ServiceConstants::PATH_SEPARATOR)
+            .append(ServiceConstants::LIBS_TMP_DIR);
         InstalldClient::GetInstance()->RemoveDir(tempSoDir, BundleDirScene::REMOVE_BUNDLE_LIB_DIR, bundleName);
     }
     for (const auto &info : infos) {
@@ -10432,8 +10432,9 @@ ErrCode BaseBundleInstaller::MoveSoFileToRealInstallationDir(
                 LOG_NOFUNC_W(BMS_TAG_INSTALLER, "%{public}s not existed", realSoDir.c_str());
                 InstalldClient::GetInstance()->CreateBundleDir(bundleName, BundleDirScene::SO_DIR, realSoDir);
             }
-            auto result = InstalldClient::GetInstance()->MoveFiles(
-                tempSoDir, realSoDir, bundleName, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+            auto result = InstalldClient::GetInstance()->MoveHapSoFilesToRealPath(
+                bundleName, info.second.GetCurrentModulePackage(), nativeLibraryPath, isBundleUpdate,
+                needDeleteOldLibraryPath);
             if (result != ERR_OK) {
                 LOG_E(BMS_TAG_INSTALLER, "move file to real path failed %{public}d", result);
                 return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;

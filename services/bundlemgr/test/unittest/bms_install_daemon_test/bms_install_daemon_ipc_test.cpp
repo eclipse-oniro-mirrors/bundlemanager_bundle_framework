@@ -43,6 +43,7 @@ constexpr int64_t LAST_MODIFY_TIME = 8707247;
 constexpr bool IS_DIR = false;
 std::string TEST_STRING = "test.string";
 const std::string TEST_BUNDLE_NAME = "com.example.test";
+constexpr uint32_t TEST_VERSION_CODE = 1;
 const std::string TEST_BUNDLE_DIR = "/data/app/el1/bundle/public/com.example.test";
 const std::string TEST_SYSTEM_OPTIMIZE_DIR = "/data/app/el1/100/system_optimize/";
 }; // namespace
@@ -987,16 +988,30 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_3400, Function | SmallTest |
 
 /**
  * @tc.number: InstalldProxyTest_3500
- * @tc.name: test Marshalling function of MoveFiles
- * @tc.desc: 1. calling MoveFiles of proxy
+ * @tc.name: test Marshalling function of MoveModuleSoFilesToRealPath
+ * @tc.desc: 1. calling MoveModuleSoFilesToRealPath of proxy
 */
 HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_3500, Function | SmallTest | Level0)
 {
     sptr<InstalldProxy> installdProxy = new (std::nothrow) InstalldProxy(nullptr);
     EXPECT_NE(installdProxy, nullptr);
 
-    auto ret =
-        installdProxy->MoveFiles(TEST_STRING, TEST_STRING, TEST_BUNDLE_NAME, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+    auto ret = installdProxy->MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, TEST_VERSION_CODE, TEST_STRING,
+        TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_INSTALLD_SERVICE_ERROR);
+}
+
+/**
+ * @tc.number: InstalldProxyTest_3501
+ * @tc.name: test Marshalling function of MoveHapSoFilesToRealPath
+ * @tc.desc: 1. calling MoveHapSoFilesToRealPath of proxy
+*/
+HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_3501, Function | SmallTest | Level0)
+{
+    sptr<InstalldProxy> installdProxy = new (std::nothrow) InstalldProxy(nullptr);
+    EXPECT_NE(installdProxy, nullptr);
+
+    auto ret = installdProxy->MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, TEST_STRING, TEST_STRING, false, false);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALL_INSTALLD_SERVICE_ERROR);
 }
 
@@ -1344,15 +1359,15 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_5600, Function | SmallTest |
 
 /**
  * @tc.number: InstalldProxyTest_5700
- * @tc.name: test Marshalling function of MoveFiles
- * @tc.desc: 1. calling MoveFiles of proxy
+ * @tc.name: test Marshalling function of MoveHapSoFilesToRealPath
+ * @tc.desc: 1. calling MoveHapSoFilesToRealPath of proxy
  */
 HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_5700, Function | SmallTest | Level0)
 {
     auto proxy = GetInstallProxy();
     ASSERT_NE(proxy, nullptr);
 
-    auto ret = proxy->MoveFiles(TEST_STRING, TEST_STRING, TEST_BUNDLE_NAME, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+    auto ret = proxy->MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, TEST_STRING, TEST_STRING, false, false);
     EXPECT_EQ(ret, ERR_OK);
 }
 

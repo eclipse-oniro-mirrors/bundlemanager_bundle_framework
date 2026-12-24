@@ -1205,18 +1205,35 @@ void FuzzExtractDriverSoFiles(InstalldHost& host, FuzzedDataProvider& fdp)
     host.HandExtractDriverSoFiles(data, reply);
 }
 
-// HandMoveFiles: ReadString16(srcDir), ReadString16(desDir), ReadString16(bundleName), ReadInt32(scene)
-void FuzzMoveFiles(InstalldHost& host, FuzzedDataProvider& fdp)
+// HandMoveModuleSoFilesToRealPath: ReadString16(bundleName), ReadUint32(versionCode), ReadString16(moduleName),
+// ReadString16(nativeLibraryPath)
+void FuzzMoveModuleSoFilesToRealPath(InstalldHost& host, FuzzedDataProvider& fdp)
 {
     MessageParcel data;
     PrepareParcel<InstalldHost>(data);
     MessageParcel reply;
-    WriteString16Field(data, fdp);  // srcDir
-    WriteString16Field(data, fdp);  // desDir
-    WriteString16Field(data, fdp); // bundleName
-    WriteInt32Field(data, fdp);                              // scene
+    WriteString16Field(data, fdp);  // bundleName
+    WriteUint32Field(data, fdp);    // versionCode
+    WriteString16Field(data, fdp);  // moduleName
+    WriteString16Field(data, fdp);  // nativeLibraryPath
     FinishParcel(data);
-    host.HandMoveFiles(data, reply);
+    host.HandMoveModuleSoFilesToRealPath(data, reply);
+}
+
+// HandMoveHapSoFilesToRealPath: ReadString16(bundleName), ReadString16(moduleName), ReadString16(nativeLibraryPath),
+// ReadBool(isBundleUpdate), ReadBool(needDeleteOldLibraryPath)
+void FuzzMoveHapSoFilesToRealPath(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
+    WriteString16Field(data, fdp);  // nativeLibraryPath
+    WriteBoolField(data, fdp);      // isBundleUpdate
+    WriteBoolField(data, fdp);      // needDeleteOldLibraryPath
+    FinishParcel(data);
+    host.HandMoveHapSoFilesToRealPath(data, reply);
 }
 
 // HandRemoveSignProfile: ReadString16(bundleName)
@@ -1403,7 +1420,7 @@ enum InstalldMethod {
     FUZZGETBUNDLEINODECOUNT,
     FUZZCOPYFILES,
     FUZZEXTRACTDRIVERSOFILES,
-    FUZZMOVEFILES,
+    FUZZMOVEMODULESOFILESTOREALPATH,
     FUZZREMOVESIGNPROFILE,
     FUZZEXTRACTENCRYPTEDSOFILES,
     FUZZGETNATIVELIBRARYFILENAMES,
@@ -1411,6 +1428,7 @@ enum InstalldMethod {
     FUZZGETCACHEDISKUSAGEFROMPATH,
     FUZZPROCESSBUNDLEINSTALLNATIVE,
     FUZZEXTRACTQUICKFIXSOFILE,
+    FUZZMOVEHAPSOFILESTOREALPATH,
     INSTALLD_METHOD_MAX,
 };
 
@@ -1513,7 +1531,9 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         case FUZZGETBUNDLEINODECOUNT: FuzzGetBundleInodeCount(installdHost, fdp); break;
         case FUZZCOPYFILES: FuzzCopyFiles(installdHost, fdp);          break;
         case FUZZEXTRACTDRIVERSOFILES: FuzzExtractDriverSoFiles(installdHost, fdp); break;
-        case FUZZMOVEFILES: FuzzMoveFiles(installdHost, fdp);          break;
+        case FUZZMOVEMODULESOFILESTOREALPATH:
+            FuzzMoveModuleSoFilesToRealPath(installdHost, fdp); break;
+        case FUZZMOVEHAPSOFILESTOREALPATH: FuzzMoveHapSoFilesToRealPath(installdHost, fdp); break;
         case FUZZREMOVESIGNPROFILE: FuzzRemoveSignProfile(installdHost, fdp); break;
         case FUZZEXTRACTENCRYPTEDSOFILES: FuzzExtractEncryptedSoFiles(installdHost, fdp); break;
         case FUZZGETNATIVELIBRARYFILENAMES: FuzzGetNativeLibraryFileNames(installdHost, fdp); break;

@@ -591,7 +591,7 @@ ErrCode InnerSharedBundleInstaller::ExtractSharedBundles(const std::string &bund
     bool isCompressNativeLibs = newInfo.IsCompressNativeLibs(moduleName);
     if (isCompressNativeLibs) {
         // move so to real path
-        result = MoveSoToRealPath(moduleName, versionDir);
+        result = MoveSoToRealPath(moduleName, versionCode);
         CHECK_RESULT(result, "move so to real path failed %{public}d");
     }
     // dedup so: link the so files recorded in the HSP dedupfiles.json into
@@ -924,28 +924,30 @@ ErrCode InnerSharedBundleInstaller::SaveHspToRealInstallationDir(const std::stri
     return ERR_OK;
 }
 
-ErrCode InnerSharedBundleInstaller::MoveSoToRealPath(const std::string &moduleName, const std::string &versionDir)
+ErrCode InnerSharedBundleInstaller::MoveSoToRealPath(const std::string &moduleName, uint32_t versionCode)
 {
+    std::string versionDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName_ +
+        ServiceConstants::PATH_SEPARATOR + HSP_VERSION_PREFIX + std::to_string(versionCode);
     // 1. move so files to real installation dir
     std::string realSoPath = versionDir + ServiceConstants::PATH_SEPARATOR + nativeLibraryPath_ +
         ServiceConstants::PATH_SEPARATOR;
     ErrCode result = MkdirIfNotExist(BundleDirScene::SO_DIR, realSoPath);
     CHECK_RESULT(result, "check module dir failed %{public}d");
 
-    std::string tempNativeLibraryPath = ObtainTempSoPath(moduleName, nativeLibraryPath_);
-    if (tempNativeLibraryPath.empty()) {
+    if (nativeLibraryPath_.empty()) {
         APP_LOGI("no so libs existed");
         return ERR_OK;
     }
-    std::string tempSoPath = versionDir + ServiceConstants::PATH_SEPARATOR + tempNativeLibraryPath;
+    std::string tempSoPath = versionDir + ServiceConstants::PATH_SEPARATOR +
+        ObtainTempSoPath(moduleName, nativeLibraryPath_);
     // check path whether exist
     if (!BundleUtil::IsExistDirNoLog(tempSoPath)) {
         APP_LOGI("-m %{public}s -err %{public}d so path not exist, no need to move", moduleName.c_str(), errno);
         return ERR_OK;
     }
     APP_LOGD("move so files from path %{public}s to path %{public}s", tempSoPath.c_str(), realSoPath.c_str());
-    result = InstalldClient::GetInstance()->MoveFiles(
-        tempSoPath, realSoPath, bundleName_, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+    result = InstalldClient::GetInstance()->MoveModuleSoFilesToRealPath(
+        bundleName_, versionCode, moduleName, nativeLibraryPath_);
     if (result != ERR_OK) {
         APP_LOGE("move file to real path failed %{public}d", result);
         return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;

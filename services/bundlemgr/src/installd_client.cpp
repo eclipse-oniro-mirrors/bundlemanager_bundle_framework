@@ -956,14 +956,26 @@ ErrCode InstalldClient::CheckEncryption(const CheckEncryptionParam &checkEncrypt
     return CallService(&IInstalld::CheckEncryption, checkEncryptionParam, isEncryption);
 }
 
-ErrCode InstalldClient::MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
-    BundleDirScene scene)
+ErrCode InstalldClient::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
 {
-    if (srcDir.empty() || desDir.empty() || bundleName.empty()) {
-        APP_LOGE("src dir or des dir or bundle name is empty");
+    if (bundleName.empty() || moduleName.empty() || nativeLibraryPath.empty()) {
+        APP_LOGE("bundle name or module name or native library path is empty");
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
-    return CallService(&IInstalld::MoveFiles, srcDir, desDir, bundleName, scene);
+    return CallService(&IInstalld::MoveModuleSoFilesToRealPath, bundleName, versionCode, moduleName,
+        nativeLibraryPath);
+}
+
+ErrCode InstalldClient::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
+{
+    if (bundleName.empty() || moduleName.empty() || nativeLibraryPath.empty()) {
+        APP_LOGE("bundle name or module name or native library path is empty");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::MoveHapSoFilesToRealPath, bundleName, moduleName, nativeLibraryPath,
+        isBundleUpdate, needDeleteOldLibraryPath);
 }
 
 ErrCode InstalldClient::ExtractDriverSoFiles(const std::string &srcPath,

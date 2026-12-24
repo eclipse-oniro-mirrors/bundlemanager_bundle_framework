@@ -839,7 +839,7 @@ ErrCode AppServiceFwkInstaller::ProcessNativeLibrary(
             CHECK_RESULT(result, "fail to VerifyCodeSignature, error is %{public}d");
         }
         // move so to real path
-        result = MoveSoToRealPath(moduleName, versionDir, nativeLibraryPath_);
+        result = MoveSoToRealPath(moduleName, newInfo.GetVersionCode(), nativeLibraryPath_);
         CHECK_RESULT(result, "Move so to real path failed %{public}d");
     } else {
         std::vector<std::string> fileNames;
@@ -901,9 +901,12 @@ ErrCode AppServiceFwkInstaller::SaveBundleInfoToStorage()
 }
 
 ErrCode AppServiceFwkInstaller::MoveSoToRealPath(
-    const std::string &moduleName, const std::string &versionDir,
+    const std::string &moduleName, uint32_t versionCode,
     const std::string &nativeLibraryPath)
 {
+    std::string versionDir = std::string(AppExecFwk::Constants::BUNDLE_CODE_DIR) +
+        AppExecFwk::ServiceConstants::PATH_SEPARATOR + bundleName_ +
+        AppExecFwk::ServiceConstants::PATH_SEPARATOR + HSP_VERSION_PREFIX + std::to_string(versionCode);
     // 1. move so files to real installation dir
     std::string realSoPath = versionDir + AppExecFwk::ServiceConstants::PATH_SEPARATOR
         + nativeLibraryPath + AppExecFwk::ServiceConstants::PATH_SEPARATOR;
@@ -926,8 +929,8 @@ ErrCode AppServiceFwkInstaller::MoveSoToRealPath(
         APP_LOGI("temp so dir not exist");
         return ERR_OK;
     }
-    result = InstalldClient::GetInstance()->MoveFiles(
-        tempSoPath, realSoPath, bundleName_, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+    result = InstalldClient::GetInstance()->MoveModuleSoFilesToRealPath(
+        bundleName_, versionCode, moduleName, nativeLibraryPath);
     if (result != ERR_OK) {
         APP_LOGE("Move to real path failed %{public}d", result);
         return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;

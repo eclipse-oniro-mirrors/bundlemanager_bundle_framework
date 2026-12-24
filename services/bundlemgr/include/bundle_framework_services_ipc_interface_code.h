@@ -54,7 +54,7 @@ enum class InstalldInterfaceCode : uint32_t {
     IS_EXIST_FILE = 26,
     IS_EXIST_AP_FILE = 27,
     VERIFY_CODE_SIGNATURE = 28,
-    MOVE_FILES = 29,
+    // MOVE_FILES = 29,    // deprecated: removed as unused
     EXTRACT_DRIVER_SO_FILE = 30,
     CHECK_ENCRYPTION = 31,
     EXTRACT_CODED_SO_FILE = 32,
@@ -169,6 +169,8 @@ enum class InstalldInterfaceCode : uint32_t {
     MOVE_EXTEND_RESOURCE_FILE_TO_INSTALL_DIR = 163,
     MOVE_HSP_TO_INSTALL_DIR = 164,
     MOVE_ABC_FILE_TO_REAL_DIR = 165,
+    MOVE_MODULE_SO_FILES_TO_REAL_PATH = 166,
+    MOVE_HAP_SO_FILES_TO_REAL_PATH = 167,
 };
 
 } // namespace AppExecFwk

@@ -358,7 +358,9 @@ private:
 
     bool HandleCheckEncryption(MessageParcel &data, MessageParcel &reply);
 
-    bool HandMoveFiles(MessageParcel &data, MessageParcel &reply);
+    bool HandMoveModuleSoFilesToRealPath(MessageParcel &data, MessageParcel &reply);
+
+    bool HandMoveHapSoFilesToRealPath(MessageParcel &data, MessageParcel &reply);
 
     bool HandExtractDriverSoFiles(MessageParcel &data, MessageParcel &reply);
 

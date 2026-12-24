@@ -38,6 +38,11 @@ int32_t g_migrateBundleDirsOwnerRet = 0;
 static int32_t g_linkDedupedSoCallCount = 0;
 static int32_t g_linkDedupedSoIpcRet = ERR_OK;
 static uint32_t g_linkDedupedSoResultCode = 0;
+// MoveSoToRealPath knobs: call count plus an injected IPC ret, so the caller tests can reach the failure
+// branch of the foundation callers without a failing installd service. Internal linkage for the same
+// reason as the LinkDedupedSo knobs; tests arm them via the *ForTest accessors below, never extern.
+static int32_t g_moveSoToRealPathCallCount = 0;
+static int32_t g_moveSoToRealPathIpcRet = ERR_OK;
 // Shared-HSP save chain stub knob (MoveSharedHspToCodeDir + VerifyCodeSignatureForHap):
 // an unsigned fixture cannot pass the signature step, so normal-flow tests stub both
 int32_t g_sharedHspSaveStubRet = -1;
@@ -268,6 +273,22 @@ void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet)
 void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode)
 {
     g_linkDedupedSoResultCode = resultCode;
+}
+
+void ResetMoveSoToRealPathStateForTest()
+{
+    g_moveSoToRealPathCallCount = 0;
+    g_moveSoToRealPathIpcRet = ERR_OK;
+}
+
+int32_t GetMoveSoToRealPathCallCountForTest()
+{
+    return g_moveSoToRealPathCallCount;
+}
+
+void SetMoveSoToRealPathIpcRetForTest(int32_t ipcRet)
+{
+    g_moveSoToRealPathIpcRet = ipcRet;
 }
 
 // RenameDriverSoFile knobs: call count plus the captured params, so the driver install tests can assert
@@ -1281,13 +1302,32 @@ ErrCode InstalldClient::CheckEncryption(const CheckEncryptionParam &checkEncrypt
     return CallService(&IInstalld::CheckEncryption, checkEncryptionParam, isEncryption);
 }
 
-ErrCode InstalldClient::MoveFiles(const std::string &srcDir, const std::string &desDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldClient::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
 {
-    if (srcDir.empty() || desDir.empty()) {
+    if (bundleName.empty() || moduleName.empty() || nativeLibraryPath.empty()) {
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
-    return CallService(&IInstalld::MoveFiles, srcDir, desDir, bundleName, scene);
+    g_moveSoToRealPathCallCount++;
+    if (g_moveSoToRealPathIpcRet != ERR_OK) {
+        return g_moveSoToRealPathIpcRet;
+    }
+    return CallService(&IInstalld::MoveModuleSoFilesToRealPath, bundleName, versionCode, moduleName,
+        nativeLibraryPath);
+}
+
+ErrCode InstalldClient::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
+{
+    if (bundleName.empty() || moduleName.empty() || nativeLibraryPath.empty()) {
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    g_moveSoToRealPathCallCount++;
+    if (g_moveSoToRealPathIpcRet != ERR_OK) {
+        return g_moveSoToRealPathIpcRet;
+    }
+    return CallService(&IInstalld::MoveHapSoFilesToRealPath, bundleName, moduleName, nativeLibraryPath,
+        isBundleUpdate, needDeleteOldLibraryPath);
 }
 
 ErrCode InstalldClient::ExtractDriverSoFiles(const std::string &srcPath,

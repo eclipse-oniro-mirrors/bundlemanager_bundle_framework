@@ -817,16 +817,30 @@ HWTEST_F(BmsInstalldHostTest, HandleCheckEncryption_0100, Function | SmallTest |
 }
 
 /**
- * @tc.number: HandMoveFiles_0100
- * @tc.name: test HandMoveFiles
- * @tc.desc: 1.HandMoveFiles test
+ * @tc.number: HandMoveModuleSoFilesToRealPath_0100
+ * @tc.name: test HandMoveModuleSoFilesToRealPath
+ * @tc.desc: 1.HandMoveModuleSoFilesToRealPath test
  */
-HWTEST_F(BmsInstalldHostTest, HandMoveFiles_0100, Function | SmallTest | Level1)
+HWTEST_F(BmsInstalldHostTest, HandMoveModuleSoFilesToRealPath_0100, Function | SmallTest | Level1)
 {
     InstalldHost installdHost;
     MessageParcel data;
     MessageParcel reply;
-    bool res = installdHost.HandMoveFiles(data, reply);
+    bool res = installdHost.HandMoveModuleSoFilesToRealPath(data, reply);
+    EXPECT_TRUE(res);
+}
+
+/**
+ * @tc.number: HandMoveHapSoFilesToRealPath_0100
+ * @tc.name: test HandMoveHapSoFilesToRealPath
+ * @tc.desc: 1.HandMoveHapSoFilesToRealPath test
+ */
+HWTEST_F(BmsInstalldHostTest, HandMoveHapSoFilesToRealPath_0100, Function | SmallTest | Level1)
+{
+    InstalldHost installdHost;
+    MessageParcel data;
+    MessageParcel reply;
+    bool res = installdHost.HandMoveHapSoFilesToRealPath(data, reply);
     EXPECT_TRUE(res);
 }
 
