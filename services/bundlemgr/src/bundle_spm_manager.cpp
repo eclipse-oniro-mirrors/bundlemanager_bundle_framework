@@ -343,7 +343,8 @@ BundleSpmManager::InstallSession::InstallSession(InstallSession &&other) noexcep
     : sessionId_(other.sessionId_), committed_(other.committed_),
       identityPrepared_(other.identityPrepared_),
       hapVerifyResults_(std::move(other.hapVerifyResults_)),
-      createdHapPathMap_(std::move(other.createdHapPathMap_))
+      createdHapPathMap_(std::move(other.createdHapPathMap_)),
+      cachedPolicyMap_(std::move(other.cachedPolicyMap_))
 {
     other.sessionId_ = 0;
     other.committed_ = false;
@@ -363,6 +364,7 @@ BundleSpmManager::InstallSession &BundleSpmManager::InstallSession::operator=(
         identityPrepared_ = other.identityPrepared_;
         hapVerifyResults_ = std::move(other.hapVerifyResults_);
         createdHapPathMap_ = std::move(other.createdHapPathMap_);
+        cachedPolicyMap_ = std::move(other.cachedPolicyMap_);
         other.sessionId_ = 0;
         other.committed_ = false;
         other.identityPrepared_ = false;
@@ -863,28 +865,49 @@ int32_t BundleSpmManager::InstallSession::VerifyPermission(const std::string &bu
     if (!IsEnabled()) {
         return BundlePermissionMgr::VerifyPermission(bundleName, permission, userId);
     }
-    // SPM ON: query the policy cached in the session instead of the installed token.
-    Security::AccessToken::BundlePolicyInfo policyInfo;
-    int32_t ret = Security::AccessToken::AccessTokenKit::GetCachePolicyBySessionId(sessionId_,
-        bundleName, policyInfo);
-    if (ret != Security::AccessToken::AccessTokenKitRet::RET_SUCCESS) {
-        // The session policy is unavailable (session gone / query failed): the
-        // permission cannot be verified — deny with the registered code instead
-        // of leaking a raw AT code through the facade boundary.
-        LOG_NOFUNC_E(BMS_TAG_INSTALLER,
-            "VerifyPermission session policy query failed, bundleName:%{public}s ret %{public}d",
-            bundleName.c_str(), ret);
-        return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
-    }
-    for (const auto &reqPermission : policyInfo.reqPermissions) {
-        if (reqPermission == permission) {
-            return ERR_OK;
+    // SPM ON: query the policy cached in the session instead of the installed
+    // token. Calling contract: the gates run only between CheckPermissionInfo
+    // (which builds the session policy) and Commit/Rollback (which end the
+    // session and drop the cache) — a query before the policy is built would
+    // cache the still-empty policy (a permanent deny), and a query after the
+    // session ended would serve a stale grant.
+    // The answer is cached per bundleName for the whole install: the AT-side
+    // session policy is immutable after CheckHapPermissionInfo (the mid-flow
+    // UpdateHapPolicy/PrepareHapIdentity calls write other session fields), so
+    // a repeated query would return identical data — without the cache the
+    // multi-hap update loop alone queries once per module.
+    auto cached = cachedPolicyMap_.find(bundleName);
+    if (cached == cachedPolicyMap_.end()) {
+        Security::AccessToken::BundlePolicyInfo policyInfo;
+        int32_t ret = Security::AccessToken::AccessTokenKit::GetCachePolicyBySessionId(sessionId_,
+            bundleName, policyInfo);
+        if (ret != Security::AccessToken::AccessTokenKitRet::RET_SUCCESS) {
+            // The session policy is unavailable (session gone / query failed): the
+            // permission cannot be verified — deny with the registered code instead
+            // of leaking a raw AT code through the facade boundary. Not cached: the
+            // next gate retries the raw query instead of sticking to the denial.
+            LOG_NOFUNC_E(BMS_TAG_INSTALLER,
+                "VerifyPermission session policy query failed, bundleName:%{public}s ret %{public}d",
+                bundleName.c_str(), ret);
+            return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
         }
+        // Index the granted permissions once: the gates then match in O(1)
+        // instead of rescanning the list on every call.
+        cached = cachedPolicyMap_.emplace(bundleName,
+            std::unordered_set<std::string>(policyInfo.reqPermissions.begin(),
+                policyInfo.reqPermissions.end())).first;
+    } else {
+        // The AT side may have dropped the session behind our back (its idle
+        // timeout cleans lazily) — make the served answer diagnosable so a
+        // stale grant is visible instead of silently fail-open.
+        LOG_NOFUNC_D(BMS_TAG_INSTALLER,
+            "VerifyPermission session policy cache hit, bundleName:%{public}s sessionId:%{public}d",
+            bundleName.c_str(), sessionId_);
     }
     // Not granted in this session's cached policy: a registered BMS error code
     // instead of a bare -1 (the ON-mode unit tests pin the code path, callers
     // see a diagnosable value).
-    return ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
+    return cached->second.count(permission) > 0 ? ERR_OK : ERR_BUNDLE_MANAGER_PERMISSION_DENIED;
 }
 
 int32_t BundleSpmManager::InstallSession::Commit(const std::map<std::string, std::string>
@@ -900,6 +923,11 @@ int32_t BundleSpmManager::InstallSession::Commit(const std::map<std::string, std
     const std::map<std::string, std::string> &pathMap =
         (modulePathMap.empty() && !createdHapPathMap_.empty()) ? createdHapPathMap_ : modulePathMap;
     int32_t ret = BundleSpmManager::FinishHapInstall(sessionId_, true, pathMap);
+    // The session reached its end with the commit regardless of the outcome
+    // (FinishInstall removes it on success; an error leaves the AT-side state
+    // ambiguous): drop the cached policy answers so no post-commit query
+    // serves a stale grant.
+    cachedPolicyMap_.clear();
     if (ret == ERR_OK) {
         committed_ = true;
         // FinishHapInstall already cleared the installd provision cache on its
@@ -919,6 +947,11 @@ int32_t BundleSpmManager::InstallSession::Rollback()
     }
     int32_t ret = BundleSpmManager::FinishHapInstall(sessionId_, false, {});
     ClearInstalldProvisionCache();
+    // The rollback decision invalidates the cached answers regardless of the
+    // FinishInstall outcome (an error leaves the AT-side session state
+    // ambiguous — it may already be closed): drop them unconditionally instead
+    // of risking a stale grant on a later query.
+    cachedPolicyMap_.clear();
     if (ret == ERR_OK) {
         // The session is closed on the AT side; clear the local id so neither the
         // destructor nor a move assignment rolls the same session back twice

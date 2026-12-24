@@ -18,6 +18,7 @@
 
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "accesstoken_kit.h"
@@ -234,6 +235,30 @@ public:
         bool identityPrepared_ = false;
         std::vector<Security::Verify::HapVerifyResult> hapVerifyResults_;
         std::map<std::string, std::string> createdHapPathMap_;
+        // Session-scoped cache of the GetCachePolicyBySessionId answers, keyed by
+        // the bundleName the callers verified with. The AT side matches a session
+        // against exactly one bundle name, so a dual-mode call site querying both
+        // the prefixed effective name and the original one gets one successful
+        // answer and one failing query — only successes are cached, a failure
+        // keeps the raw retry-on-next-call (deny) semantics. The AT-side session
+        // policy is immutable after CheckHapPermissionInfo — the mid-flow
+        // UpdateHapPolicy/PrepareHapIdentity calls write other session fields —
+        // so the first successful answer is reused for the whole install instead
+        // of one IPC per mid-install gate (the multi-hap update loop alone would
+        // query once per module otherwise). The granted permissions are indexed
+        // once into a set so the gates match in O(1). Lifetime contract: the cache
+        // is valid only while the AT-side session is alive — the AT side drops a
+        // session one hour after its creation (cleaned lazily) and FinishInstall
+        // removes it on commit or rollback; Commit/Rollback clear the cache
+        // locally, but an install stuck past the AT timeout keeps serving the
+        // stale grant until its (doomed) commit fails. Concurrency: no lock —
+        // no cross-thread access exists. Each install task owns its installer
+        // (and this session) exclusively and runs the whole lifecycle (session
+        // init, the gates, Commit/Rollback) on one task thread; same-name
+        // installs serialize on the per-bundle mutex; and the actually shared
+        // resource — the AT-side session cache — is locked on the AT side.
+        // mutable because VerifyPermission is const.
+        mutable std::map<std::string, std::unordered_set<std::string>> cachedPolicyMap_;
     };
 
     enum class TokenDeleteType {
