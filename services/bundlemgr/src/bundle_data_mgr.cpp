@@ -3524,9 +3524,11 @@ void BundleDataMgr::ImplicitQueryAllAbilityInfosV9(const Want &want, int32_t fla
         for (const auto &item : bundleInfos_) {
             const InnerBundleInfo &innerBundleInfo = item.second;
             auto bundleType = innerBundleInfo.GetApplicationBundleType();
-            if (bundleType == BundleType::SHARED || bundleType == BundleType::APP_SERVICE_FWK) {
+            bool isSystemHspWithoutEntry = (bundleType == BundleType::APP_SERVICE_FWK) &&
+                !innerBundleInfo.HasEntry();
+            if (bundleType == BundleType::SHARED || isSystemHspWithoutEntry) {
                 LOG_D(BMS_TAG_QUERY,
-                    "bundle %{public}s is cross-app hsp or system hsp, ignore",
+                    "bundle %{public}s is cross-app hsp or system hsp without entry, ignore",
                     innerBundleInfo.GetBundleName().c_str());
                 continue;
             }

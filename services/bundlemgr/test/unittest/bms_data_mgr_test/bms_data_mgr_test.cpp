@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -4765,7 +4766,9 @@ HWTEST_F(BmsDataMgrTest, ImplicitQueryCurAbilityInfosV9_0001, Function | SmallTe
 namespace {
 // Builds an installed bundle with one ability whose skill matches the given action/entity,
 // installed for USERID and enabled. Cases only vary the application bundle type.
-InnerBundleInfo MakeImplicitQueryTestInfo(const std::string &bundleName, BundleType bundleType)
+// withEntryModule adds an entry-type module so HasEntry() returns true.
+InnerBundleInfo MakeImplicitQueryTestInfo(const std::string &bundleName, BundleType bundleType,
+    bool withEntryModule = false)
 {
     const std::string abilityName = "MainAbility";
     InnerAbilityInfo innerAbilityInfo;
@@ -4779,6 +4782,15 @@ InnerBundleInfo MakeImplicitQueryTestInfo(const std::string &bundleName, BundleT
 
     InnerBundleInfo innerBundleInfo;
     innerBundleInfo.InsertAbilitiesInfo(bundleName + ".entry." + abilityName, innerAbilityInfo);
+
+    if (withEntryModule) {
+        InnerModuleInfo innerModuleInfo;
+        innerModuleInfo.name = "entry";
+        innerModuleInfo.modulePackage = "entry";
+        innerModuleInfo.moduleName = "entry";
+        innerModuleInfo.isEntry = true;
+        innerBundleInfo.innerModuleInfos_["entry"] = innerModuleInfo;
+    }
 
     ApplicationInfo applicationInfo;
     applicationInfo.name = bundleName;
@@ -4801,7 +4813,8 @@ InnerBundleInfo MakeImplicitQueryTestInfo(const std::string &bundleName, BundleT
 /**
  * @tc.number: ImplicitQueryAllAbilityInfosV9_0002
  * @tc.name: ImplicitQueryAllAbilityInfosV9
- * @tc.desc: test ImplicitQueryAllAbilityInfosV9 filters cross-app hsp and system hsp bundles
+ * @tc.desc: test ImplicitQueryAllAbilityInfosV9 filters cross-app hsp and system hsp
+ *     bundles without entry module, keeps system hsp with entry module
  */
 HWTEST_F(BmsDataMgrTest, ImplicitQueryAllAbilityInfosV9_0002, Function | SmallTest | Level0)
 {
@@ -4811,11 +4824,14 @@ HWTEST_F(BmsDataMgrTest, ImplicitQueryAllAbilityInfosV9_0002, Function | SmallTe
 
     const std::string sharedBundleName = "com.example.test.crosshsp";
     const std::string serviceHspBundleName = "com.example.test.systemhsp";
+    const std::string serviceHspWithEntryBundleName = "com.example.test.systemhspentry";
     const std::string normalBundleName = "com.example.test.normal";
     dataMgr->bundleInfos_[sharedBundleName] =
         MakeImplicitQueryTestInfo(sharedBundleName, BundleType::SHARED);
     dataMgr->bundleInfos_[serviceHspBundleName] =
         MakeImplicitQueryTestInfo(serviceHspBundleName, BundleType::APP_SERVICE_FWK);
+    dataMgr->bundleInfos_[serviceHspWithEntryBundleName] =
+        MakeImplicitQueryTestInfo(serviceHspWithEntryBundleName, BundleType::APP_SERVICE_FWK, true);
     dataMgr->bundleInfos_[normalBundleName] =
         MakeImplicitQueryTestInfo(normalBundleName, BundleType::APP);
 
@@ -4824,13 +4840,17 @@ HWTEST_F(BmsDataMgrTest, ImplicitQueryAllAbilityInfosV9_0002, Function | SmallTe
     want.AddEntity("entity.test.implicitquery.filter");
     std::vector<AbilityInfo> abilityInfos;
     dataMgr->ImplicitQueryAllAbilityInfosV9(want, 0, USERID, abilityInfos, 0);
-    EXPECT_EQ(abilityInfos.size(), 1);
-    if (abilityInfos.size() == 1) {
-        EXPECT_EQ(abilityInfos[0].bundleName, normalBundleName);
+    EXPECT_EQ(abilityInfos.size(), 2); // normal app + system hsp with entry module
+    std::set<std::string> matchedBundles;
+    for (const auto &abilityInfo : abilityInfos) {
+        matchedBundles.insert(abilityInfo.bundleName);
     }
+    EXPECT_EQ(matchedBundles.count(normalBundleName), 1);
+    EXPECT_EQ(matchedBundles.count(serviceHspWithEntryBundleName), 1);
 
     dataMgr->bundleInfos_.erase(sharedBundleName);
     dataMgr->bundleInfos_.erase(serviceHspBundleName);
+    dataMgr->bundleInfos_.erase(serviceHspWithEntryBundleName);
     dataMgr->bundleInfos_.erase(normalBundleName);
 }
 
