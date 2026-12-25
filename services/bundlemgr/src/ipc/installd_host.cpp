@@ -151,6 +151,24 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_MODULE_DIR):
             result = this->HandleRenameModuleDir(data, reply);
             break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_MODULE_INSTALL_DIR):
+            result = this->HandleRenameModuleInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_LIBS_INSTALL_DIR):
+            result = this->HandleRenameLibsInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_SO_INSTALL_DIR):
+            result = this->HandleRenameSoInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_BUNDLE_CODE_DIR):
+            result = this->HandleRenameBundleCodeDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_SKILL_MODULE_INSTALL_DIR):
+            result = this->HandleRenameSkillModuleInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_SKILL_MODULE_TEMP_DIR):
+            result = this->HandleRenameSkillModuleTempDir(data, reply);
+            break;
         case static_cast<uint32_t>(InstalldInterfaceCode::CREATE_BUNDLE_DATA_DIR):
             result = this->HandleCreateBundleDataDir(data, reply);
             break;
@@ -817,6 +835,59 @@ bool InstalldHost::HandleRenameModuleDir(MessageParcel &data, MessageParcel &rep
     std::string bundleName = Str16ToStr8(data.ReadString16());
     int32_t scene = data.ReadInt32();
     ErrCode result = RenameModuleDir(oldPath, newPath, bundleName, static_cast<BundleDirScene>(scene));
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameModuleInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RenameModuleInstallDir(bundleName, moduleName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameLibsInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RenameLibsInstallDir(bundleName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameSoInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string relativeSoPath = Str16ToStr8(data.ReadString16());
+    ErrCode result = RenameSoInstallDir(bundleName, relativeSoPath);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameBundleCodeDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    int32_t op = data.ReadInt32();
+    ErrCode result = RenameBundleCodeDir(bundleName, static_cast<CodeDirRenameOp>(op));
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameSkillModuleInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RenameSkillModuleInstallDir(bundleName, moduleName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameSkillModuleTempDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    ErrCode result = RenameSkillModuleTempDir(bundleName, moduleName);
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     return true;
 }

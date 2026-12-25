@@ -41,6 +41,7 @@ const std::string BUNDLE_DIR = "bundleDir";
 const std::string SRC_MODULE_PATH = "srcModulePath";
 const std::string TARGET_PATH = "targetPath";
 const std::string TARGET_SO_PATH = "targetSoPath";
+const std::string RELATIVE_SO_PATH = "libs/arm64";
 const std::string CPU_ABI = "cpuAbi";
 const std::string SRC_PATH = "srcPath";
 const std::string OLD_PATH = "oldPath";
@@ -181,6 +182,198 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameModuleDir_0100, Test
     ErrCode result = installClient_->RenameModuleDir(oldPath, newPath, bundleName, BundleDirScene::BUNDLE_CODE_DIR);
     EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameModuleInstallDir_0100
+ * @tc.name: RenameModuleInstallDir
+ * @tc.desc: Test whether RenameModuleInstallDir is called normally.(bundleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameModuleInstallDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0100 start";
+    std::string bundleName = EMPTY_STRING;
+    std::string moduleName = MODULE_NAME;
+    ErrCode result = installClient_->RenameModuleInstallDir(bundleName, moduleName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameModuleInstallDir_0200
+ * @tc.name: RenameModuleInstallDir
+ * @tc.desc: Test whether RenameModuleInstallDir is called normally.(moduleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameModuleInstallDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = EMPTY_STRING;
+    ErrCode result = installClient_->RenameModuleInstallDir(bundleName, moduleName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameModuleInstallDir_0300
+ * @tc.name: RenameModuleInstallDir
+ * @tc.desc: Test whether RenameModuleInstallDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameModuleInstallDir_0300, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0300 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = MODULE_NAME;
+    ErrCode result = installClient_->RenameModuleInstallDir(bundleName, moduleName);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::RenameModuleInstallDir, bundleName, moduleName));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameModuleInstallDir_0300 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameLibsInstallDir_0100
+ * @tc.name: RenameLibsInstallDir
+ * @tc.desc: Test whether RenameLibsInstallDir is called normally.(bundleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameLibsInstallDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameLibsInstallDir_0100 start";
+    std::string bundleName = EMPTY_STRING;
+    ErrCode result = installClient_->RenameLibsInstallDir(bundleName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameLibsInstallDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameLibsInstallDir_0200
+ * @tc.name: RenameLibsInstallDir
+ * @tc.desc: Test whether RenameLibsInstallDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameLibsInstallDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameLibsInstallDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    ErrCode result = installClient_->RenameLibsInstallDir(bundleName);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::RenameLibsInstallDir, bundleName));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameLibsInstallDir_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSoInstallDir_0100
+ * @tc.name: RenameSoInstallDir
+ * @tc.desc: Test whether RenameSoInstallDir is called normally.(relativeSoPath is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSoInstallDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSoInstallDir_0100 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string relativeSoPath = EMPTY_STRING;
+    ErrCode result = installClient_->RenameSoInstallDir(bundleName, relativeSoPath);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSoInstallDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSoInstallDir_0200
+ * @tc.name: RenameSoInstallDir
+ * @tc.desc: Test whether RenameSoInstallDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSoInstallDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSoInstallDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string relativeSoPath = RELATIVE_SO_PATH;
+    ErrCode result = installClient_->RenameSoInstallDir(bundleName, relativeSoPath);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::RenameSoInstallDir, bundleName, relativeSoPath));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSoInstallDir_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameBundleCodeDir_0100
+ * @tc.name: RenameBundleCodeDir
+ * @tc.desc: Test whether RenameBundleCodeDir is called normally.(bundleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameBundleCodeDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameBundleCodeDir_0100 start";
+    std::string bundleName = EMPTY_STRING;
+    ErrCode result = installClient_->RenameBundleCodeDir(bundleName, CodeDirRenameOp::REAL_TO_OLD);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameBundleCodeDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameBundleCodeDir_0200
+ * @tc.name: RenameBundleCodeDir
+ * @tc.desc: Test whether RenameBundleCodeDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameBundleCodeDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameBundleCodeDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    ErrCode result = installClient_->RenameBundleCodeDir(bundleName, CodeDirRenameOp::REAL_TO_OLD);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::RenameBundleCodeDir, bundleName, CodeDirRenameOp::REAL_TO_OLD));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameBundleCodeDir_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSkillModuleInstallDir_0100
+ * @tc.name: RenameSkillModuleInstallDir
+ * @tc.desc: Test whether RenameSkillModuleInstallDir is called normally.(moduleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSkillModuleInstallDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleInstallDir_0100 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = EMPTY_STRING;
+    ErrCode result = installClient_->RenameSkillModuleInstallDir(bundleName, moduleName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleInstallDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSkillModuleInstallDir_0200
+ * @tc.name: RenameSkillModuleInstallDir
+ * @tc.desc: Test whether RenameSkillModuleInstallDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSkillModuleInstallDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleInstallDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = MODULE_NAME;
+    ErrCode result = installClient_->RenameSkillModuleInstallDir(bundleName, moduleName);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::RenameSkillModuleInstallDir, bundleName, moduleName));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleInstallDir_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSkillModuleTempDir_0100
+ * @tc.name: RenameSkillModuleTempDir
+ * @tc.desc: Test whether RenameSkillModuleTempDir is called normally.(moduleName is empty)
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSkillModuleTempDir_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleTempDir_0100 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = EMPTY_STRING;
+    ErrCode result = installClient_->RenameSkillModuleTempDir(bundleName, moduleName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleTempDir_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_RenameSkillModuleTempDir_0200
+ * @tc.name: RenameSkillModuleTempDir
+ * @tc.desc: Test whether RenameSkillModuleTempDir is called normally.
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_RenameSkillModuleTempDir_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleTempDir_0200 start";
+    std::string bundleName = BUNDLE_NAME;
+    std::string moduleName = MODULE_NAME;
+    ErrCode result = installClient_->RenameSkillModuleTempDir(bundleName, moduleName);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::RenameSkillModuleTempDir, bundleName, moduleName));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_RenameSkillModuleTempDir_0200 end";
 }
 
 /**

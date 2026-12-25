@@ -589,6 +589,27 @@ public:
     static bool IsValidPathByRenameModuleDir(
         const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene);
 
+    /**
+     * @brief Check whether the first path segment under a bundle root dir matches the bundle name
+     *        or its install-state prefixed variants (+old-/+new-/+temp-).
+     * @param segment Indicates the first path segment under the root dir.
+     * @param bundleName Indicates the bundle name for comparison.
+     * @return Returns true if the segment matches the bundle name or a prefixed variant; returns false otherwise.
+     */
+    static bool IsSegmentMatchedBundleName(const std::string &segment, const std::string &bundleName);
+
+    /**
+     * @brief Check whether a path is exactly the bundle dir or inside it with a limited number of valid
+     *        sub segments. The first segment under the root dir must match the bundle name variants.
+     * @param root Indicates the root dir (for example Constants::BUNDLE_CODE_DIR).
+     * @param bundleName Indicates the bundle name for the first segment comparison.
+     * @param path Indicates the path to be checked.
+     * @param maxSubSegments Indicates the maximum number of segments allowed below the bundle dir segment.
+     * @return Returns true if the path is valid; returns false otherwise.
+     */
+    static bool IsValidPathInBundleDir(const std::string &root, const std::string &bundleName,
+        const std::string &path, size_t maxSubSegments);
+
     static bool IsValidPathByMoveFileScene(const std::string &oldPath, const std::string &newPath,
         const BundleDirScene &scene, const std::string &bundleName);
     static bool IsValidPathByCopyFileScene(

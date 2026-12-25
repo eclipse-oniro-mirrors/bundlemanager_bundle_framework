@@ -175,6 +175,36 @@ ErrCode InstalldClient::RenameModuleDir(const std::string &oldPath, const std::s
     return 0;
 }
 
+ErrCode InstalldClient::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameLibsInstallDir(const std::string &bundleName)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return 0;
+}
+
+ErrCode InstalldClient::RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return 0;
+}
+
 ErrCode InstalldClient::CreateBundleDataDir(const CreateDirParam &createDirParam)
 {
     return 0;

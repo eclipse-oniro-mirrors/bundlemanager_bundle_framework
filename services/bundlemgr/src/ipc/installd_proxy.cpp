@@ -523,6 +523,77 @@ ErrCode InstalldProxy::RenameModuleDir(
     return TransactInstalldCmd(InstalldInterfaceCode::RENAME_MODULE_DIR, data, reply, option);
 }
 
+ErrCode InstalldProxy::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_MODULE_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameLibsInstallDir(const std::string &bundleName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_LIBS_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(relativeSoPath));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_SO_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(op));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_BUNDLE_CODE_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_SKILL_MODULE_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+
+    MessageParcel reply;
+    MessageOption option;
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_SKILL_MODULE_TEMP_DIR, data, reply, option);
+}
+
 ErrCode InstalldProxy::CreateBundleDataDir(const CreateDirParam &createDirParam)
 {
     MessageParcel data;

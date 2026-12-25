@@ -1163,6 +1163,186 @@ ErrCode InstalldHostImpl::RenameModuleDir(
     return ERR_OK;
 }
 
+namespace {
+constexpr const char* LIBS_DIR_NAME = "libs";
+constexpr const char* LIBS_TMP_NAME = "libs_tmp";
+constexpr const char* LIBS_PLUS_TMP_NAME = "libs+tmp";
+constexpr size_t MAX_SO_PATH_SEGMENT_COUNT = 2;
+
+bool IsValidRelativeSoPath(const std::string &relativeSoPath)
+{
+    if (!IsValidRelativePath(relativeSoPath)) {
+        LOG_E(BMS_TAG_INSTALLD, "invalid relative so path");
+        return false;
+    }
+    size_t start = 0;
+    size_t segmentCount = 0;
+    while (start < relativeSoPath.size()) {
+        const size_t sep = relativeSoPath.find(ServiceConstants::PATH_SEPARATOR, start);
+        const std::string segment =
+            relativeSoPath.substr(start, sep == std::string::npos ? std::string::npos : sep - start);
+        if (!IsValidPathComponent(segment)) {
+            LOG_E(BMS_TAG_INSTALLD, "invalid relative so path segment");
+            return false;
+        }
+        ++segmentCount;
+        if (sep == std::string::npos) {
+            break;
+        }
+        start = sep + 1;
+    }
+    if (segmentCount > MAX_SO_PATH_SEGMENT_COUNT) {
+        LOG_E(BMS_TAG_INSTALLD, "relative so path segment count %{public}d exceeds limit",
+            static_cast<int32_t>(segmentCount));
+        return false;
+    }
+    return true;
+}
+
+ErrCode DoRenameInstallDir(const std::string &oldPath, const std::string &newPath)
+{
+    if (!InstalldOperator::RenameDir(oldPath, newPath)) {
+        const int renameErrno = errno;
+        LOG_D(BMS_TAG_INSTALLD, "rename dir %{public}s to %{public}s failed errno:%{public}d",
+            oldPath.c_str(), newPath.c_str(), renameErrno);
+        errno = renameErrno;
+        return ERR_APPEXECFWK_INSTALLD_RNAME_DIR_FAILED;
+    }
+    return ERR_OK;
+}
+}  // namespace
+
+ErrCode InstalldHostImpl::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName) || !IsValidPathComponent(moduleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameModuleInstallDir invalid param, bundleName:%{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::TMP_SUFFIX;
+    const std::string newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        bundleName + ServiceConstants::PATH_SEPARATOR + moduleName;
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
+ErrCode InstalldHostImpl::RenameLibsInstallDir(const std::string &bundleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameLibsInstallDir invalid param, bundleName:%{public}s", bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string bundleDir =
+        std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
+    const std::string oldPath = bundleDir + ServiceConstants::PATH_SEPARATOR + LIBS_TMP_NAME;
+    const std::string newPath = bundleDir + ServiceConstants::PATH_SEPARATOR + LIBS_DIR_NAME;
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
+ErrCode InstalldHostImpl::RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName) || !IsValidRelativeSoPath(relativeSoPath)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameSoInstallDir invalid param, bundleName:%{public}s", bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string bundleDir =
+        std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
+    const std::string oldPath = bundleDir + ServiceConstants::PATH_SEPARATOR + LIBS_PLUS_TMP_NAME;
+    const std::string newPath = bundleDir + ServiceConstants::PATH_SEPARATOR + relativeSoPath;
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
+ErrCode InstalldHostImpl::RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameBundleCodeDir invalid param, bundleName:%{public}s", bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string codeRoot = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR;
+    const std::string realPath = codeRoot + bundleName;
+    const std::string oldDirPath = codeRoot + std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName;
+    const std::string newDirPath = codeRoot + std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName;
+    const std::string tempDirPath = codeRoot + std::string(ServiceConstants::BUNDLE_TEMP_CODE_DIR) + bundleName;
+    std::string oldPath;
+    std::string newPath;
+    switch (op) {
+        case CodeDirRenameOp::REAL_TO_OLD:
+            oldPath = realPath;
+            newPath = oldDirPath;
+            break;
+        case CodeDirRenameOp::OLD_TO_REAL:
+            oldPath = oldDirPath;
+            newPath = realPath;
+            break;
+        case CodeDirRenameOp::NEW_TO_REAL:
+            oldPath = newDirPath;
+            newPath = realPath;
+            break;
+        case CodeDirRenameOp::OLD_TO_TEMP:
+            oldPath = oldDirPath;
+            newPath = tempDirPath;
+            break;
+        default:
+            LOG_E(BMS_TAG_INSTALLD, "RenameBundleCodeDir invalid op:%{public}d", static_cast<int32_t>(op));
+            return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
+ErrCode InstalldHostImpl::RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName) || !IsValidPathComponent(moduleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameSkillModuleInstallDir invalid param, bundleName:%{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string skillDir =
+        std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
+    const std::string oldPath =
+        skillDir + ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::TMP_SUFFIX;
+    const std::string newPath = skillDir + ServiceConstants::PATH_SEPARATOR + moduleName;
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
+ErrCode InstalldHostImpl::RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName)
+{
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (!InstalldOperator::IsValidBundleName(bundleName) || !IsValidPathComponent(moduleName)) {
+        LOG_E(BMS_TAG_INSTALLD, "RenameSkillModuleTempDir invalid param, bundleName:%{public}s",
+            bundleName.c_str());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    const std::string skillDir =
+        std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
+    const std::string oldPath =
+        skillDir + ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::SKILL_TEMP_PATH;
+    const std::string newPath = skillDir + ServiceConstants::PATH_SEPARATOR + moduleName;
+    return DoRenameInstallDir(oldPath, newPath);
+}
+
 static void GetBackupExtDirByType(std::string &bundleBackupDir, const std::string &bundleName, const DirType dirType)
 {
     switch (dirType) {

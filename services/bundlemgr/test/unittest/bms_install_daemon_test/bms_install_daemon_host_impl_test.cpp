@@ -119,6 +119,102 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_0300, Function | Sma
 }
 
 /**
+ * @tc.number: InstalldHostImplTest_RenameModuleInstallDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameModuleInstallDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameModuleInstallDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameModuleInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_RenameLibsInstallDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameLibsInstallDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameLibsInstallDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameLibsInstallDir(TEST_BUNDLE_NAME);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_RenameSoInstallDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameSoInstallDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameSoInstallDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameSoInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_RenameBundleCodeDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameBundleCodeDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameBundleCodeDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameBundleCodeDir(TEST_BUNDLE_NAME, CodeDirRenameOp::REAL_TO_OLD);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_RenameSkillModuleInstallDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameSkillModuleInstallDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameSkillModuleInstallDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameSkillModuleInstallDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_RenameSkillModuleTempDir_0100
+ * @tc.name: test function of InstallHostImpl
+ * @tc.desc: 1. calling RenameSkillModuleTempDir of hostImpl
+ * @tc.require: issueI5T6P3
+*/
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_RenameSkillModuleTempDir_0100,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+
+    auto ret = hostImpl->RenameSkillModuleTempDir(TEST_BUNDLE_NAME, TEST_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
  * @tc.number: InstalldHostImplTest_0400
  * @tc.name: test function of InstallHostImpl
  * @tc.desc: 1. calling CreateBundleDataDir of hostImpl

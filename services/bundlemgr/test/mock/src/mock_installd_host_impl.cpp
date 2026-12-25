@@ -269,6 +269,36 @@ ErrCode InstalldHostImpl::RenameModuleDir(
     return ERR_OK;
 }
 
+ErrCode InstalldHostImpl::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameLibsInstallDir(const std::string &bundleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameSoInstallDir(const std::string &bundleName, const std::string &relativeSoPath)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameBundleCodeDir(const std::string &bundleName, CodeDirRenameOp op)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameSkillModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::RenameSkillModuleTempDir(const std::string &bundleName, const std::string &moduleName)
+{
+    return ERR_OK;
+}
+
 ErrCode InstalldHostImpl::CreateBundleDataDir(const CreateDirParam &createDirParam)
 {
     return ERR_OK;
