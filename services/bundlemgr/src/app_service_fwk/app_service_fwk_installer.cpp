@@ -376,11 +376,13 @@ ErrCode AppServiceFwkInstaller::ProcessInstall(
     SavePreInstallBundleInfo(result, newInfos, installParam);
     PatchDataMgr::GetInstance().ProcessPatchInfo(bundleName_, hspPaths,
         newInfos.begin()->second.GetVersionCode(), AppPatchType::SERVICE_FWK, installParam.isPatch);
-    // SPM ON: permission pre-check (REPLACE for updates, INSTALL otherwise) before
-    // the session commits with the install.
-    Security::AccessToken::InstallTypeEnum checkType = isAppExist_
-        ? Security::AccessToken::InstallTypeEnum::TYPE_REPLACE
-        : Security::AccessToken::InstallTypeEnum::TYPE_INSTALL;
+    // SPM ON: permission pre-check before the session commits with the install.
+    // The install type follows the AT contract (see GetUpdateInstallType): a
+    // version-different update replaces the whole module set, a same-version
+    // module update merges — the same per-module merge UpdateAppService
+    // applies on the BMS side.
+    Security::AccessToken::InstallTypeEnum checkType =
+        BundleSpmManager::GetUpdateInstallType(versionUpgrade_, moduleUpdate_);
     Security::AccessToken::HapInfoCheckResult spmCheckResult;
     int32_t spmRet = spmSession_.CheckPermissionInfo(checkType, spmCheckResult);
     if (spmRet == Security::AccessToken::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST &&

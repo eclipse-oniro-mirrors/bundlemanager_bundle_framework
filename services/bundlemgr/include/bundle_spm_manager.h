@@ -317,6 +317,24 @@ public:
     };
 
     /**
+     * @brief The AT-side install type of a package update (the AT contract:
+     *        TYPE_REPLACE replaces the WHOLE module set — the session must
+     *        carry the full new one — while TYPE_MERGE overwrites the modules
+     *        of the SAME version and keeps the installed modules absent from
+     *        the session). A version-different update is a replacement; a
+     *        same-version module add/overwrite is a merge (matching the BMS
+     *        per-module update semantics); a package that is neither is a
+     *        fresh install (TYPE_INSTALL). Shared by the fwk and skills
+     *        installers so the two flows cannot diverge again.
+     * @param versionUpgrade Indicates the package version differs from the
+     *        installed one.
+     * @param moduleUpdate Indicates a same-version module add/overwrite on
+     *        the installed package.
+     */
+    static Security::AccessToken::InstallTypeEnum GetUpdateInstallType(bool versionUpgrade,
+        bool moduleUpdate);
+
+    /**
      * @brief Decide the identity plan of a fresh install (see
      *        FreshInstallIdentityPlan). A keep-data record of ANOTHER user
      *        does not affect this identity (the userInfos lookup is

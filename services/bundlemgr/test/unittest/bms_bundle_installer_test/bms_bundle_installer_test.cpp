@@ -41,6 +41,7 @@
 #include "app_domain_verify_mgr_client.h"
 #endif
 #include "account_helper.h"
+#include "access_token_error.h"
 #include "accesstoken_kit.h"
 #include "app_service_fwk/app_service_fwk_installer.h"
 #include "asset_dl_wrapper.h"
@@ -131,6 +132,10 @@ void ResetVerifyAccessTokenResultsForTest();
 // InstallSession::VerifyPermission matches the mid-install permission gates
 // against.
 extern std::vector<std::string> g_spmCachePolicyReqPermissions;
+// Recording knob of the last CheckHapPermissionInfo mode (defined in
+// test/mock/src/accesstoken_kit.cpp, not exported by the mock header because
+// only targeted tests assert on it).
+extern int32_t g_spmCheckHapPermissionInfoLastMode;
 void SetTokenTypeFlagForTest(ATokenTypeEnum tokenType);
 }
 }
@@ -6236,6 +6241,54 @@ HWTEST_F(BmsBundleInstallerTest, ProcessModuleUpdate_0020, Function | SmallTest 
     innerBundleInfo.userId_ = USERID;
     ErrCode res = installer.ProcessModuleUpdate(innerBundleInfo, oldInfo, isReplace, killProcess);
     EXPECT_EQ(res, ERR_APPEXECFWK_INSTALL_INCONSISTENT_MODULE_NAME);
+}
+
+/**
+ * @tc.number: ProcessBundleInstallStatus_DualModeDegradeRetry_0010
+ * @tc.name: the ALREADY_EXIST degrade retry keeps the dual-mode identity
+ * @tc.desc: A dual-mode fresh install whose TYPE_INSTALL pre-check is rejected
+ *           with ERR_BUNDLE_ALREADY_EXIST (an AT-side leftover identity not
+ *           visible to the identity plan) degrades to TYPE_REPLACE — and the
+ *           RETRY must keep the SUB mode of the first check: the identity under
+ *           replacement is the dual-mode one, so a retry in the default/main
+ *           mode would check the permissions against the wrong identity
+ *           (mirrors the boot-reconcile retry, which forwards its mode).
+ */
+HWTEST_F(BmsBundleInstallerTest, ProcessBundleInstallStatus_DualModeDegradeRetry_0010,
+    Function | SmallTest | Level0)
+{
+    const std::string bundleName = "com.example.spmdegraderetry";
+    BaseBundleInstaller installer;
+    installer.InitDataMgr();
+    installer.bundleName_ = bundleName;
+    installer.dualModeBundleName_ = DualModeHelper::GetDualModeBundleName(bundleName);
+    installer.userId_ = USERID;
+
+    // Scoped knob setup: this suite never resets the mock control variables
+    // (see SetUpTestCase), so touch only what this test consumes and restore
+    // the failure knob on the way out.
+    Security::AccessToken::g_spmCheckHapPermissionInfoCallCount = 0;
+    Security::AccessToken::g_spmCheckHapPermissionInfoLastMode = -100;
+    Security::AccessToken::g_bootInstallType = Security::AccessToken::InstallTypeEnum::TYPE_REPLACE;
+    Security::AccessToken::g_spmCheckHapPermissionInfoRet =
+        static_cast<int32_t>(Security::AccessToken::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST);
+
+    InnerBundleInfo info;
+    int32_t uid = 0;
+    ErrCode res = installer.ProcessBundleInstallStatus(info, uid, false);
+
+    // The retry fired: the first check (TYPE_INSTALL) was rejected and the
+    // second one degraded to TYPE_REPLACE.
+    EXPECT_EQ(Security::AccessToken::g_spmCheckHapPermissionInfoCallCount, 2);
+    EXPECT_EQ(Security::AccessToken::g_bootInstallType,
+        Security::AccessToken::InstallTypeEnum::TYPE_REPLACE);
+    // The retry KEEPS the SUB mode of the first check (dual-mode identity).
+    EXPECT_EQ(Security::AccessToken::g_spmCheckHapPermissionInfoLastMode,
+        static_cast<int32_t>(Security::AccessToken::MultipleMode::SUB_MODE));
+    // The raw AT code rides through for the caller's recovery logic.
+    EXPECT_EQ(res, static_cast<int32_t>(Security::AccessToken::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST));
+
+    Security::AccessToken::g_spmCheckHapPermissionInfoRet = 0;
 }
 
 /**

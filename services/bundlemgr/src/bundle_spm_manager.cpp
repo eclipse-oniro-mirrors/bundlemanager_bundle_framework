@@ -1235,6 +1235,16 @@ int32_t BundleSpmManager::DeleteToken(Security::AccessToken::AccessTokenID token
         static_cast<Security::AccessToken::ReservedType>(type));
 }
 
+Security::AccessToken::InstallTypeEnum BundleSpmManager::GetUpdateInstallType(bool versionUpgrade,
+    bool moduleUpdate)
+{
+    if (versionUpgrade) {
+        return Security::AccessToken::InstallTypeEnum::TYPE_REPLACE;
+    }
+    return moduleUpdate ? Security::AccessToken::InstallTypeEnum::TYPE_MERGE
+        : Security::AccessToken::InstallTypeEnum::TYPE_INSTALL;
+}
+
 BundleSpmManager::FreshInstallIdentityPlan BundleSpmManager::CheckNewInstallIdentity(
     int32_t userId, const std::string &bundleName, int32_t appIndex, BundleDataMgr *dataMgr)
 {
