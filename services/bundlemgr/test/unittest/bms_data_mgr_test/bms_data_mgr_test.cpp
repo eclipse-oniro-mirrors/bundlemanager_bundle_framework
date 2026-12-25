@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -4760,6 +4761,97 @@ HWTEST_F(BmsDataMgrTest, ImplicitQueryCurAbilityInfosV9_0001, Function | SmallTe
     int32_t appIndex = 10;
     auto ret = bundleDataMgr.ImplicitQueryCurAbilityInfosV9(want, flags, userId, abilityInfos, appIndex);
     EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_ABILITY_NOT_EXIST);
+}
+
+namespace {
+// Builds an installed bundle with one ability whose skill matches the given action/entity,
+// installed for USERID and enabled. Cases only vary the application bundle type.
+// withEntryModule adds an entry-type module so HasEntry() returns true.
+InnerBundleInfo MakeImplicitQueryTestInfo(const std::string &bundleName, BundleType bundleType,
+    bool withEntryModule = false)
+{
+    const std::string abilityName = "MainAbility";
+    InnerAbilityInfo innerAbilityInfo;
+    innerAbilityInfo.name = abilityName;
+    innerAbilityInfo.bundleName = bundleName;
+    innerAbilityInfo.moduleName = "entry";
+    Skill skill;
+    skill.actions = {"action.test.implicitquery.filter"};
+    skill.entities = {"entity.test.implicitquery.filter"};
+    innerAbilityInfo.skills = {skill};
+
+    InnerBundleInfo innerBundleInfo;
+    innerBundleInfo.InsertAbilitiesInfo(bundleName + ".entry." + abilityName, innerAbilityInfo);
+
+    if (withEntryModule) {
+        InnerModuleInfo innerModuleInfo;
+        innerModuleInfo.name = "entry";
+        innerModuleInfo.modulePackage = "entry";
+        innerModuleInfo.moduleName = "entry";
+        innerModuleInfo.isEntry = true;
+        innerBundleInfo.innerModuleInfos_["entry"] = innerModuleInfo;
+    }
+
+    ApplicationInfo applicationInfo;
+    applicationInfo.name = bundleName;
+    applicationInfo.bundleName = bundleName;
+    applicationInfo.label = bundleName;
+    applicationInfo.enabled = true;
+    innerBundleInfo.SetBaseApplicationInfo(applicationInfo);
+
+    InnerBundleUserInfo innerBundleUserInfo;
+    innerBundleUserInfo.bundleName = bundleName;
+    innerBundleUserInfo.bundleUserInfo.userId = USERID;
+    innerBundleUserInfo.bundleUserInfo.enabled = true;
+    innerBundleInfo.AddInnerBundleUserInfo(innerBundleUserInfo);
+
+    innerBundleInfo.SetApplicationBundleType(bundleType);
+    return innerBundleInfo;
+}
+}
+
+/**
+ * @tc.number: ImplicitQueryAllAbilityInfosV9_0002
+ * @tc.name: ImplicitQueryAllAbilityInfosV9
+ * @tc.desc: test ImplicitQueryAllAbilityInfosV9 filters cross-app hsp and system hsp
+ *     bundles without entry module, keeps system hsp with entry module
+ */
+HWTEST_F(BmsDataMgrTest, ImplicitQueryAllAbilityInfosV9_0002, Function | SmallTest | Level0)
+{
+    auto dataMgr = GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USERID);
+
+    const std::string sharedBundleName = "com.example.test.crosshsp";
+    const std::string serviceHspBundleName = "com.example.test.systemhsp";
+    const std::string serviceHspWithEntryBundleName = "com.example.test.systemhspentry";
+    const std::string normalBundleName = "com.example.test.normal";
+    dataMgr->bundleInfos_[sharedBundleName] =
+        MakeImplicitQueryTestInfo(sharedBundleName, BundleType::SHARED);
+    dataMgr->bundleInfos_[serviceHspBundleName] =
+        MakeImplicitQueryTestInfo(serviceHspBundleName, BundleType::APP_SERVICE_FWK);
+    dataMgr->bundleInfos_[serviceHspWithEntryBundleName] =
+        MakeImplicitQueryTestInfo(serviceHspWithEntryBundleName, BundleType::APP_SERVICE_FWK, true);
+    dataMgr->bundleInfos_[normalBundleName] =
+        MakeImplicitQueryTestInfo(normalBundleName, BundleType::APP);
+
+    Want want;
+    want.SetAction("action.test.implicitquery.filter");
+    want.AddEntity("entity.test.implicitquery.filter");
+    std::vector<AbilityInfo> abilityInfos;
+    dataMgr->ImplicitQueryAllAbilityInfosV9(want, 0, USERID, abilityInfos, 0);
+    EXPECT_EQ(abilityInfos.size(), 2); // normal app + system hsp with entry module
+    std::set<std::string> matchedBundles;
+    for (const auto &abilityInfo : abilityInfos) {
+        matchedBundles.insert(abilityInfo.bundleName);
+    }
+    EXPECT_EQ(matchedBundles.count(normalBundleName), 1);
+    EXPECT_EQ(matchedBundles.count(serviceHspWithEntryBundleName), 1);
+
+    dataMgr->bundleInfos_.erase(sharedBundleName);
+    dataMgr->bundleInfos_.erase(serviceHspBundleName);
+    dataMgr->bundleInfos_.erase(serviceHspWithEntryBundleName);
+    dataMgr->bundleInfos_.erase(normalBundleName);
 }
 
 /**
