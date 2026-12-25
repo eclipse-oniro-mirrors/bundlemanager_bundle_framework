@@ -22,6 +22,7 @@
 #include <string>
 
 #include "bms_ecological_rule_mgr_service_client.h"
+#include "bundle_constants.h"
 #include "free_install_params.h"
 #include "inner_bundle_info.h"
 #include "install_result.h"
@@ -83,10 +84,13 @@ public:
 
     /**
      * @brief Connecte service center
+     * @param want Indicates the service center ability to connect.
      * @param callerToken Caller form extension token.
+     * @param userId Target user ID. Constants::INVALID_USERID lets AbilityManagerService resolve the caller user.
      * @return Returns true if successfully connected to service center; returns false otherwise.
      */
-    bool ConnectAbility(const Want &want, const sptr<IRemoteObject> &callerToken);
+    bool ConnectAbility(const Want &want, const sptr<IRemoteObject> &callerToken,
+        int32_t userId = Constants::INVALID_USERID);
 
     /**
      * @brief send preload request to service center.

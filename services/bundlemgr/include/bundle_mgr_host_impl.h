@@ -1541,7 +1541,8 @@ private:
     const std::shared_ptr<BundleDataMgr> GetDataMgrFromService();
     int32_t GetDualModePolicyForEvent(const std::string &bundleName);
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
-    const std::shared_ptr<BundleConnectAbilityMgr> GetConnectAbilityMgrFromService();
+    const std::shared_ptr<BundleConnectAbilityMgr> GetConnectAbilityMgrFromService(
+        int32_t userId = Constants::UNSPECIFIED_USERID);
 #endif
     bool GetBundleUserInfo(
         const std::string &bundleName, int32_t userId, InnerBundleUserInfo &innerBundleUserInfo);

@@ -1159,7 +1159,7 @@ bool BundleMgrHostImpl::QueryAbilityInfo(const Want &want, int32_t flags, int32_
         return false;
     }
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         LOG_E(BMS_TAG_QUERY, "connectAbilityMgr is nullptr");
         return false;
@@ -1235,7 +1235,7 @@ bool BundleMgrHostImpl::SilentInstall(const Want &want, int32_t userId, const sp
             packageName.c_str(), callingBundleName.c_str());
         return false;
     }
-    auto connectMgr = GetConnectAbilityMgrFromService();
+    auto connectMgr = GetConnectAbilityMgrFromService(userId);
     if (connectMgr == nullptr) {
         APP_LOGE("connectMgr is nullptr");
         return false;
@@ -1255,7 +1255,7 @@ void BundleMgrHostImpl::UpgradeAtomicService(const Want &want, int32_t userId)
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return;
     }
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         APP_LOGE("connectAbilityMgr is nullptr");
         return;
@@ -1297,7 +1297,8 @@ bool BundleMgrHostImpl::ProcessPreload(const Want &want)
         return false;
     }
     APP_LOGD("begin to process preload");
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    int32_t userId = want.GetIntParam("uid", 0) / Constants::BASE_USER_RANGE;
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         APP_LOGE("connectAbilityMgr is nullptr");
         return false;
@@ -4767,10 +4768,9 @@ int32_t BundleMgrHostImpl::GetDualModePolicyForEvent(const std::string &bundleNa
 }
 
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
-const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrHostImpl::GetConnectAbilityMgrFromService()
+const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrHostImpl::GetConnectAbilityMgrFromService(int32_t userId)
 {
-    int32_t currentUserId = AccountHelper::GetUserIdByCallerType();
-    return DelayedSingleton<BundleMgrService>::GetInstance()->GetConnectAbility(currentUserId);
+    return DelayedSingleton<BundleMgrService>::GetInstance()->GetConnectAbility(userId);
 }
 #endif
 

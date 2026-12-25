@@ -449,12 +449,12 @@ const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrService::GetConnectAbili
         currentUserId = AccountHelper::GetUserIdByCallerType();
     }
     std::lock_guard<std::mutex> connectLock(bundleConnectMutex_);
-    if (connectAbilityMgr_.find(userId) == connectAbilityMgr_.end() ||
-        connectAbilityMgr_[userId] == nullptr) {
+    if (connectAbilityMgr_.find(currentUserId) == connectAbilityMgr_.end() ||
+        connectAbilityMgr_[currentUserId] == nullptr) {
         auto ptr = std::make_shared<BundleConnectAbilityMgr>();
-        connectAbilityMgr_[userId] = ptr;
+        connectAbilityMgr_[currentUserId] = ptr;
     }
-    return connectAbilityMgr_[userId];
+    return connectAbilityMgr_[currentUserId];
 }
 
 std::shared_ptr<BundleDistributedManager> BundleMgrService::GetBundleDistributedManager()

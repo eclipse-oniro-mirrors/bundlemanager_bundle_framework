@@ -21,6 +21,8 @@
 #include <sstream>
 #include <string>
 
+#include "ability_manager_client.h"
+#include "account_helper.h"
 #include "appexecfwk_errors.h"
 #include "bundle_connect_ability_mgr.h"
 #include "bundle_info.h"
@@ -32,6 +34,7 @@
 #include "install_result.h"
 #include "installd/installd_service.h"
 #include "installd_client.h"
+#include "mock_ability_mgr_host.h"
 #include "scope_guard.h"
 #include "service_center_connection.h"
 #include "service_center_status_callback.h"
@@ -72,6 +75,42 @@ const int32_t FLAG_TWO = 2;
 const int32_t INVALID_USER_ID = -1;
 const std::string EMPTY_STRING = "";
 const std::u16string SEEVICE_CENTER_CALLBACK_TOKEN = u"abilitydispatcherhm.openapi.hapinstall.IHapInstallCallback";
+
+class RecordingAbilityManager : public MockAbilityMgrStub {
+public:
+    int32_t ConnectAbilityCommon(const Want &, const sptr<IAbilityConnection> &,
+        const sptr<IRemoteObject> &, AppExecFwk::ExtensionAbilityType, int32_t userId,
+        bool, uint64_t, int32_t, std::shared_ptr<IndirectCallerInfo>) override
+    {
+        lastUserId = userId;
+        ++connectCount;
+        return ERR_INVALID_VALUE;
+    }
+
+    int32_t lastUserId = DEFAULT_INVAL_VALUE;
+    int32_t connectCount = 0;
+};
+
+class ScopedAbilityManagerProxy {
+public:
+    explicit ScopedAbilityManagerProxy(const sptr<IAbilityManager> &proxy)
+        : client_(AbilityManagerClient::GetInstance())
+    {
+        std::lock_guard<std::recursive_mutex> lock(client_->mutex_);
+        previousProxy_ = client_->proxy_;
+        client_->proxy_ = proxy;
+    }
+
+    ~ScopedAbilityManagerProxy()
+    {
+        std::lock_guard<std::recursive_mutex> lock(client_->mutex_);
+        client_->proxy_ = previousProxy_;
+    }
+
+private:
+    std::shared_ptr<AbilityManagerClient> client_;
+    sptr<IAbilityManager> previousProxy_;
+};
 }  // namespace
 
 class BmsBundleFreeInstallTest : public testing::Test {
@@ -1143,6 +1182,79 @@ HWTEST_F(BmsBundleFreeInstallTest, BundleConnectAbilityMgr_0003, Function | Smal
     }
 
     UninstallBundleInfo(BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0027
+ * @tc.name: ConnectAbilityForwardsRequestedUserId
+ * @tc.desc: ConnectAbility forwards user IDs 100 and 101 through AbilityManagerClient.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, ConnectAbilityForwardsRequestedUserId, Function | SmallTest | Level0)
+{
+    sptr<RecordingAbilityManager> abilityManager = new RecordingAbilityManager();
+    ScopedAbilityManagerProxy proxyGuard(abilityManager);
+    Want want;
+
+    for (int32_t userId : { USERID, OTHER_USERID }) {
+        auto manager = std::make_shared<BundleConnectAbilityMgr>();
+        EXPECT_FALSE(manager->ConnectAbility(want, nullptr, userId));
+        EXPECT_EQ(abilityManager->lastUserId, userId);
+    }
+    EXPECT_EQ(abilityManager->connectCount, 2);
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0028
+ * @tc.name: ConnectAbilityKeepsDefaultUserFallback
+ * @tc.desc: The two-argument ConnectAbility overload passes Constants::INVALID_USERID through AbilityManagerClient.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, ConnectAbilityKeepsDefaultUserFallback, Function | SmallTest | Level0)
+{
+    sptr<RecordingAbilityManager> abilityManager = new RecordingAbilityManager();
+    ScopedAbilityManagerProxy proxyGuard(abilityManager);
+    auto manager = std::make_shared<BundleConnectAbilityMgr>();
+
+    EXPECT_FALSE(manager->ConnectAbility(Want(), nullptr));
+    EXPECT_EQ(abilityManager->lastUserId, Constants::INVALID_USERID);
+    EXPECT_EQ(abilityManager->connectCount, 1);
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0029
+ * @tc.name: GetConnectAbilityUsesResolvedUserCacheKey
+ * @tc.desc: Unspecified users share the resolved user's manager instead of a sentinel-keyed manager.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilityUsesResolvedUserCacheKey, Function | SmallTest | Level0)
+{
+    int32_t currentUserId = AccountHelper::GetUserIdByCallerType();
+    {
+        std::lock_guard<std::mutex> lock(bundleMgrService_->bundleConnectMutex_);
+        bundleMgrService_->connectAbilityMgr_.erase(currentUserId);
+        bundleMgrService_->connectAbilityMgr_.erase(Constants::UNSPECIFIED_USERID);
+    }
+
+    auto manager = bundleMgrService_->GetConnectAbility(Constants::UNSPECIFIED_USERID);
+    ASSERT_NE(manager, nullptr);
+    std::lock_guard<std::mutex> lock(bundleMgrService_->bundleConnectMutex_);
+    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.count(currentUserId), 1);
+    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.count(Constants::UNSPECIFIED_USERID), 0);
+    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.at(currentUserId), manager);
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0030
+ * @tc.name: GetConnectAbilitySeparatesUsers
+ * @tc.desc: Different users own independent service-center connection managers.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilitySeparatesUsers, Function | SmallTest | Level0)
+{
+    auto primaryManager = bundleMgrService_->GetConnectAbility(USERID);
+    auto secondaryManager = bundleMgrService_->GetConnectAbility(OTHER_USERID);
+    ASSERT_NE(primaryManager, nullptr);
+    ASSERT_NE(secondaryManager, nullptr);
+    EXPECT_NE(primaryManager, secondaryManager);
+    EXPECT_EQ(bundleMgrService_->GetConnectAbility(USERID), primaryManager);
+    EXPECT_EQ(bundleMgrService_->GetConnectAbility(OTHER_USERID), secondaryManager);
 }
 
 /**
