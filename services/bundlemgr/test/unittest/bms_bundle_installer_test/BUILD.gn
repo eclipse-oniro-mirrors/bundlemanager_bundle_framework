@@ -1737,6 +1737,7 @@ ohos_unittest("BmsBundleInstallDriverTest") {
     "-Wl,--wrap=dlsym",
     "-Wl,--wrap=dlclose",
     "-Wl,--wrap=dlerror",
+    "-Wl,--export-dynamic-symbol=IsInstallAllowedByPrint",
   ]
   deps = [
     "${bundle_framework_path}/test/sceneProject/unittest/driver_test/driver_feature:driver_feature_hap",
