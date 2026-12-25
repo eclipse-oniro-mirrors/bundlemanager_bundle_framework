@@ -17,37 +17,33 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fuzzer/FuzzedDataProvider.h>
 
 #define private public
 #include "bms_ecological_rule_mgr_service_client.h"
-#include "securec.h"
 
 using Want = OHOS::AAFwk::Want;
 using namespace OHOS::AppExecFwk;
 namespace OHOS {
-constexpr size_t U32_AT_SIZE = 4;
-constexpr size_t MESSAGE_SIZE = 4;
-constexpr size_t DCAMERA_SHIFT_24 = 24;
-constexpr size_t DCAMERA_SHIFT_16 = 16;
-constexpr size_t DCAMERA_SHIFT_8 = 8;
+constexpr size_t STRING_MAX_LENGTH = 128;
 
-uint32_t GetU32Data(const char* ptr)
+bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
 {
-    return (ptr[0] << DCAMERA_SHIFT_24) | (ptr[1] << DCAMERA_SHIFT_16) | (ptr[2] << DCAMERA_SHIFT_8) | (ptr[3]);
-}
-
-bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
-{
+    if (data == nullptr || size == 0) {
+        return false;
+    }
+    FuzzedDataProvider fdp(data, size);
     BmsEcologicalRuleMgrServiceDeathRecipient bmsEcologicalRuleMgrServiceDeathRecipient;
     wptr<IRemoteObject> object = nullptr;
     bmsEcologicalRuleMgrServiceDeathRecipient.OnRemoteDied(object);
     sptr<IRemoteObject> object1;
     BmsEcologicalRuleMgrServiceProxy bmsEcologicalRuleMgrServiceProxy(object1);
     Want want;
+    want.SetAction(fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH));
     BmsCallerInfo callerInfo;
+    callerInfo.uid = fdp.ConsumeIntegral<int32_t>();
     BmsExperienceRule rule;
     bmsEcologicalRuleMgrServiceProxy.QueryFreeInstallExperience(want, callerInfo, rule);
-    int32_t userId = reinterpret_cast<uintptr_t>(data);
     std::shared_ptr<BmsEcologicalRuleMgrServiceClient> bmsEcologicalRuleMgrServiceClient =
         DelayedSingleton<BmsEcologicalRuleMgrServiceClient>::GetInstance();
     if (bmsEcologicalRuleMgrServiceClient == nullptr) {
@@ -61,28 +57,9 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
 // Fuzzer entry point.
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
-    /* Run your code on data */
     if (data == nullptr) {
         return 0;
     }
-
-    if (size < OHOS::U32_AT_SIZE) {
-        return 0;
-    }
-
-    char* ch = static_cast<char*>(malloc(size + 1));
-    if (ch == nullptr) {
-        return 0;
-    }
-
-    (void)memset_s(ch, size + 1, 0x00, size + 1);
-    if (memcpy_s(ch, size, data, size) != EOK) {
-        free(ch);
-        ch = nullptr;
-        return 0;
-    }
-    OHOS::DoSomethingInterestingWithMyAPI(ch, size);
-    free(ch);
-    ch = nullptr;
+    OHOS::DoSomethingInterestingWithMyAPI(data, size);
     return 0;
 }

@@ -19,7 +19,7 @@ import("../../../../appexecfwk.gni")
 import("../../../../services/bundlemgr/appexecfwk_bundlemgr.gni")
 
 ##############################fuzztest##########################################
-ohos_fuzztest("BMSInstalldServiceParallezationFuzzTest") {
+ohos_fuzztest("BMSInstalldServiceParallelizationFuzzTest") {
   fuzz_config_file = "../../../fuzztest/fuzztest_bundlemanager/bmsinstalldserviceparallelization_fuzzer"
 
   use_exceptions = true

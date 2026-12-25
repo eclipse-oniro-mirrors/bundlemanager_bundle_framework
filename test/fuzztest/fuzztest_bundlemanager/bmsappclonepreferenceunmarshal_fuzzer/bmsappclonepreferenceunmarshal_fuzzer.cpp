@@ -27,11 +27,15 @@ using namespace OHOS::AppExecFwk;
 namespace OHOS {
 bool Bmsappclonepreferenceunmarshal(const uint8_t* data, size_t size)
 {
+    if (data == nullptr || size == 0) {
+        return false;
+    }
     Parcel dataParcel;
     FuzzedDataProvider fdp(data, size);
-    AppClonePreference obj;
-    (void)fdp;
-    if (!obj.Marshalling(dataParcel)) {
+    if (!dataParcel.WriteInt32(fdp.ConsumeIntegral<int32_t>())) {
+        return false;
+    }
+    if (!dataParcel.WriteInt32(fdp.ConsumeIntegral<int32_t>())) {
         return false;
     }
     dataParcel.RewindRead(0);

@@ -33,6 +33,7 @@ constexpr int INPUT_ONE = 1;
 constexpr int INPUT_TWO = 2;
 constexpr int INPUT_THREE = 3;
 constexpr size_t U32_AT_SIZE = 4;
+constexpr size_t DOUBLE_U32_AT_SIZE = U32_AT_SIZE * 2;
 constexpr size_t OFFSET_ZERO = 24;
 constexpr size_t OFFSET_ONE = 16;
 constexpr size_t OFFSET_TWO = 8;
@@ -69,8 +70,14 @@ bool DoSomethingInterestingWithMyAPI(const char* data, size_t size)
         return false;
     }
     std::string bundleName(data, size);
-    int32_t userId = static_cast<int32_t>(GetU32Data(data));
-    int32_t appIndex = static_cast<int32_t>(GetU32Data(data));
+    int32_t userId = 0;
+    int32_t appIndex = 0;
+    if (size >= sizeof(uint32_t)) {
+        userId = static_cast<int32_t>(GetU32Data(data));
+    }
+    if (size >= DOUBLE_U32_AT_SIZE) {
+        appIndex = static_cast<int32_t>(GetU32Data(data + sizeof(uint32_t)));
+    }
     DestroyAppCloneParam param;
     bundleCloneInstall->InstallCloneApp(bundleName, userId, appIndex);
     bundleCloneInstall->UninstallCloneApp(bundleName, userId, appIndex, true, param);

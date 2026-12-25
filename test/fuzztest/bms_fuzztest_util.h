@@ -1334,11 +1334,9 @@ inline void FuzzIpcRequest(HostType& host, uint32_t code, MessageParcel& datas, 
 // Parcelable unmarshalling fuzz macro (eliminates ~1140 lines of boilerplate across 57 fuzzers)
 #define BMS_PARCELABLE_UNMARSHAL_FUZZ(className, funcName) \
 bool funcName(const uint8_t* data, size_t size) { \
-    Parcel dataParcel; \
-    FuzzedDataProvider fdp(data, size); \
-    className obj; \
-    (void)fdp; \
-    if (!obj.Marshalling(dataParcel)) { return false; } \
+    if (data == nullptr || size == 0) { return false; } \
+    MessageParcel dataParcel; \
+    if (!dataParcel.WriteBuffer(data, size)) { return false; } \
     dataParcel.RewindRead(0); \
     className *result = new (std::nothrow) className(); \
     if (result == nullptr) { return false; } \
