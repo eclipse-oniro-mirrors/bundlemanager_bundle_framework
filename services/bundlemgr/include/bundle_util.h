@@ -260,7 +260,7 @@ public:
         const std::string &bundleName, const std::string &moduleName, const std::string &abilityName);
     static std::string CreateInstallTempDir(uint32_t installerId, const DirType &type);
     static std::string CreateSharedBundleTempDir(uint32_t installerId, uint32_t index);
-    static int32_t CreateFileDescriptor(const std::string &bundlePath, long long offset, bool exclusive = false);
+    static int32_t CreateFileDescriptor(const std::string &bundlePath, long long offset);
     static int32_t CreateFileDescriptorForReadOnly(const std::string &bundlePath, long long offset);
     static void CloseFileDescriptor(std::vector<int32_t> &fdVec);
     static Resource GetResource(const std::string &bundleName, const std::string &moduleName, uint32_t resId);

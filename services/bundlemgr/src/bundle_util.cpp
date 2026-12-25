@@ -870,18 +870,14 @@ std::string BundleUtil::CreateSharedBundleTempDir(uint32_t installerId, uint32_t
     return CreateTempDir(tempDir);
 }
 
-int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset, bool exclusive)
+int32_t BundleUtil::CreateFileDescriptor(const std::string &bundlePath, long long offset)
 {
     int fd = -1;
     if (bundlePath.length() > ServiceConstants::PATH_MAX_SIZE) {
         APP_LOGE("the length of the bundlePath exceeds maximum limitation");
         return fd;
     }
-    int32_t flags = O_CREAT | O_RDWR | O_UNCACHE;
-    if (exclusive) {
-        flags |= O_EXCL | O_NOFOLLOW | O_CLOEXEC;
-    }
-    if ((fd = open(bundlePath.c_str(), flags, S_IRUSR | S_IWUSR)) < 0) {
+    if ((fd = open(bundlePath.c_str(), O_CREAT | O_RDWR | O_UNCACHE, S_IRUSR | S_IWUSR)) < 0) {
         APP_LOGE("open bundlePath %{public}s failed errno:%{public}d", bundlePath.c_str(), errno);
         return fd;
     }
