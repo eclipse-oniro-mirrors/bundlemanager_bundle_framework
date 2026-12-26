@@ -162,11 +162,13 @@ ErrCode IndependentSkillsInstaller::ProcessInstall(
     });
 
     // SPM ON: the permission pre-check must run first — the AT session requires
-    // CheckHapPermissionInfo before PrepareHapIdentity/UpdateHapPolicy/FinishInstall
-    // (REPLACE for updates, INSTALL otherwise).
+    // CheckHapPermissionInfo before PrepareHapIdentity/UpdateHapPolicy/FinishInstall.
+    // The install type follows the AT contract (see GetUpdateInstallType): a
+    // version-different update replaces the whole module set, a same-version
+    // module update merges — the same per-module merge UpdateSkillsPackage
+    // applies on the BMS side.
     Security::AccessToken::InstallTypeEnum checkType =
-        (versionUpgrade_ || moduleUpdate_) ? Security::AccessToken::InstallTypeEnum::TYPE_REPLACE
-            : Security::AccessToken::InstallTypeEnum::TYPE_INSTALL;
+        BundleSpmManager::GetUpdateInstallType(versionUpgrade_, moduleUpdate_);
     Security::AccessToken::HapInfoCheckResult spmCheckResult;
     int32_t spmRet = spmSession_.CheckPermissionInfo(checkType, spmCheckResult);
     if (spmRet == Security::AccessToken::AccessTokenError::ERR_BUNDLE_ALREADY_EXIST &&

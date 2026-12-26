@@ -1684,6 +1684,28 @@ HWTEST_F(BmsSpmManagerOnTest, CheckPermissionInfo_DualModeMode_0001, Function | 
     EXPECT_EQ(OHOS::Security::AccessToken::g_spmCheckHapPermissionInfoLastMode, MODE_MAIN);
 }
 
+/**
+ * @tc.number: BmsSpmManagerOnTest.GetUpdateInstallType_0001
+ * @tc.name: The update install type follows the AT module-set contract
+ * @tc.desc: The install-type mapping shared by the fwk and skills installers
+ *           (the AT contract): a version-different update replaces the WHOLE
+ *           module set (TYPE_REPLACE — the session must carry the full new
+ *           set), a same-version module add/overwrite merges (TYPE_MERGE —
+ *           the AT side keeps the installed modules absent from the session,
+ *           the same per-module merge the BMS side applies), and a package
+ *           that is neither is a fresh install (TYPE_INSTALL). The version
+ *           change wins when both flags are set (it always drives the
+ *           replacement).
+ */
+HWTEST_F(BmsSpmManagerOnTest, GetUpdateInstallType_0001, Function | MediumTest | Level1)
+{
+    using Security::AccessToken::InstallTypeEnum;
+    EXPECT_EQ(BundleSpmManager::GetUpdateInstallType(true, false), InstallTypeEnum::TYPE_REPLACE);
+    EXPECT_EQ(BundleSpmManager::GetUpdateInstallType(true, true), InstallTypeEnum::TYPE_REPLACE);
+    EXPECT_EQ(BundleSpmManager::GetUpdateInstallType(false, true), InstallTypeEnum::TYPE_MERGE);
+    EXPECT_EQ(BundleSpmManager::GetUpdateInstallType(false, false), InstallTypeEnum::TYPE_INSTALL);
+}
+
 // ===== BundleDataMgr reverse lookup through the reused bundleIdMap_ =====
 // Under SPM ON the uid reverse lookup derives (userId, bundleId) from the uid
 // and consults bundleIdMap_ (same path as OFF); the AT allocation contract

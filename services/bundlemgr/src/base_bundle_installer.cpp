@@ -4171,12 +4171,13 @@ ErrCode BaseBundleInstaller::ProcessBundleInstallStatus(InnerBundleInfo &info, i
         // The plan said TYPE_INSTALL but the AT side holds a leftover identity
         // (S2 residue or keep-data reservation not visible to the plan): degrade
         // to TYPE_REPLACE and retry — the subsequent token stage (Prepare or
-        // Update) handles the identity shape.
+        // Update) handles the identity shape. The retry keeps spmMode: a
+        // dual-mode install must keep checking against the SUB-mode identity.
         LOG_W(BMS_TAG_INSTALLER,
             "TYPE_INSTALL rejected with ALREADY_EXIST, retry TYPE_REPLACE, bundleName:%{public}s",
             bundleName_.c_str());
         checkType = Security::AccessToken::InstallTypeEnum::TYPE_REPLACE;
-        spmRet = spmSession_.CheckPermissionInfo(checkType, spmCheckResult);
+        spmRet = spmSession_.CheckPermissionInfo(checkType, spmCheckResult, spmMode);
     }
     if (spmRet != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLER, "spm check permission failed, bundleName:%{public}s errCode:%{public}d",
