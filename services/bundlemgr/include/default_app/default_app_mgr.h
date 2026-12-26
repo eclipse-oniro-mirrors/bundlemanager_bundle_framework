@@ -43,6 +43,8 @@ public:
 
     ErrCode GetDefaultApplicationCandidates(int32_t userId, const std::string& type,
         int32_t abilityFlags, std::vector<AbilityInfo>& abilityInfos) const;
+    ErrCode GetPresetDefaultApplications(const std::string& appType,
+        std::map<std::string, BundleInfo>& bundleInfos) const;
 
     ErrCode VerifyPermission(const std::string& permissionName) const;
 
@@ -86,6 +88,9 @@ private:
     bool MatchActionAndType(const std::string& action, const std::string& type, const std::vector<Skill>& skills) const;
     bool GetBrokerBundleInfo(const Element& element, BundleInfo& bundleInfo) const;
     bool IsPresetDefaultApp(const std::string& type, const Element& element) const;
+    ErrCode GetPresetBundleInfo(
+        int32_t userId, const std::string& bundleName, BundleInfo& bundleInfo) const;
+    static std::string GetApplicationType(const std::string& type);
 
     ErrCode IsDefaultApplicationInternal(int32_t userId, const std::string& normalizedType, bool& isDefaultApp) const;
     ErrCode GetDefaultApplicationInternal(

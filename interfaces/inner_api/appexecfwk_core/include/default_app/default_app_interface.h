@@ -22,6 +22,7 @@
 #include "iremote_broker.h"
 #include "want.h"
 
+#include <map>
 #include <vector>
 
 namespace OHOS {
@@ -67,6 +68,11 @@ public:
     }
     virtual ErrCode GetDefaultApplicationCandidates(int32_t userId, const std::string& type,
         int32_t abilityFlags, std::vector<AbilityInfo>& abilityInfos)
+    {
+        return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
+    }
+    virtual ErrCode GetPresetDefaultApplications(const std::string& appType,
+        std::map<std::string, BundleInfo>& bundleInfos)
     {
         return ERR_APPEXECFWK_SERVICE_INTERNAL_ERROR;
     }

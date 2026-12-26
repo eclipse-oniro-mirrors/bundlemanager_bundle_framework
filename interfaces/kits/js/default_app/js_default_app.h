@@ -21,6 +21,10 @@
 #include "bundle_info.h"
 #include "want.h"
 #endif
+#include <map>
+#include <string>
+#include <vector>
+
 #include "base_cb_info.h"
 #include "napi/native_api.h"
 #include "napi/native_common.h"
@@ -39,6 +43,7 @@ struct DefaultAppCallbackInfo : public BaseCallbackInfo {
     OHOS::AAFwk::Want want;
     BundleInfo bundleInfo;
     std::vector<AbilityInfo> abilityInfos;
+    std::map<std::string, BundleInfo> bundleInfos;
 };
 #endif
 
@@ -47,6 +52,7 @@ napi_value IsDefaultApplicationSync(napi_env env, napi_callback_info info);
 napi_value GetDefaultApplication(napi_env env, napi_callback_info info);
 napi_value GetDefaultApplicationSync(napi_env env, napi_callback_info info);
 napi_value GetDefaultApplicationCandidates(napi_env env, napi_callback_info info);
+napi_value GetPresetDefaultApplications(napi_env env, napi_callback_info info);
 napi_value SetDefaultApplication(napi_env env, napi_callback_info info);
 napi_value SetDefaultApplicationSync(napi_env env, napi_callback_info info);
 napi_value ResetDefaultApplication(napi_env env, napi_callback_info info);

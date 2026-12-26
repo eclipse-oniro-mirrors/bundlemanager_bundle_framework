@@ -208,6 +208,19 @@ bool DefaultAppRdb::ParseConfig(const std::string& relativePath, DefaultAppData&
     return !defaultAppData.infos.empty();
 }
 
+void DefaultAppRdb::GetPresetInfosFromJson(std::map<std::string, Element>& primaryInfos,
+    std::map<std::string, Element>& backupInfos)
+{
+    primaryInfos.clear();
+    backupInfos.clear();
+    DefaultAppData primaryData;
+    (void)ParseConfig(DEFAULT_APP_JSON_PATH, primaryData);
+    primaryInfos = std::move(primaryData.infos);
+    DefaultAppData backupData;
+    (void)ParseConfig(BACK_UP_DEFAULT_APP_JSON_PATH, backupData);
+    backupInfos = std::move(backupData.infos);
+}
+
 void DefaultAppRdb::LoadDefaultApplicationConfig()
 {
     LOG_D(BMS_TAG_DEFAULT, "begin to LoadDefaultApplicationConfig");

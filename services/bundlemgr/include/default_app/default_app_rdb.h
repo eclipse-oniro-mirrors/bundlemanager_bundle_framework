@@ -35,6 +35,8 @@ public:
     bool DeleteDefaultApplicationInfo(int32_t userId, const std::string& type) override;
     void RegisterDeathListener() override;
     void UnRegisterDeathListener() override;
+    void GetPresetInfosFromJson(std::map<std::string, Element>& primaryInfos,
+        std::map<std::string, Element>& backupInfos) override;
 
 private:
     bool ParseConfig(const std::string& relativePath, DefaultAppData& defaultAppData);

@@ -69,6 +69,19 @@ ErrCode DefaultAppHostImpl::GetDefaultApplicationCandidates(int32_t userId, cons
     return DefaultAppMgr::GetInstance().GetDefaultApplicationCandidates(userId, type, abilityFlags, abilityInfos);
 }
 
+ErrCode DefaultAppHostImpl::GetPresetDefaultApplications(const std::string& appType,
+    std::map<std::string, BundleInfo>& bundleInfos)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    ErrCode permRet = DefaultAppMgr::GetInstance().VerifyPermission(
+        Constants::PERMISSION_GET_DEFAULT_APPLICATION);
+    if (permRet != ERR_OK) {
+        LOG_E(BMS_TAG_DEFAULT, "verify permission failed");
+        return permRet;
+    }
+    return DefaultAppMgr::GetInstance().GetPresetDefaultApplications(appType, bundleInfos);
+}
+
 ErrCode DefaultAppHostImpl::SetDefaultApplication(int32_t userId, const std::string& type, const Want& want)
 {
     if (!BundlePermissionMgr::VerifyExemptedCrossUserPermission(userId)) {

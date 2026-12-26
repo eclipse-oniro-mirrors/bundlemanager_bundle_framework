@@ -55,6 +55,14 @@ static ani_object AniGetDefaultApplicationCandidates(ani_env *env,
     return nullptr;
 }
 
+static ani_object AniGetPresetDefaultApplications(ani_env *env, ani_string aniAppType, ani_boolean aniHasAppType)
+{
+    APP_LOGI("SystemCapability.BundleManager.BundleFramework.DefaultApp not supported");
+    BusinessErrorAni::ThrowCommonError(env, ERROR_SYSTEM_ABILITY_NOT_FOUND,
+        GET_PRESET_DEFAULT_APPLICATIONS, "");
+    return nullptr;
+}
+
 static void AniSetDefaultApplication(ani_env *env,
     ani_string aniType, ani_object aniElementName, ani_int aniUserId, ani_boolean aniIsSync)
 {
@@ -103,6 +111,8 @@ ANI_EXPORT ani_status ANI_Constructor(ani_vm* vm, uint32_t* result)
             reinterpret_cast<void*>(AniGetDefaultApplication) },
         ani_native_function { "getDefaultApplicationCandidatesNative", nullptr,
             reinterpret_cast<void*>(AniGetDefaultApplicationCandidates) },
+        ani_native_function { "getPresetDefaultApplicationsNative", nullptr,
+            reinterpret_cast<void*>(AniGetPresetDefaultApplications) },
         ani_native_function { "setDefaultApplicationNative", nullptr,
             reinterpret_cast<void*>(AniSetDefaultApplication) },
         ani_native_function { "resetDefaultApplicationNative", nullptr,

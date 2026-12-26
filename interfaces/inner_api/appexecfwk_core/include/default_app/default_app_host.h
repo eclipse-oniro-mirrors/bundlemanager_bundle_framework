@@ -40,6 +40,7 @@ private:
     ErrCode HandleSetDefaultApplicationForAppClone(Parcel& data, Parcel& reply);
     ErrCode HandleSetDefaultApplicationForCustom(Parcel& data, Parcel& reply);
     ErrCode HandleGetDefaultApplicationCandidates(MessageParcel& data, MessageParcel& reply);
+    ErrCode HandleGetPresetDefaultApplications(MessageParcel& data, MessageParcel& reply);
 
     int32_t AllocatAshmemNum();
     ErrCode WriteParcelableIntoAshmem(MessageParcel& tempParcel, MessageParcel& reply);

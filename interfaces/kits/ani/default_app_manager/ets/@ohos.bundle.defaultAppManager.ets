@@ -46,6 +46,7 @@ export default namespace defaultAppManager {
   native function isDefaultApplicationNative(type: string, isSync: boolean): boolean;
   native function getDefaultApplicationNative(type: string, userId: int, isSync: boolean): BundleInfo;
   native function getDefaultApplicationCandidatesNative(type: string, abilityFlags: int, userId: int): Array<AbilityInfo>;
+  native function getPresetDefaultApplicationsNative(appType: string, hasAppType: boolean): Map<ApplicationType, BundleInfo>;
   native function setDefaultApplicationNative(type: string, elementName: ElementName, userId: int, isSync: boolean): void;
   native function resetDefaultApplicationNative(type: string, userId: int, isSync: boolean): void;
   native function setDefaultApplicationForAppCloneNative(type: string, elementName: ElementName, appIndex: int,
@@ -144,6 +145,28 @@ export default namespace defaultAppManager {
       let p1 = taskpool.execute(cb);
       p1.then((e: Any) => {
         let result: Array<AbilityInfo> = e as Array<AbilityInfo>;
+        resolve(result);
+      }, (err: Error): void => {
+        reject(err as BusinessError);
+      });
+    });
+    return p;
+  }
+
+  function getPresetDefaultApplications(appType?: ApplicationType): Promise<Map<ApplicationType, BundleInfo>> {
+    let appTypeInfo: string = "";
+    if (appType !== undefined) {
+      appTypeInfo = appType;
+    }
+    let hasAppType: boolean = appType !== undefined;
+    let p = new Promise<Map<ApplicationType, BundleInfo>>(
+      (resolve: (bundleInfos: Map<ApplicationType, BundleInfo>) => void, reject: (error: BusinessError) => void) => {
+      let cb = (): Map<ApplicationType, BundleInfo> => {
+        return getPresetDefaultApplicationsNative(appTypeInfo, hasAppType);
+      };
+      let p1 = taskpool.execute(cb);
+      p1.then((e: Any) => {
+        let result: Map<ApplicationType, BundleInfo> = e as Map<ApplicationType, BundleInfo>;
         resolve(result);
       }, (err: Error): void => {
         reject(err as BusinessError);

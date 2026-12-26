@@ -72,6 +72,8 @@ const int32_t UID = 20000001;
 const int32_t WAIT_TIME = 2;
 const int32_t EDC_DEFAULT_USER_ID = -100;
 const std::string IMAGE_UTD_ID = "general.image";
+const std::string PRESET_SECOND_BUNDLE_NAME = "com.test.defaultApp.second";
+const std::string PRESET_NOT_INSTALLED_BUNDLE_NAME = "com.test.defaultApp.notInstalled";
 const std::string PNG_UTD_ID = "general.png";
 const std::string WORD = "WORD";
 const std::string WORD_DOC_UTD_ID = "com.microsoft.word.doc";
@@ -99,6 +101,7 @@ InnerBundleInfo MakeGrantedBundle(const std::string &bundleName, int32_t userId)
     abilityInfo.bundleName = bundleName;
     BundleInfo bundleInfo;
     bundleInfo.name = bundleName;
+    bundleInfo.isPreInstallApp = true;
     bundleInfo.abilityInfos.emplace_back(abilityInfo);
     ApplicationInfo application;
     application.name = bundleName;
@@ -254,6 +257,15 @@ public:
 
     void RegisterDeathListener() override {}
     void UnRegisterDeathListener() override {}
+    void GetPresetInfosFromJson(std::map<std::string, Element>& primaryInfos,
+        std::map<std::string, Element>& backupInfos) override
+    {
+        primaryInfos = presetPrimaryInfos;
+        backupInfos = presetBackupInfos;
+    }
+
+    std::map<std::string, Element> presetPrimaryInfos;
+    std::map<std::string, Element> presetBackupInfos;
 
 private:
     std::map<int32_t, std::map<std::string, Element>> store_;
@@ -2873,6 +2885,348 @@ HWTEST_F(BmsBundleDefaultAppMgrTest, HandleCreateUser_PresetGranted_0001, Functi
     Element got;
     EXPECT_TRUE(fakeDb->GetDefaultApplicationInfo(BROWSER_USER_ID, BROWSER, got));
     EXPECT_EQ(got.bundleName, BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: GetApplicationType_0001
+ * @tc.name: resolve a preset type to its ApplicationType
+ * @tc.desc: Application types are returned unchanged. Only explicitly listed UTDs are mapped.
+ *           Unlisted UTDs, unknown types and wildcards return an empty string.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetApplicationType_0001, Function | SmallTest | Level1)
+{
+    auto& defaultAppMgr = DefaultAppMgr::GetInstance();
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("IMAGE"), "IMAGE");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType(IMAGE_UTD_ID), "IMAGE");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType(WORD_DOC_UTD_ID), WORD);
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("TEXT"), "TEXT");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.text"), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.plain-text"), "TEXT");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.source-code"), "TEXT");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("ARCHIVE"), "ARCHIVE");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.archive"), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.zip-archive"), "ARCHIVE");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("com.rarlab.rar-archive"), "ARCHIVE");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType(PNG_UTD_ID), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType(TEST_UTD_ID), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("unknown"), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("general.*"), "");
+    EXPECT_EQ(defaultAppMgr.GetApplicationType("*/*"), "");
+}
+
+/**
+ * @tc.number: GetPresetDefaultApplications_Merge_0001
+ * @tc.name: preset entries are merged into their ApplicationType
+ * @tc.desc: UTD entries are merged into their ApplicationType; an exact ApplicationType entry wins over
+ *           a UTD entry; primary config wins over backup config; an entry without an installed app is dropped.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_Merge_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    AddInnerBundleInfo(BUNDLE_NAME, 0);
+    AddInnerBundleInfo(PRESET_SECOND_BUNDLE_NAME, 0);
+    dataMgr->UpdateIsPreInstallApp(BUNDLE_NAME, true);
+    dataMgr->UpdateIsPreInstallApp(PRESET_SECOND_BUNDLE_NAME, true);
+    IPCSkeleton::SetCallingUid(UID);
+
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    Element firstElement;
+    firstElement.bundleName = BUNDLE_NAME;
+    Element secondElement = firstElement;
+    secondElement.bundleName = PRESET_SECOND_BUNDLE_NAME;
+    Element uninstalledElement = firstElement;
+    uninstalledElement.bundleName = PRESET_NOT_INSTALLED_BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = firstElement;
+    fakeDb->presetPrimaryInfos[IMAGE_UTD_ID] = secondElement;
+    fakeDb->presetPrimaryInfos["general.video"] = secondElement;
+    fakeDb->presetPrimaryInfos["PDF"] = uninstalledElement;
+    fakeDb->presetPrimaryInfos[TEST_UTD_ID] = firstElement;
+    fakeDb->presetPrimaryInfos["general.plain-text"] = secondElement;
+    fakeDb->presetPrimaryInfos["general.zip-archive"] = secondElement;
+    fakeDb->presetBackupInfos["IMAGE"] = secondElement;
+
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(bundleInfos.size(), 4);
+    ASSERT_NE(bundleInfos.find("IMAGE"), bundleInfos.end());
+    EXPECT_EQ(bundleInfos["IMAGE"].name, BUNDLE_NAME);
+    ASSERT_NE(bundleInfos.find("VIDEO"), bundleInfos.end());
+    EXPECT_EQ(bundleInfos["VIDEO"].name, PRESET_SECOND_BUNDLE_NAME);
+    ASSERT_NE(bundleInfos.find("TEXT"), bundleInfos.end());
+    EXPECT_EQ(bundleInfos["TEXT"].name, PRESET_SECOND_BUNDLE_NAME);
+    ASSERT_NE(bundleInfos.find("ARCHIVE"), bundleInfos.end());
+    EXPECT_EQ(bundleInfos["ARCHIVE"].name, PRESET_SECOND_BUNDLE_NAME);
+    EXPECT_EQ(bundleInfos.find("PDF"), bundleInfos.end());
+}
+
+/**
+ * @tc.number: GetPresetDefaultApplications_Filter_0001
+ * @tc.name: appType filters the preset entries to a single ApplicationType
+ * @tc.desc: when a valid appType is passed only the matching ApplicationType is returned.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_Filter_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    AddInnerBundleInfo(BUNDLE_NAME, 0);
+    AddInnerBundleInfo(PRESET_SECOND_BUNDLE_NAME, 0);
+    dataMgr->UpdateIsPreInstallApp(BUNDLE_NAME, true);
+    dataMgr->UpdateIsPreInstallApp(PRESET_SECOND_BUNDLE_NAME, true);
+    IPCSkeleton::SetCallingUid(UID);
+
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    Element firstElement;
+    firstElement.bundleName = BUNDLE_NAME;
+    Element secondElement = firstElement;
+    secondElement.bundleName = PRESET_SECOND_BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = firstElement;
+    fakeDb->presetPrimaryInfos["general.video"] = secondElement;
+
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("IMAGE", bundleInfos);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(bundleInfos.size(), 1);
+    ASSERT_NE(bundleInfos.find("IMAGE"), bundleInfos.end());
+    EXPECT_EQ(bundleInfos["IMAGE"].name, BUNDLE_NAME);
+}
+
+/**
+ * @tc.number: GetPresetDefaultApplications_UnknownType_0001
+ * @tc.name: an appType with no matching preset config reports not exist
+ * @tc.desc: querying an ApplicationType that is absent from the preset config returns
+ *           ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST and an empty result.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_UnknownType_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    AddInnerBundleInfo(BUNDLE_NAME, 0);
+    dataMgr->UpdateIsPreInstallApp(BUNDLE_NAME, true);
+    IPCSkeleton::SetCallingUid(UID);
+
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = element;
+
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("AUDIO", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+/**
+ * @tc.number: GetPresetDefaultApplications_NotInstalled_0001
+ * @tc.name: a preset entry whose app is not installed reports not exist
+ * @tc.desc: PDF is configured in the preset db but its application is not installed, so querying it
+ *           returns ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST and an empty result.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_NotInstalled_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    IPCSkeleton::SetCallingUid(UID);
+
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    Element element;
+    element.bundleName = PRESET_NOT_INSTALLED_BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["PDF"] = element;
+
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("PDF", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_DEFAULT_APP_NOT_EXIST);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+/**
+ * @tc.number: GetPresetDefaultApplications_DataMgrNull_0001
+ * @tc.name: querying a preset entry without a data manager fails with an internal error
+ * @tc.desc: GetPresetBundleInfo returns ERR_BUNDLE_MANAGER_INTERNAL_ERROR when the data manager is
+ *           null, which the kit layer maps to 17700101, and no map is returned.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_DataMgrNull_0001,
+    Function | SmallTest | Level1)
+{
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = element;
+
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ClearDataMgr();
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+
+/**
+ * @tc.number: GetPresetBundleInfo_NotPreInstall_0001
+ * @tc.name: a preset entry pointing at a non-preinstalled bundle is reported as not exist
+ * @tc.desc: default_app_mgr.cpp GetPresetBundleInfo: the bundle is installed so GetBundleInfo succeeds,
+ *           but isPreInstallApp is false, so the method returns ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetBundleInfo_NotPreInstall_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    AddInnerBundleInfo(BUNDLE_NAME, 0); // installed, but isPreInstallApp stays false
+    ScopeGuard guard([&] { ResetDataMgr(); });
+    BundleInfo bundleInfo;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetBundleInfo(USER_ID, BUNDLE_NAME, bundleInfo);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_BUNDLE_NOT_EXIST);
+}
+ 
+/**
+ * @tc.number: GetPresetDefaultApplications_DbNull_0001
+ * @tc.name: querying preset applications fails with an internal error when the db is null
+ * @tc.desc: default_app_mgr.cpp GetPresetDefaultApplications: defaultAppDb_ == nullptr returns
+ *           ERR_BUNDLE_MANAGER_INTERNAL_ERROR and leaves the result empty.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_DbNull_0001,
+    Function | SmallTest | Level1)
+{
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = nullptr;
+    ScopeGuard guard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INTERNAL_ERROR);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+ 
+/**
+ * @tc.number: GetPresetDefaultApplications_InvalidAppType_0001
+ * @tc.name: an appType that normalizes to nothing is rejected with an invalid type error
+ * @tc.desc: default_app_mgr.cpp GetPresetDefaultApplications: a non-empty appType whose Normalize()
+ *           result is empty (a wildcard mime type) hits the keys.empty() branch and returns
+ *           ERR_BUNDLE_MANAGER_INVALID_TYPE without reading any preset entry.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, GetPresetDefaultApplications_InvalidAppType_0001,
+    Function | SmallTest | Level1)
+{
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = element;
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] { DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb; });
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = DefaultAppMgr::GetInstance().GetPresetDefaultApplications("abc/*", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_INVALID_TYPE);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+ 
+/**
+ * @tc.number: HostImpl_GetPresetPermissionDenied_0001
+ * @tc.name: host rejects a caller without the GET_DEFAULT_APPLICATION permission
+ * @tc.desc: default_app_host_impl.cpp GetPresetDefaultApplications: VerifyPermission fails
+ *           (not self-calling and permission not granted) => returns the permission error and
+ *           leaves the result map empty.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, HostImpl_GetPresetPermissionDenied_0001,
+    Function | SmallTest | Level1)
+{
+    SetVerifyCallingPermissionForTest(false);
+    SetIsSelfCalling(false);
+    ScopeGuard guard([&] {
+        SetVerifyCallingPermissionForTest(true);
+        SetIsSelfCalling(true);
+    });
+    DefaultAppHostImpl hostImpl;
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = hostImpl.GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_BUNDLE_MANAGER_PERMISSION_DENIED);
+    EXPECT_TRUE(bundleInfos.empty());
+}
+ 
+/**
+ * @tc.number: HostImpl_GetPresetDelegates_0001
+ * @tc.name: host delegates a permitted call to the manager and returns the preset applications
+ * @tc.desc: default_app_host_impl.cpp GetPresetDefaultApplications: VerifyPermission passes by default,
+ *           then the manager resolves the installed preinstall bundle from the preset config.
+ */
+HWTEST_F(BmsBundleDefaultAppMgrTest, HostImpl_GetPresetDelegates_0001,
+    Function | SmallTest | Level1)
+{
+    ResetDataMgr();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    dataMgr->AddUserId(USER_ID);
+    AddInnerBundleInfo(BUNDLE_NAME, 0);
+    dataMgr->UpdateIsPreInstallApp(BUNDLE_NAME, true);
+    IPCSkeleton::SetCallingUid(UID);
+    auto fakeDb = std::make_shared<FakeDefaultAppDb>();
+    ASSERT_NE(fakeDb, nullptr);
+    Element element;
+    element.bundleName = BUNDLE_NAME;
+    fakeDb->presetPrimaryInfos["IMAGE"] = element;
+    auto savedDb = DefaultAppMgr::GetInstance().defaultAppDb_;
+    DefaultAppMgr::GetInstance().defaultAppDb_ = fakeDb;
+    ScopeGuard guard([&] {
+        DefaultAppMgr::GetInstance().defaultAppDb_ = savedDb;
+        ResetDataMgr();
+    });
+    DefaultAppHostImpl hostImpl;
+    std::map<std::string, BundleInfo> bundleInfos;
+    auto ret = hostImpl.GetPresetDefaultApplications("", bundleInfos);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_EQ(bundleInfos.size(), static_cast<size_t>(1));
+    EXPECT_EQ(bundleInfos["IMAGE"].name, BUNDLE_NAME);
 }
 
 /**
