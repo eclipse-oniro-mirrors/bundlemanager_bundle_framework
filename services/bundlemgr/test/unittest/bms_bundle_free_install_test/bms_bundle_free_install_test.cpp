@@ -27,6 +27,7 @@
 #include "bundle_connect_ability_mgr.h"
 #include "bundle_info.h"
 #include "bundle_installer_proxy.h"
+#include "bundle_mgr_host_impl.h"
 #include "bundle_mgr_service.h"
 #include "bundle_mgr_proxy.h"
 #include "bundle_pack_info.h"
@@ -34,6 +35,9 @@
 #include "install_result.h"
 #include "installd/installd_service.h"
 #include "installd_client.h"
+#include "iremote_object.h"
+#include "message_option.h"
+#include "message_parcel.h"
 #include "mock_ability_mgr_host.h"
 #include "scope_guard.h"
 #include "service_center_connection.h"
@@ -67,6 +71,7 @@ const std::string ABILITY_NAME_EMPTY = "";
 const std::string DEVICE_ID = "PHONE-001";
 const int32_t USERID = 100;
 const int32_t OTHER_USERID = 101;
+const int32_t NOT_EXIST_USERID = 102;
 const int32_t CALLING_UID = 200;
 const int32_t WAIT_TIME = 2; // init mocked bms
 const int32_t UPGRADE_FLAG = 1;
@@ -89,6 +94,28 @@ public:
 
     int32_t lastUserId = DEFAULT_INVAL_VALUE;
     int32_t connectCount = 0;
+};
+
+// Records the result code that the free install query reports to its caller.
+class RecordingInstallCallback : public IRemoteObject {
+public:
+    RecordingInstallCallback() : IRemoteObject(u"free.install.callback") {}
+
+    int SendRequest(uint32_t code, MessageParcel &data, MessageParcel &reply, MessageOption &option) override
+    {
+        ++sendRequestCount;
+        (void)data.ReadInterfaceToken();
+        resultCode = data.ReadInt32();
+        return ERR_NONE;
+    }
+    sptr<IRemoteBroker> AsInterface() override { return nullptr; }
+    int32_t GetObjectRefCount() override { return 0; }
+    bool AddDeathRecipient(const sptr<DeathRecipient> &recipient) override { return true; }
+    bool RemoveDeathRecipient(const sptr<DeathRecipient> &recipient) override { return true; }
+    int Dump(int fd, const std::vector<std::u16string> &args) override { return 0; }
+
+    int32_t sendRequestCount = 0;
+    int32_t resultCode = DEFAULT_INVAL_VALUE;
 };
 
 class ScopedAbilityManagerProxy {
@@ -1221,24 +1248,22 @@ HWTEST_F(BmsBundleFreeInstallTest, ConnectAbilityKeepsDefaultUserFallback, Funct
 
 /**
  * @tc.number: BundleConnectAbilityMgr_0029
- * @tc.name: GetConnectAbilityUsesResolvedUserCacheKey
- * @tc.desc: Unspecified users share the resolved user's manager instead of a sentinel-keyed manager.
+ * @tc.name: GetConnectAbilityKeepsUnspecifiedUserCacheKey
+ * @tc.desc: The unspecified user keeps a dedicated manager that differs from the current user's manager.
  */
-HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilityUsesResolvedUserCacheKey, Function | SmallTest | Level0)
+HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilityKeepsUnspecifiedUserCacheKey, Function | SmallTest | Level0)
 {
     int32_t currentUserId = AccountHelper::GetUserIdByCallerType();
-    {
-        std::lock_guard<std::mutex> lock(bundleMgrService_->bundleConnectMutex_);
-        bundleMgrService_->connectAbilityMgr_.erase(currentUserId);
-        bundleMgrService_->connectAbilityMgr_.erase(Constants::UNSPECIFIED_USERID);
-    }
 
-    auto manager = bundleMgrService_->GetConnectAbility(Constants::UNSPECIFIED_USERID);
-    ASSERT_NE(manager, nullptr);
+    auto defaultManager = bundleMgrService_->GetConnectAbility(Constants::UNSPECIFIED_USERID);
+    auto userManager = bundleMgrService_->GetConnectAbility(currentUserId);
+    ASSERT_NE(defaultManager, nullptr);
+    ASSERT_NE(userManager, nullptr);
+    EXPECT_NE(defaultManager, userManager);
+    EXPECT_EQ(bundleMgrService_->GetConnectAbility(), defaultManager);
     std::lock_guard<std::mutex> lock(bundleMgrService_->bundleConnectMutex_);
-    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.count(currentUserId), 1);
-    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.count(Constants::UNSPECIFIED_USERID), 0);
-    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.at(currentUserId), manager);
+    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.at(Constants::UNSPECIFIED_USERID), defaultManager);
+    EXPECT_EQ(bundleMgrService_->connectAbilityMgr_.at(currentUserId), userManager);
 }
 
 /**
@@ -1255,6 +1280,94 @@ HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilitySeparatesUsers, Function | S
     EXPECT_NE(primaryManager, secondaryManager);
     EXPECT_EQ(bundleMgrService_->GetConnectAbility(USERID), primaryManager);
     EXPECT_EQ(bundleMgrService_->GetConnectAbility(OTHER_USERID), secondaryManager);
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0031
+ * @tc.name: GetConnectAbilityMgrFromServiceResolvesSpecialUserIds
+ * @tc.desc: Sentinel user IDs select the caller user's manager; existing explicit user IDs keep their own.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilityMgrFromServiceResolvesSpecialUserIds,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = std::make_shared<BundleMgrHostImpl>();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    // The caller user depends on the account state where the test runs, so it is registered only when missing.
+    int32_t currentUserId = AccountHelper::GetUserIdByCallerType();
+    bool callerUserAdded = currentUserId != Constants::INVALID_USERID && !dataMgr->HasUserId(currentUserId);
+    if (callerUserAdded) {
+        dataMgr->AddUserId(currentUserId);
+    }
+    // The explicit user must differ from the caller user, otherwise the assertions below cannot tell the keys apart.
+    int32_t explicitUserId = currentUserId == USERID ? OTHER_USERID : USERID;
+    bool explicitUserAdded = !dataMgr->HasUserId(explicitUserId);
+    if (explicitUserAdded) {
+        dataMgr->AddUserId(explicitUserId);
+    }
+    ScopeGuard userGuard([&] {
+        if (callerUserAdded) {
+            dataMgr->RemoveUserId(currentUserId);
+        }
+        if (explicitUserAdded) {
+            dataMgr->RemoveUserId(explicitUserId);
+        }
+    });
+
+    auto userManager = bundleMgrService_->GetConnectAbility(currentUserId);
+    auto defaultManager = bundleMgrService_->GetConnectAbility();
+    ASSERT_NE(userManager, nullptr);
+    ASSERT_NE(defaultManager, nullptr);
+    ASSERT_NE(userManager, defaultManager);
+
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(), userManager);
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(Constants::UNSPECIFIED_USERID), userManager);
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(Constants::INVALID_USERID), userManager);
+    EXPECT_NE(hostImpl->GetConnectAbilityMgrFromService(explicitUserId), userManager);
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(explicitUserId),
+        bundleMgrService_->GetConnectAbility(explicitUserId));
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0032
+ * @tc.name: GetConnectAbilityMgrFromServiceRejectsUnknownUserIds
+ * @tc.desc: User IDs that are neither sentinels nor existing users get no manager and leave no cache entry.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, GetConnectAbilityMgrFromServiceRejectsUnknownUserIds,
+    Function | SmallTest | Level0)
+{
+    auto hostImpl = std::make_shared<BundleMgrHostImpl>();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    ASSERT_FALSE(dataMgr->HasUserId(NOT_EXIST_USERID));
+
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(NOT_EXIST_USERID), nullptr);
+    EXPECT_EQ(hostImpl->GetConnectAbilityMgrFromService(Constants::ALL_USERID), nullptr);
+    std::lock_guard<std::mutex> lock(bundleMgrService_->bundleConnectMutex_);
+    EXPECT_TRUE(bundleMgrService_->connectAbilityMgr_.find(NOT_EXIST_USERID) ==
+        bundleMgrService_->connectAbilityMgr_.end());
+    EXPECT_TRUE(bundleMgrService_->connectAbilityMgr_.find(Constants::ALL_USERID) ==
+        bundleMgrService_->connectAbilityMgr_.end());
+}
+
+/**
+ * @tc.number: BundleConnectAbilityMgr_0033
+ * @tc.name: QueryAbilityInfoNotifiesCallerWhenUserIsUnknown
+ * @tc.desc: A query rejected for an unknown user still reports the result to the caller through callBack.
+ */
+HWTEST_F(BmsBundleFreeInstallTest, QueryAbilityInfoNotifiesCallerWhenUserIsUnknown, Function | SmallTest | Level0)
+{
+    auto hostImpl = std::make_shared<BundleMgrHostImpl>();
+    auto dataMgr = bundleMgrService_->GetDataMgr();
+    ASSERT_NE(dataMgr, nullptr);
+    ASSERT_FALSE(dataMgr->HasUserId(NOT_EXIST_USERID));
+
+    Want want;
+    AbilityInfo abilityInfo;
+    sptr<RecordingInstallCallback> callBack = new RecordingInstallCallback();
+    EXPECT_FALSE(hostImpl->QueryAbilityInfo(want, FLAG_ONE, NOT_EXIST_USERID, abilityInfo, callBack));
+    EXPECT_EQ(callBack->sendRequestCount, 1);
+    EXPECT_EQ(callBack->resultCode, ERR_APPEXECFWK_USER_NOT_EXIST);
 }
 
 /**
