@@ -46,6 +46,13 @@ void SetMockResult(int32_t result);
 
 /**
  * @brief Set how the check library loads, see DlMode.
+ * @note In DlMode::MOCK_LIB the check resolves to this test binary's own exported
+ *       IsInstallAllowedByPrint entry: the dlopen hook returns a real global-scope
+ *       handle (dlopen(nullptr)) and the real dlsym finds the exported entry through
+ *       the global search scope. Only the dlopen wrap is load-bearing; the interception
+ *       works whether or not the dlsym reference is rebound to __wrap_dlsym at link
+ *       time (device test builds do not rebind dlsym, which is why the mock cannot
+ *       rely on a fake handle resolved through __wrap_dlsym).
  */
 void SetDlMode(DlMode mode);
 
@@ -72,10 +79,10 @@ int32_t GetDlopenCount();
 
 /**
  * @brief Restore the defaults: MOCK_LIB mode with an allow result.
- * @note Mode and result switches only affect later dlopen/dlsym calls: a DriverInstaller
- *       that already holds a check-library handle keeps resolving through the new mode,
- *       so switch modes only while no long-lived DriverInstaller instance is expected to
- *       call the check again.
+ * @note Mode switches only affect later dlopen calls: a DriverInstaller that already
+ *       holds a check-library handle skips dlopen and keeps resolving the exported mock
+ *       entry, so switch modes only while no long-lived DriverInstaller instance is
+ *       expected to call the check again.
  */
 void Reset();
 }  // namespace PrintDriverCheckMock

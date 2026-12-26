@@ -65,6 +65,7 @@ ohos_unittest("BmsDriverInstallerTest") {
     "-Wl,--wrap=dlsym",
     "-Wl,--wrap=dlclose",
     "-Wl,--wrap=dlerror",
+    "-Wl,--export-dynamic-symbol=IsInstallAllowedByPrint",
   ]
   deps = [
     "${bundle_framework_path}/test/sceneProject/unittest/ohos_test:copy_ohos_test",

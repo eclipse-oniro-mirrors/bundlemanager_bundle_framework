@@ -64,7 +64,6 @@ namespace AppExecFwk {
 namespace PrintDriverCheckMock {
 namespace {
 constexpr const char* PRINT_DRIVER_CHECK_SO_PATH = "/system/lib64/platformsdk/libprint_driver_install_check.z.so";
-constexpr const char* SYMBOL_PRINT_DRIVER_CHECK = "IsInstallAllowedByPrint";
 constexpr const char* MOCK_DLOPEN_ERROR = "mock dlopen failed";
 constexpr const char* MOCK_DLSYM_ERROR = "mock dlsym failed";
 constexpr size_t ERROR_BUFFER_LEN = 128;
@@ -102,6 +101,12 @@ int32_t MockIsInstallAllowedByPrint(const PrintDriverInfo *info)
     return g_mockResult;
 }
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) int32_t IsInstallAllowedByPrint(
+    const PrintDriverInfo *info)
+{
+    return MockIsInstallAllowedByPrint(info);
+}
 
 void SetMockResult(int32_t result)
 {
@@ -172,22 +177,20 @@ void *HookDlopen(const char *file, int mode)
         g_pendingError = MOCK_DLOPEN_ERROR;
         return nullptr;
     }
-    return CheckLibSentinel();
+    if (dlMode == DlMode::MISSING_SYMBOL) {
+        return CheckLibSentinel();
+    }
+    return RealDlopen(nullptr, mode);
 }
 
 void *HookDlsym(void *handle, const char *symbolName)
 {
-    DlMode dlMode = DlMode::REAL;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_pendingError.clear();
-        dlMode = g_dlMode;
     }
     if ((handle == nullptr) || (symbolName == nullptr) || (handle != CheckLibSentinel())) {
         return RealDlsym(handle, symbolName);
-    }
-    if ((dlMode == DlMode::MOCK_LIB) && (strcmp(symbolName, SYMBOL_PRINT_DRIVER_CHECK) == 0)) {
-        return reinterpret_cast<void *>(&MockIsInstallAllowedByPrint);
     }
     {
         std::lock_guard<std::mutex> lock(g_mutex);
