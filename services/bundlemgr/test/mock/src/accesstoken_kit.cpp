@@ -526,7 +526,8 @@ int AccessTokenKit::VerifyAccessToken(AccessTokenID tokenID, const std::string& 
 #endif
 }
 
-int AccessTokenKit::GetDefPermission(const std::string& permissionName, PermissionDef& permissionDefResult)
+int AccessTokenKit::GetDefPermission(
+    const std::string& permissionName, PermissionDef& permissionDefResult, bool needResource)
 {
     return 0;
 }
@@ -562,7 +563,8 @@ int AccessTokenKit::VerifyAccessToken(AccessTokenID tokenID, const std::string& 
     return 0;
 }
 
-int AccessTokenKit::GetDefPermission(const std::string& permissionName, PermissionDef& permissionDefResult)
+int AccessTokenKit::GetDefPermission(
+    const std::string& permissionName, PermissionDef& permissionDefResult, bool needResource)
 {
     return -1;
 }

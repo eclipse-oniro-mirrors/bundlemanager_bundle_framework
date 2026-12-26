@@ -73,7 +73,8 @@ public:
     static int32_t GetHapBaseInfoByUid(int32_t uid, HapBaseInfo& info);
     static int VerifyAccessToken(
         AccessTokenID callerTokenID, AccessTokenID firstTokenID, const std::string& permissionName);
-    static int GetDefPermission(const std::string& permissionName, PermissionDef& permissionDefResult);
+    static int GetDefPermission(const std::string& permissionName, PermissionDef& permissionDefResult,
+        bool needResource = false);
     static int GetDefPermissions(AccessTokenID tokenID, std::vector<PermissionDef>& permList);
     static int GetReqPermissions(
         AccessTokenID tokenID, std::vector<PermissionStateFull>& reqPermList, PermissionGrantType filter);

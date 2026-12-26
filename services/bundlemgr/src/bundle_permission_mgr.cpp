@@ -397,7 +397,7 @@ ErrCode BundlePermissionMgr::GetPermissionDef(const std::string &permissionName,
 {
     LOG_D(BMS_TAG_DEFAULT, "BundlePermissionMgr::GetPermissionDef permission %{public}s", permissionName.c_str());
     AccessToken::PermissionDef accessTokenPermDef;
-    int32_t ret = AccessToken::AccessTokenKit::GetDefPermission(permissionName, accessTokenPermDef);
+    int32_t ret = AccessToken::AccessTokenKit::GetDefPermission(permissionName, accessTokenPermDef, true);
     if (ret == AccessToken::AccessTokenKitRet::RET_SUCCESS) {
         ConvertPermissionDef(accessTokenPermDef, permissionDef);
         return ERR_OK;
