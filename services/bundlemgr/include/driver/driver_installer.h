@@ -41,6 +41,8 @@ public:
 
     std::string ConvertResfilePath(const std::string &originalDir) const;
 
+    bool IsValidDriverDestinedDir(const std::string &destinedDir) const;
+
 private:
     ErrCode CheckDriverInstallAllowedByPrint(const InnerBundleInfo &info) const;
 

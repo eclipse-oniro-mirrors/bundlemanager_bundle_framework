@@ -1130,19 +1130,113 @@ ErrCode InstalldProxy::GetAppDataDirCategorySizes(const std::string &bundleName,
     return ERR_OK;
 }
 
-ErrCode InstalldProxy::MoveFile(
-    const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
+ErrCode InstalldProxy::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
 {
     MessageParcel data;
     INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(oldPath));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(newPath));
-    INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(scene));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    if (!data.WriteParcelable(&moveHapToInstallDirParam)) {
+        LOG_E(BMS_TAG_INSTALLD, "WriteParcelable moveHapToInstallDirParam failed");
+        return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
 
     MessageParcel reply;
     MessageOption option(MessageOption::TF_SYNC);
-    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_FILE, data, reply, option);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_HAP_TO_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName, int32_t hapIndex)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(hapFileName));
+    INSTALLD_PARCEL_WRITE(data, Int32, hapIndex);
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_HAP_TO_TEMP_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(fileName));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_DRIVER_KO_FILE, data, reply, option);
+}
+
+ErrCode InstalldProxy::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(fileName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(driverDir));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_DRIVER_SO_FILE, data, reply, option);
+}
+
+ErrCode InstalldProxy::MoveExtendResourceFileToTempDir(const std::string &bundleName, const std::string &srcFilePath)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(srcFilePath));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_EXTEND_RESOURCE_FILE_TO_TEMP_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::MoveExtendResourceFileToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    const std::string &tempFileName)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(tempFileName));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_EXTEND_RESOURCE_FILE_TO_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, Uint32, versionCode);
+    INSTALLD_PARCEL_WRITE(data, Bool, isEscape);
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_HSP_TO_INSTALL_DIR, data, reply, option);
+}
+
+ErrCode InstalldProxy::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(abcRelativePath));
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    return TransactInstalldCmd(InstalldInterfaceCode::MOVE_ABC_FILE_TO_REAL_DIR, data, reply, option);
 }
 
 ErrCode InstalldProxy::BackupSandboxDir(int32_t userId, const std::string &sandboxDir)

@@ -203,10 +203,11 @@ bool ExtendResourceManagerHostImpl::InnerSaveExtendResourceInfo(
     ErrCode ret = ERR_OK;
     std::vector<ExtendResourceInfo> newExtendResourceInfos;
     for (uint32_t i = 0; i < filePaths.size(); ++i) {
-        ret = InstalldClient::GetInstance()->MoveFile(
-            filePaths[i], extendResourceInfos[i].filePath, BundleDirScene::MOVE_EXTEND_RESOURCE_FILE, bundleName);
+        std::string tempFileName = GetFileName(filePaths[i]);
+        ret = InstalldClient::GetInstance()->MoveExtendResourceFileToInstallDir(
+            bundleName, extendResourceInfos[i].moduleName, tempFileName);
         if (ret != ERR_OK) {
-            APP_LOGW("MoveFile %{public}s file failed %{public}d",
+            APP_LOGW("MoveExtendResourceFileToInstallDir %{public}s file failed %{public}d",
                 extendResourceInfos[i].moduleName.c_str(), ret);
             continue;
         }
@@ -276,10 +277,9 @@ ErrCode ExtendResourceManagerHostImpl::CopyToTempDir(const std::string &bundleNa
             return ret;
         }
         tempFile.append(GetFileName(oldFile));
-        ret = InstalldClient::GetInstance()->MoveFile(
-            oldFile, tempFile, BundleDirScene::MOVE_EXTEND_RESOURCE_FILE_TO_TEMP_DIR, bundleName);
+        ret = InstalldClient::GetInstance()->MoveExtendResourceFileToTempDir(bundleName, oldFile);
         if (ret != ERR_OK) {
-            APP_LOGE("MoveFile file %{public}s failed %{public}d", tempFile.c_str(), ret);
+            APP_LOGE("MoveExtendResourceFileToTempDir file %{public}s failed %{public}d", tempFile.c_str(), ret);
             RollBack(newFilePaths, bundleName);
             return ret;
         }

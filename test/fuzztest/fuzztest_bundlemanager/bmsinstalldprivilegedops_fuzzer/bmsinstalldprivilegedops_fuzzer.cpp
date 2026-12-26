@@ -21,6 +21,7 @@
 #include <fuzzer/FuzzedDataProvider.h>
 
 #include "ipc/installd_host.h"
+#include "ipc/move_hap_to_install_dir_param.h"
 #include "create_dir_param.h"
 #include "bms_installd_fuzztest_util.h"
 #include "message_parcel.h"
@@ -72,19 +73,119 @@ void FuzzRemoveDir(InstalldHost& host, FuzzedDataProvider& fdp)
     host.HandleRemoveDir(data, reply);
 }
 
-// HandleMoveFile: ReadString16(oldPath), ReadString16(newPath), ReadInt32(scene), ReadString16(bundleName)
-// [fix] originally missing scene and bundleName twofields
-void FuzzMoveFile(InstalldHost& host, FuzzedDataProvider& fdp)
+// HandleMoveHapToInstallDir: ReadParcelable<MoveHapToInstallDirParam>, the param is read as
+// String16(bundleName), String16(modulePackage), String16(hapFileName), Bool(isUpdate),
+// Bool(isFeatureNeedUninstall). The generic HandleMoveFile was split into the scene specific move handlers,
+// which build the paths inside installd from the path fragments passed here.
+void FuzzMoveHapToInstallDir(InstalldHost& host, FuzzedDataProvider& fdp)
 {
     MessageParcel data;
     PrepareParcel<InstalldHost>(data);
     MessageParcel reply;
-    WriteString16Field(data, fdp);  // oldPath
-    WriteString16Field(data, fdp);  // newPath
-    WriteInt32Field(data, fdp);                              // scene      [fix]
-    WriteString16Field(data, fdp); // bundleName [fix]
+    MoveHapToInstallDirParam param;
+    param.bundleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+    param.modulePackage = GenAttackAwareString(fdp, ATTACK_PATH_TRAVERSAL);
+    param.hapFileName = GenAttackAwareString(fdp, ATTACK_PATH_TRAVERSAL);
+    param.isUpdate = fdp.ConsumeBool();
+    param.isFeatureNeedUninstall = fdp.ConsumeBool();
+    // Must use WriteParcelable so ReadParcelable can see the object flag before Unmarshalling.
+    data.WriteParcelable(&param);
     FinishParcel(data);
-    host.HandleMoveFile(data, reply);
+    host.HandleMoveHapToInstallDir(data, reply);
+}
+
+// HandleMoveHapToTempDir: ReadString16(bundleName), ReadString16(hapFileName), ReadInt32(hapIndex)
+void FuzzMoveHapToTempDir(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // hapFileName
+    WriteInt32Field(data, fdp);                              // hapIndex
+    FinishParcel(data);
+    host.HandleMoveHapToTempDir(data, reply);
+}
+
+// HandleRenameDriverKoFile: ReadString16(bundleName), ReadString16(moduleName), ReadString16(fileName)
+void FuzzRenameDriverKoFile(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
+    WriteString16Field(data, fdp);  // fileName
+    FinishParcel(data);
+    host.HandleRenameDriverKoFile(data, reply);
+}
+
+// HandleRenameDriverSoFile: ReadString16(bundleName), ReadString16(moduleName), ReadString16(fileName),
+// ReadString16(driverDir)
+void FuzzRenameDriverSoFile(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
+    WriteString16Field(data, fdp);  // fileName
+    WriteString16Field(data, fdp);  // driverDir
+    FinishParcel(data);
+    host.HandleRenameDriverSoFile(data, reply);
+}
+
+// HandleMoveExtendResourceFileToTempDir: ReadString16(bundleName), ReadString16(srcFilePath)
+void FuzzMoveExtendResourceFileToTempDir(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // srcFilePath
+    FinishParcel(data);
+    host.HandleMoveExtendResourceFileToTempDir(data, reply);
+}
+
+// HandleMoveExtendResourceFileToInstallDir: ReadString16(bundleName), ReadString16(moduleName),
+// ReadString16(tempFileName)
+void FuzzMoveExtendResourceFileToInstallDir(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
+    WriteString16Field(data, fdp);  // tempFileName
+    FinishParcel(data);
+    host.HandleMoveExtendResourceFileToInstallDir(data, reply);
+}
+
+// HandleMoveHspToInstallDir: ReadString16(bundleName), ReadString16(moduleName), ReadUint32(versionCode),
+// ReadBool(isEscape)
+void FuzzMoveHspToInstallDir(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
+    WriteUint32Field(data, fdp);                            // versionCode
+    WriteBoolField(data, fdp);                              // isEscape
+    FinishParcel(data);
+    host.HandleMoveHspToInstallDir(data, reply);
+}
+
+// HandleMoveAbcFileToRealDir: ReadString16(bundleName), ReadString16(abcRelativePath)
+void FuzzMoveAbcFileToRealDir(InstalldHost& host, FuzzedDataProvider& fdp)
+{
+    MessageParcel data;
+    PrepareParcel<InstalldHost>(data);
+    MessageParcel reply;
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // abcRelativePath
+    FinishParcel(data);
+    host.HandleMoveAbcFileToRealDir(data, reply);
 }
 
 // HandleMkdir: ReadString16(dir), ReadInt32(mode), ReadInt32(uid),
@@ -1223,7 +1324,14 @@ void FuzzExtractQuickFixSoFile(InstalldHost& host, FuzzedDataProvider& fdp)
 enum InstalldMethod {
     FUZZCREATEBUNDLEDIR = 0,
     FUZZREMOVEDIR,
-    FUZZMOVEFILE,
+    FUZZMOVEHAPTOINSTALLDIR,
+    FUZZMOVEHAPTOTEMPDIR,
+    FUZZRENAMEDRIVERKOFILE,
+    FUZZRENAMEDRIVERSOFILE,
+    FUZZMOVEEXTENDRESOURCEFILETOTEMPDIR,
+    FUZZMOVEEXTENDRESOURCEFILETOINSTALLDIR,
+    FUZZMOVEHSPTOINSTALLDIR,
+    FUZZMOVEABCFILETOREALDIR,
     FUZZMKDIR,
     FUZZSETDIRAPL,
     FUZZDELETECERT,
@@ -1319,12 +1427,21 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     // Layer 1: Stub layer
     FuzzIpcStubLoop(installdHost, data, size, CODE_MAX);
 
-    // Layer 2: method layer - 81 methods with precise Parcel construction
+    // Layer 2: method layer - 89 methods with precise Parcel construction
     uint8_t methodSelector = fdp.ConsumeIntegral<uint8_t>();
     switch (methodSelector % INSTALLD_METHOD_MAX) {
         case FUZZCREATEBUNDLEDIR: FuzzCreateBundleDir(installdHost, fdp);          break;
         case FUZZREMOVEDIR: FuzzRemoveDir(installdHost, fdp);                break;
-        case FUZZMOVEFILE: FuzzMoveFile(installdHost, fdp);                 break;
+        case FUZZMOVEHAPTOINSTALLDIR: FuzzMoveHapToInstallDir(installdHost, fdp); break;
+        case FUZZMOVEHAPTOTEMPDIR: FuzzMoveHapToTempDir(installdHost, fdp); break;
+        case FUZZRENAMEDRIVERKOFILE: FuzzRenameDriverKoFile(installdHost, fdp); break;
+        case FUZZRENAMEDRIVERSOFILE: FuzzRenameDriverSoFile(installdHost, fdp); break;
+        case FUZZMOVEEXTENDRESOURCEFILETOTEMPDIR: FuzzMoveExtendResourceFileToTempDir(installdHost, fdp);
+            break;
+        case FUZZMOVEEXTENDRESOURCEFILETOINSTALLDIR: FuzzMoveExtendResourceFileToInstallDir(installdHost, fdp);
+            break;
+        case FUZZMOVEHSPTOINSTALLDIR: FuzzMoveHspToInstallDir(installdHost, fdp); break;
+        case FUZZMOVEABCFILETOREALDIR: FuzzMoveAbcFileToRealDir(installdHost, fdp); break;
         case FUZZMKDIR: FuzzMkdir(installdHost, fdp);                   break;
         case FUZZSETDIRAPL: FuzzSetDirApl(installdHost, fdp);               break;
         case FUZZDELETECERT: FuzzDeleteCert(installdHost, fdp);              break;

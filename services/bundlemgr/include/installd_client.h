@@ -265,8 +265,93 @@ public:
     ErrCode ScanDir(
         const std::string &dir, ScanMode scanMode, ResultMode resultMode, std::vector<std::string> &paths);
 
-    ErrCode MoveFile(
-        const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName);
+    /**
+     * @brief Move hap or hsp file from the temp install dir to the real install dir under the bundle code dir.
+     *        Both paths are constructed inside the installd process, only the path fragments are passed.
+     * @param moveHapToInstallDirParam Indicates the parameters for move hap to install dir:
+     *        bundleName is the dir name under the bundle code dir, modulePackage is the dir name of the temp
+     *        install path, hapFileName is the hap or hsp file name (named after the module name) and is also
+     *        the file name of the real install path, isUpdate indicates whether the temp install path is under
+     *        the module tmp dir, isFeatureNeedUninstall indicates whether the temp install path is under the
+     *        new code dir.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam);
+
+    /**
+     * @brief Move hap or hsp file to the temp dir of the bundle under the bms bundle manager service path.
+     *        The source and target paths are constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param hapFileName Indicates the hap or hsp file name under the bundle code dir of the bundle.
+     * @param hapIndex Indicates the index of the hap file, which is used to build the target file name.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName, int32_t hapIndex);
+
+    /**
+     * @brief Rename the driver ko file from the temp dest path to the real dest path under the driver ko
+     *        dest dir. Both paths are constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param moduleName Indicates the module name.
+     * @param fileName Indicates the driver ko file name.
+     * @return Returns ERR_OK if rename driver ko file successfully; returns error code otherwise.
+     */
+    ErrCode RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName);
+
+    /**
+     * @brief Rename the driver so file from the temp dest path to the real dest path. Both paths are
+     *        constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param moduleName Indicates the module name.
+     * @param fileName Indicates the driver so file name.
+     * @param driverDir Indicates the driver so dest dir, which is relative to the system service dir,
+     *        such as print_service/.
+     * @return Returns ERR_OK if rename driver so file successfully; returns error code otherwise.
+     */
+    ErrCode RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+        const std::string &fileName, const std::string &driverDir);
+
+    /**
+     * @brief Move extend resource file to the extend resource dir of the bundle. The target path is
+     *        constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param srcFilePath Indicates the source extend resource file path.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveExtendResourceFileToTempDir(const std::string &bundleName, const std::string &srcFilePath);
+
+    /**
+     * @brief Move extend resource file from the temp file name to the real file name under the extend resource
+     *        dir of the bundle. Both paths are constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param moduleName Indicates the module name, which is used to build the real file name.
+     * @param tempFileName Indicates the temp file name under the extend resource dir.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveExtendResourceFileToInstallDir(const std::string &bundleName, const std::string &moduleName,
+        const std::string &tempFileName);
+
+    /**
+     * @brief Move shared hsp file from the temp hsp path to the real hsp path under the version dir.
+     *        Both paths are constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param moduleName Indicates the module name.
+     * @param versionCode Indicates the version code for the version dir.
+     * @param isEscape Indicates whether the real hsp file name is with the escape suffix.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName, uint32_t versionCode,
+        bool isEscape);
+
+    /**
+     * @brief Move abc file from the temp verify dir to the real verify dir under the bundle code dir.
+     *        Both paths are constructed inside the installd process.
+     * @param bundleName Indicates the bundle name.
+     * @param abcRelativePath Indicates the abc file relative path under the verify dir.
+     * @return Returns ERR_OK if move file successfully; returns error code otherwise.
+     */
+    ErrCode MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath);
 
     /**
      * @brief Rename the sandbox dir of the specified user to +backup+sandboxDir under all

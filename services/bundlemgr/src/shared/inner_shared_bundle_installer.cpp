@@ -25,6 +25,7 @@
 #include "app_provision_info_manager.h"
 #include "bundle_dedup_so_helper.h"
 #include "bundle_mgr_service.h"
+#include "bundle_service_constants.h"
 #include "bundle_util.h"
 #include "dual_mode_helper.h"
 #include "installd_client.h"
@@ -581,8 +582,8 @@ ErrCode InnerSharedBundleInstaller::ExtractSharedBundles(const std::string &bund
     } else {
         // save hsp and so files to installation dir
         std::string realHspPath = moduleDir + ServiceConstants::PATH_SEPARATOR + moduleName +
-            (alternateModule ? "_escape" : "") + ServiceConstants::HSP_FILE_SUFFIX;
-        result = SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, realHspPath, versionCode);
+            (alternateModule ? ServiceConstants::HSP_ESCAPE_SUFFIX : "") + ServiceConstants::HSP_FILE_SUFFIX;
+        result = SaveHspToRealInstallationDir(bundlePath, moduleDir, moduleName, alternateModule, versionCode);
         CHECK_RESULT(result, "save hsp file failed %{public}d");
         newInfo.SetModuleHapPath(realHspPath);
         installedHspPath = realHspPath;
@@ -867,7 +868,7 @@ ErrCode InnerSharedBundleInstaller::ObtainHspFileAndSignatureFilePath(const std:
 ErrCode InnerSharedBundleInstaller::SaveHspToRealInstallationDir(const std::string &bundlePath,
     const std::string &moduleDir,
     const std::string &moduleName,
-    const std::string &realHspPath,
+    bool isEscape,
     uint32_t versionCode)
 {
     // 1. create temp dir
@@ -910,9 +911,9 @@ ErrCode InnerSharedBundleInstaller::SaveHspToRealInstallationDir(const std::stri
     (void)fclose(hspFp);
 
     // 3. move hsp to real installation dir
-    APP_LOGD("move file from temp path %{public}s to real path %{public}s", tempHspPath.c_str(), realHspPath.c_str());
-    result = InstalldClient::GetInstance()->MoveFile(
-        tempHspPath, realHspPath, BundleDirScene::MOVE_HSP_TO_INSTALL_DIR, bundleName_);
+    APP_LOGD("move hsp of module %{public}s to the real installation dir, isEscape: %{public}d", moduleName.c_str(),
+        isEscape);
+    result = InstalldClient::GetInstance()->MoveHspToInstallDir(bundleName_, moduleName, versionCode, isEscape);
     CHECK_RESULT(result, "move hsp to install dir failed %{public}d");
 
     // 4. remove temp dir

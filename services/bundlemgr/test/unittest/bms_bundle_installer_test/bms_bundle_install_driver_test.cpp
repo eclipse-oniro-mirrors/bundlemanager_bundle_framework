@@ -47,6 +47,14 @@ using namespace OHOS;
 using OHOS::DelayedSingleton;
 
 namespace OHOS {
+namespace AppExecFwk {
+    // mock installd client RenameDriverSoFile knobs (test/mock/src/installd_client.cpp)
+    void ResetRenameDriverSoFileStateForTest();
+    int32_t GetRenameDriverSoFileCallCountForTest();
+    bool GetLastRenameDriverSoFileParamForTest(std::string &moduleName, std::string &fileName,
+        std::string &driverDir);
+}
+
 namespace {
 const std::string BUNDLE_NAME = "com.example.driverTest";
 const std::string RESOURCE_ROOT_PATH = "/data/test/resource/bms/driver_test/";
@@ -2358,6 +2366,68 @@ HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8300, Function | SmallTest | 
     CheckModuleDirNonExist(BUNDLE_NAME);
     bool isDirEmpty = IsDriverFileNotExisted();
     EXPECT_TRUE(isDirEmpty);
+}
+
+/**
+ * @tc.number: InstallDriverTest_8400
+ * @tc.name: test RenameDriverFile does not request the rename of the driver so file with the invalid metadata
+ *           value
+ * @tc.desc: 1. the metadata value is checked before it is redirected by the driver install ext handler,
+ *              as CreateDriverSoDestinedDir did before the refactoring
+ *           2. the rename of the driver so file with the invalid metadata value is not requested
+ *           3. the driver so file with the valid metadata value is renamed with the parsed file name
+ */
+HWTEST_F(BmsDriverInstallerTest, InstallDriverTest_8400, Function | SmallTest | Level0)
+{
+    std::shared_ptr driverInstaller = std::make_shared<DriverInstaller>();
+    EXPECT_FALSE(driverInstaller->IsValidDriverDestinedDir(EMPTY_STRING));
+    EXPECT_FALSE(driverInstaller->IsValidDriverDestinedDir("../"));
+    EXPECT_FALSE(driverInstaller->IsValidDriverDestinedDir("/a/../b/"));
+    EXPECT_TRUE(driverInstaller->IsValidDriverDestinedDir("/"));
+    EXPECT_TRUE(driverInstaller->IsValidDriverDestinedDir("/print_service/"));
+    EXPECT_TRUE(driverInstaller->IsValidDriverDestinedDir("print_service"));
+
+    ResetRenameDriverSoFileStateForTest();
+    // the bundle name of the info is passed to installd and cannot be empty
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = BUNDLE_NAME;
+    InnerBundleInfo info;
+    info.SetBaseApplicationInfo(applicationInfo);
+    InnerExtensionInfo innerExtensionInfo;
+    innerExtensionInfo.moduleName = MODULE_NAME_FEATURE6;
+    innerExtensionInfo.type = ExtensionAbilityType::DRIVER;
+    Metadata metadata;
+    metadata.name = "cupsFilter";
+    metadata.resource = "/libs/a.so";
+    metadata.value = EMPTY_STRING;
+    innerExtensionInfo.metadata.push_back(metadata);
+    info.baseExtensionInfos_.emplace("1", innerExtensionInfo);
+    // the empty metadata value is invalid, the rename of the driver so file is not requested
+    driverInstaller->RenameDriverFile(info);
+    EXPECT_EQ(GetRenameDriverSoFileCallCountForTest(), 0);
+
+    innerExtensionInfo.metadata.clear();
+    metadata.value = "/a/../b/";
+    innerExtensionInfo.metadata.push_back(metadata);
+    info.baseExtensionInfos_.emplace("2", innerExtensionInfo);
+    // the metadata value containing .. is invalid, the rename of the driver so file is not requested
+    driverInstaller->RenameDriverFile(info);
+    EXPECT_EQ(GetRenameDriverSoFileCallCountForTest(), 0);
+
+    // the metadata value is valid, the rename of the driver so file is requested with the parsed file name
+    innerExtensionInfo.metadata.clear();
+    metadata.value = "/print_service/";
+    innerExtensionInfo.metadata.push_back(metadata);
+    info.baseExtensionInfos_.emplace("3", innerExtensionInfo);
+    driverInstaller->RenameDriverFile(info);
+    EXPECT_EQ(GetRenameDriverSoFileCallCountForTest(), 1);
+    std::string moduleName;
+    std::string fileName;
+    std::string driverDir;
+    ASSERT_TRUE(GetLastRenameDriverSoFileParamForTest(moduleName, fileName, driverDir));
+    EXPECT_EQ(moduleName, MODULE_NAME_FEATURE6);
+    EXPECT_EQ(fileName, "a.so");
+    EXPECT_EQ(driverDir, "/print_service/");
 }
 
 /**

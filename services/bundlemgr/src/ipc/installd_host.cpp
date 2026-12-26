@@ -24,6 +24,7 @@
 #include "bundle_memory_guard.h"
 #include "skills_installer/skills_package_info.h"
 #include "ipc/copy_hap_to_install_path_param.h"
+#include "ipc/move_hap_to_install_dir_param.h"
 #include "ipc/reconcile_cache_param.h"
 #include "ipc/skills_package_param.h"
 #include "ipc/verify_bin_param.h"
@@ -223,8 +224,29 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::GET_APP_DATA_DIR_CATEGORY_SIZES):
             result = this->HandleGetAppDataDirCategorySizes(data, reply);
             break;
-        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_FILE):
-            result = this->HandleMoveFile(data, reply);
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_HAP_TO_INSTALL_DIR):
+            result = this->HandleMoveHapToInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_HAP_TO_TEMP_DIR):
+            result = this->HandleMoveHapToTempDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_DRIVER_KO_FILE):
+            result = this->HandleRenameDriverKoFile(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_DRIVER_SO_FILE):
+            result = this->HandleRenameDriverSoFile(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_EXTEND_RESOURCE_FILE_TO_TEMP_DIR):
+            result = this->HandleMoveExtendResourceFileToTempDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_EXTEND_RESOURCE_FILE_TO_INSTALL_DIR):
+            result = this->HandleMoveExtendResourceFileToInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_HSP_TO_INSTALL_DIR):
+            result = this->HandleMoveHspToInstallDir(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_ABC_FILE_TO_REAL_DIR):
+            result = this->HandleMoveAbcFileToRealDir(data, reply);
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::BACKUP_SANDBOX_DIR):
             result = this->HandleBackupSandboxDir(data, reply);
@@ -1358,13 +1380,92 @@ bool InstalldHost::HandleGetAppDataDirCategorySizes(MessageParcel &data, Message
     return true;
 }
 
-bool InstalldHost::HandleMoveFile(MessageParcel &data, MessageParcel &reply)
+bool InstalldHost::HandleMoveHapToInstallDir(MessageParcel &data, MessageParcel &reply)
 {
-    std::string oldPath = Str16ToStr8(data.ReadString16());
-    std::string newPath = Str16ToStr8(data.ReadString16());
-    BundleDirScene scene = static_cast<BundleDirScene>(data.ReadInt32());
+    std::unique_ptr<MoveHapToInstallDirParam> info(data.ReadParcelable<MoveHapToInstallDirParam>());
+    if (info == nullptr) {
+        LOG_E(BMS_TAG_INSTALLD, "MoveHapToInstallDir readParcelableInfo failed");
+        return false;
+    }
+
+    ErrCode result = MoveHapToInstallDir(*info);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleMoveHapToTempDir(MessageParcel &data, MessageParcel &reply)
+{
     std::string bundleName = Str16ToStr8(data.ReadString16());
-    ErrCode result = MoveFile(oldPath, newPath, scene, bundleName);
+    std::string hapFileName = Str16ToStr8(data.ReadString16());
+    int32_t hapIndex = data.ReadInt32();
+
+    ErrCode result = MoveHapToTempDir(bundleName, hapFileName, hapIndex);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameDriverKoFile(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    std::string fileName = Str16ToStr8(data.ReadString16());
+
+    ErrCode result = RenameDriverKoFile(bundleName, moduleName, fileName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleRenameDriverSoFile(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    std::string fileName = Str16ToStr8(data.ReadString16());
+    std::string driverDir = Str16ToStr8(data.ReadString16());
+
+    ErrCode result = RenameDriverSoFile(bundleName, moduleName, fileName, driverDir);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleMoveExtendResourceFileToTempDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string srcFilePath = Str16ToStr8(data.ReadString16());
+
+    ErrCode result = MoveExtendResourceFileToTempDir(bundleName, srcFilePath);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleMoveExtendResourceFileToInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    std::string tempFileName = Str16ToStr8(data.ReadString16());
+
+    ErrCode result = MoveExtendResourceFileToInstallDir(bundleName, moduleName, tempFileName);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleMoveHspToInstallDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    uint32_t versionCode = data.ReadUint32();
+    bool isEscape = data.ReadBool();
+
+    ErrCode result = MoveHspToInstallDir(bundleName, moduleName, versionCode, isEscape);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandleMoveAbcFileToRealDir(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string abcRelativePath = Str16ToStr8(data.ReadString16());
+
+    ErrCode result = MoveAbcFileToRealDir(bundleName, abcRelativePath);
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     return true;
 }

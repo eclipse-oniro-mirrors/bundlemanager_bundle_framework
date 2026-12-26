@@ -19,6 +19,7 @@
 #include "ipc/file_stat.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/skills_package_param.h"
+#include "mock_installd_move_args.h"
 #include "parcel_macro.h"
 #include "installd/installd_host_impl.h"
 #include "ipc/installd_proxy.h"
@@ -444,16 +445,97 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_1200, Function | SmallTest |
 /**
  * @tc.number: InstalldProxyTest_1300
  * @tc.name: test Marshalling function of FileStat
- * @tc.desc: 1. calling MoveFile of proxy
+ * @tc.desc: 1. calling MoveHapToInstallDir of proxy
  * @tc.require: issueI5T6P3
 */
 HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_1300, Function | SmallTest | Level0)
 {
     auto proxy = GetInstallProxy();
-    EXPECT_NE(proxy, nullptr);
+    ASSERT_NE(proxy, nullptr);
+    ResetMockInstalldMoveArgs();
 
-    auto ret = proxy->MoveFile(TEST_STRING, TEST_STRING, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, TEST_BUNDLE_NAME);
+    // every param differs from the others, so a changed value or a swapped order is detected
+    const std::string moduleName = "module.test";
+    const std::string fileName = "file.test";
+    const std::string driverDir = "/dir.test/";
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.bundleName = TEST_BUNDLE_NAME;
+    moveHapToInstallDirParam.modulePackage = moduleName;
+    moveHapToInstallDirParam.hapFileName = fileName;
+    moveHapToInstallDirParam.isUpdate = true;
+    auto ret = proxy->MoveHapToInstallDir(moveHapToInstallDirParam);
     EXPECT_EQ(ret, ERR_OK);
+    MockInstalldMoveArgs args;
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveHapToInstallDirCalled);
+    EXPECT_EQ(args.moveHapToInstallDirParam.bundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.moveHapToInstallDirParam.modulePackage, moduleName);
+    EXPECT_EQ(args.moveHapToInstallDirParam.hapFileName, fileName);
+    EXPECT_TRUE(args.moveHapToInstallDirParam.isUpdate);
+    EXPECT_FALSE(args.moveHapToInstallDirParam.isFeatureNeedUninstall);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->MoveHapToTempDir(TEST_BUNDLE_NAME, fileName, 7);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveHapToTempDirCalled);
+    EXPECT_EQ(args.tempDirBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.tempDirHapFileName, fileName);
+    EXPECT_EQ(args.tempDirHapIndex, 7);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->RenameDriverKoFile(TEST_BUNDLE_NAME, moduleName, fileName);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.renameDriverKoFileCalled);
+    EXPECT_EQ(args.koBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.koModuleName, moduleName);
+    EXPECT_EQ(args.koFileName, fileName);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->RenameDriverSoFile(TEST_BUNDLE_NAME, moduleName, fileName, driverDir);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.renameDriverSoFileCalled);
+    EXPECT_EQ(args.soBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.soModuleName, moduleName);
+    EXPECT_EQ(args.soFileName, fileName);
+    EXPECT_EQ(args.soDriverDir, driverDir);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->MoveExtendResourceFileToTempDir(TEST_BUNDLE_NAME, fileName);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveExtendResourceFileToTempDirCalled);
+    EXPECT_EQ(args.toTempDirBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.toTempDirSrcFilePath, fileName);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->MoveExtendResourceFileToInstallDir(TEST_BUNDLE_NAME, moduleName, fileName);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveExtendResourceFileToInstallDirCalled);
+    EXPECT_EQ(args.toInstallDirBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.toInstallDirModuleName, moduleName);
+    EXPECT_EQ(args.toInstallDirTempFileName, fileName);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->MoveHspToInstallDir(TEST_BUNDLE_NAME, moduleName, 7, true);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveHspToInstallDirCalled);
+    EXPECT_EQ(args.hspBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.hspModuleName, moduleName);
+    EXPECT_EQ(args.hspVersionCode, static_cast<uint32_t>(7));
+    EXPECT_TRUE(args.hspIsEscape);
+
+    ResetMockInstalldMoveArgs();
+    ret = proxy->MoveAbcFileToRealDir(TEST_BUNDLE_NAME, fileName);
+    EXPECT_EQ(ret, ERR_OK);
+    ASSERT_TRUE(GetMockInstalldMoveArgs(args));
+    EXPECT_TRUE(args.moveAbcFileToRealDirCalled);
+    EXPECT_EQ(args.abcBundleName, TEST_BUNDLE_NAME);
+    EXPECT_EQ(args.abcRelativePath, fileName);
 }
 
 /**

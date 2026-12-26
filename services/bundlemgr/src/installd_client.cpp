@@ -605,15 +605,108 @@ ErrCode InstalldClient::ScanDir(
     return CallService(&IInstalld::ScanDir, dir, scanMode, resultMode, paths);
 }
 
-ErrCode InstalldClient::MoveFile(
-    const std::string &oldPath, const std::string &newPath, BundleDirScene scene, const std::string &bundleName)
+ErrCode InstalldClient::MoveHapToInstallDir(const MoveHapToInstallDirParam &moveHapToInstallDirParam)
 {
-    if (oldPath.empty() || newPath.empty() || bundleName.empty()) {
-        APP_LOGE("params are invalid");
+    if (moveHapToInstallDirParam.bundleName.empty() || moveHapToInstallDirParam.modulePackage.empty() ||
+        moveHapToInstallDirParam.hapFileName.empty()) {
+        APP_LOGE("MoveHapToInstallDir params are invalid, "
+            "bundleName is empty:%{public}d, modulePackage is empty:%{public}d, hapFileName is empty:%{public}d",
+            moveHapToInstallDirParam.bundleName.empty(), moveHapToInstallDirParam.modulePackage.empty(),
+            moveHapToInstallDirParam.hapFileName.empty());
         return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
     }
 
-    return CallService(&IInstalld::MoveFile, oldPath, newPath, scene, bundleName);
+    return CallService(&IInstalld::MoveHapToInstallDir, moveHapToInstallDirParam);
+}
+
+ErrCode InstalldClient::MoveHapToTempDir(const std::string &bundleName, const std::string &hapFileName,
+    int32_t hapIndex)
+{
+    if (bundleName.empty() || hapFileName.empty()) {
+        APP_LOGE("MoveHapToTempDir params are invalid, "
+            "bundleName is empty:%{public}d, hapFileName is empty:%{public}d",
+            bundleName.empty(), hapFileName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveHapToTempDir, bundleName, hapFileName, hapIndex);
+}
+
+ErrCode InstalldClient::RenameDriverKoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName)
+{
+    if (bundleName.empty() || moduleName.empty() || fileName.empty()) {
+        APP_LOGE("RenameDriverKoFile params are invalid, "
+            "bundleName is empty:%{public}d, moduleName is empty:%{public}d, fileName is empty:%{public}d",
+            bundleName.empty(), moduleName.empty(), fileName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameDriverKoFile, bundleName, moduleName, fileName);
+}
+
+ErrCode InstalldClient::RenameDriverSoFile(const std::string &bundleName, const std::string &moduleName,
+    const std::string &fileName, const std::string &driverDir)
+{
+    if (bundleName.empty() || moduleName.empty() || fileName.empty() || driverDir.empty()) {
+        APP_LOGE("RenameDriverSoFile params are invalid, "
+            "bundleName is empty:%{public}d, moduleName is empty:%{public}d, fileName is empty:%{public}d,"
+            "driverDir is empty:%{public}d",
+            bundleName.empty(), moduleName.empty(), fileName.empty(), driverDir.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::RenameDriverSoFile, bundleName, moduleName, fileName, driverDir);
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToTempDir(const std::string &bundleName, const std::string &srcFilePath)
+{
+    if (bundleName.empty() || srcFilePath.empty()) {
+        APP_LOGE("MoveExtendResourceFileToTempDir params are invalid, "
+            "bundleName is empty:%{public}d, srcFilePath is empty:%{public}d",
+            bundleName.empty(), srcFilePath.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveExtendResourceFileToTempDir, bundleName, srcFilePath);
+}
+
+ErrCode InstalldClient::MoveExtendResourceFileToInstallDir(const std::string &bundleName,
+    const std::string &moduleName, const std::string &tempFileName)
+{
+    if (bundleName.empty() || moduleName.empty() || tempFileName.empty()) {
+        APP_LOGE("MoveExtendResourceFileToInstallDir params are invalid, "
+            "bundleName is empty:%{public}d, moduleName is empty:%{public}d, tempFileName is empty:%{public}d",
+            bundleName.empty(), moduleName.empty(), tempFileName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveExtendResourceFileToInstallDir, bundleName, moduleName, tempFileName);
+}
+
+ErrCode InstalldClient::MoveHspToInstallDir(const std::string &bundleName, const std::string &moduleName,
+    uint32_t versionCode, bool isEscape)
+{
+    if (bundleName.empty() || moduleName.empty()) {
+        APP_LOGE("MoveHspToInstallDir params are invalid, "
+            "bundleName is empty:%{public}d, moduleName is empty:%{public}d",
+            bundleName.empty(), moduleName.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveHspToInstallDir, bundleName, moduleName, versionCode, isEscape);
+}
+
+ErrCode InstalldClient::MoveAbcFileToRealDir(const std::string &bundleName, const std::string &abcRelativePath)
+{
+    if (bundleName.empty() || abcRelativePath.empty()) {
+        APP_LOGE("MoveAbcFileToRealDir params are invalid, "
+            "bundleName is empty:%{public}d, abcRelativePath is empty:%{public}d",
+            bundleName.empty(), abcRelativePath.empty());
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    return CallService(&IInstalld::MoveAbcFileToRealDir, bundleName, abcRelativePath);
 }
 
 ErrCode InstalldClient::BackupSandboxDir(int32_t userId, const std::string &sandboxDir)

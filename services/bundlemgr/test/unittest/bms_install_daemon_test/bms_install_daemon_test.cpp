@@ -13,8 +13,10 @@
  * limitations under the License.
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <cinttypes>
+#include <dirent.h>
 #include <fcntl.h>
 #include "file_ex.h"
 #include <gtest/gtest.h>
@@ -44,6 +46,7 @@ extern std::string g_muslLinkDedupedSoLastSha;
 } // namespace AppExecFwk
 namespace {
 const std::string BUNDLE_NAME13 = "com.example.l3jsdemo";
+const std::string TEST_STRING_MOVE_FILE = "test.string";
 const std::string BUNDLE_FILE = "/data/test/resource/bms/install_daemon/right.hap";
 const std::string SYSTEM_DIR = "/sys/com.example.l3jsdemo";
 const std::string TEMP_DIR = "/data/app/el1/bundle/public/com.example.l3jsdemo/temp";
@@ -788,8 +791,8 @@ HWTEST_F(BmsInstallDaemonTest, InstalldClient_0300, Function | SmallTest | Level
 
 /**
  * @tc.number: InstalldClient_0400
- * @tc.name: Test MoveFile, a param is empty
- * @tc.desc: 1.Test the MoveFile of InstalldClient
+ * @tc.name: Test the scene specific move interfaces, a param is empty
+ * @tc.desc: 1.Test the scene specific move interfaces of InstalldClient with empty params
 */
 HWTEST_F(BmsInstallDaemonTest, InstalldClient_0400, Function | SmallTest | Level0)
 {
@@ -797,16 +800,281 @@ HWTEST_F(BmsInstallDaemonTest, InstalldClient_0400, Function | SmallTest | Level
     if (!service->IsServiceReady()) {
         service->Start();
     }
-    ErrCode ret = InstalldClient::GetInstance()->MoveFile(
-        "", BUNDLE_DATA_DIR, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME13);
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.modulePackage = TEST_STRING_MOVE_FILE;
+    moveHapToInstallDirParam.hapFileName = TEST_STRING_MOVE_FILE;
+    ErrCode ret = InstalldClient::GetInstance()->MoveHapToInstallDir(moveHapToInstallDirParam);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    ret = InstalldClient::GetInstance()->MoveFile(
-        BUNDLE_DATA_DIR, "", BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME13);
+    ret = InstalldClient::GetInstance()->MoveHapToTempDir(BUNDLE_NAME13, "", 0);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    ret = InstalldClient::GetInstance()->MoveFile(
-        BUNDLE_DATA_DIR, BUNDLE_DATA_DIR, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME13);
+    ret = InstalldClient::GetInstance()->RenameDriverKoFile(BUNDLE_NAME13, "", TEST_STRING_MOVE_FILE);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->RenameDriverSoFile(
+        BUNDLE_NAME13, TEST_STRING_MOVE_FILE, "", TEST_STRING_MOVE_FILE);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->MoveExtendResourceFileToTempDir("", TEST_STRING_MOVE_FILE);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->MoveExtendResourceFileToInstallDir(BUNDLE_NAME13, "", TEST_STRING_MOVE_FILE);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->MoveHspToInstallDir("", TEST_STRING_MOVE_FILE, 1, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = InstalldClient::GetInstance()->MoveAbcFileToRealDir(BUNDLE_NAME13, "");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    moveHapToInstallDirParam.bundleName = BUNDLE_NAME13;
+    ret = InstalldClient::GetInstance()->MoveHapToInstallDir(moveHapToInstallDirParam);
     EXPECT_GE(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     EXPECT_LT(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR + ERRNO_MAX_SIZE);
+}
+
+/**
+ * @tc.number: InstalldClient_0410
+ * @tc.name: Test MoveHspToInstallDir through the real ipc channel
+ * @tc.desc: 1.Test that versionCode and isEscape reach installd unchanged and in the declared order
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0410, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    // use a version code which differs from 1, so that a bool conversion of it can be detected
+    const std::string moduleName = "library";
+    const uint32_t versionCode = 2;
+    std::string moduleDir = BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + "v" +
+        std::to_string(versionCode) + ServiceConstants::PATH_SEPARATOR + moduleName + ServiceConstants::PATH_SEPARATOR;
+    std::string tempHspPath = moduleDir + moduleName + ServiceConstants::PATH_SEPARATOR + moduleName +
+        ServiceConstants::HSP_FILE_SUFFIX;
+    std::string escapeHspPath = moduleDir + moduleName + "_escape" + ServiceConstants::HSP_FILE_SUFFIX;
+    std::string realHspPath = moduleDir + moduleName + ServiceConstants::HSP_FILE_SUFFIX;
+
+    OHOS::ForceCreateDirectory(moduleDir + moduleName);
+    CreateFile(tempHspPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->MoveHspToInstallDir(BUNDLE_NAME13, moduleName, versionCode, true);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(tempHspPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(escapeHspPath.c_str(), F_OK), 0);
+
+    OHOS::ForceRemoveDirectory(moduleDir);
+    OHOS::ForceCreateDirectory(moduleDir + moduleName);
+    CreateFile(tempHspPath, TEST_STRING_MOVE_FILE);
+    ret = InstalldClient::GetInstance()->MoveHspToInstallDir(BUNDLE_NAME13, moduleName, versionCode, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(tempHspPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(realHspPath.c_str(), F_OK), 0);
+    EXPECT_EQ(access(escapeHspPath.c_str(), F_OK), -1);
+}
+
+/**
+ * @tc.number: InstalldClient_0411
+ * @tc.name: Test RenameDriverSoFile through the real ipc channel
+ * @tc.desc: 1.Test that bundleName, moduleName, fileName and driverDir reach installd unchanged and in the
+ *            declared order: the file is renamed from the temp name built with them to the real one
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0411, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string moduleName = "entry";
+    const std::string fileName = "liba.so";
+    // the driver dir is relative to the system service dir, use one under the bms dir which the test can create
+    const std::string driverDir = "/bms/bundle_manager_service/installd_move_driver_test/";
+    const std::string destDir = std::string(ServiceConstants::SYSTEM_SERVICE_DIR) + driverDir;
+    // every param differs from the others, so a swapped order changes the file name and the rename fails
+    const std::string realFileName = BUNDLE_NAME13 + Constants::FILE_UNDERLINE + moduleName +
+        Constants::FILE_UNDERLINE + fileName;
+    const std::string tempPath = destDir + ServiceConstants::TEMP_FILE_PREFIX + realFileName;
+    const std::string realPath = destDir + realFileName;
+
+    OHOS::ForceCreateDirectory(destDir);
+    CreateFile(tempPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->RenameDriverSoFile(BUNDLE_NAME13, moduleName, fileName, driverDir);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(tempPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(realPath.c_str(), F_OK), 0);
+    OHOS::ForceRemoveDirectory(destDir);
+}
+
+/**
+ * @tc.number: InstalldClient_0412
+ * @tc.name: Test MoveHapToInstallDir through the real ipc channel
+ * @tc.desc: 1.Test that isUpdate and isFeatureNeedUninstall reach installd unchanged and in the declared order:
+ *            the source file is looked up under the dir selected by the true one
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0412, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string modulePackage = "entry";
+    const std::string hapFileName = "entry.hap";
+    const std::string codeDir = BUNDLE_CODE_DIR;
+    const std::string realPath = codeDir + ServiceConstants::PATH_SEPARATOR + hapFileName;
+    MoveHapToInstallDirParam param;
+    param.bundleName = BUNDLE_NAME13;
+    param.modulePackage = modulePackage;
+    param.hapFileName = hapFileName;
+
+    // isUpdate is true and isFeatureNeedUninstall is false, the source file is under the module tmp dir.
+    // A swapped order of the two bools makes installd look for the file under the new code dir and fails.
+    const std::string updateDir = codeDir + ServiceConstants::PATH_SEPARATOR + modulePackage +
+        ServiceConstants::TMP_SUFFIX;
+    OHOS::ForceCreateDirectory(updateDir);
+    CreateFile(updateDir + ServiceConstants::PATH_SEPARATOR + hapFileName, TEST_STRING_MOVE_FILE);
+    param.isUpdate = true;
+    param.isFeatureNeedUninstall = false;
+    auto ret = InstalldClient::GetInstance()->MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access((updateDir + ServiceConstants::PATH_SEPARATOR + hapFileName).c_str(), F_OK), -1);
+    EXPECT_EQ(access(realPath.c_str(), F_OK), 0);
+    OHOS::ForceRemoveDirectory(codeDir);
+
+    // isFeatureNeedUninstall is true and isUpdate is false, the source file is under the new code dir.
+    OHOS::ForceCreateDirectory(codeDir);
+    OHOS::ForceCreateDirectory(BUNDLE_NEW_CODE_DIR);
+    CreateFile(BUNDLE_NEW_CODE_DIR + ServiceConstants::PATH_SEPARATOR + hapFileName, TEST_STRING_MOVE_FILE);
+    param.isUpdate = false;
+    param.isFeatureNeedUninstall = true;
+    ret = InstalldClient::GetInstance()->MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access((BUNDLE_NEW_CODE_DIR + ServiceConstants::PATH_SEPARATOR + hapFileName).c_str(), F_OK), -1);
+    EXPECT_EQ(access(realPath.c_str(), F_OK), 0);
+}
+
+namespace {
+// the names of the entries directly under the dir, sorted
+std::vector<std::string> GetEntriesInDir(const std::string &dir)
+{
+    std::vector<std::string> names;
+    DIR *dirPtr = opendir(dir.c_str());
+    if (dirPtr == nullptr) {
+        return names;
+    }
+    while (dirent *entry = readdir(dirPtr)) {
+        std::string name = entry->d_name;
+        if (name != "." && name != "..") {
+            names.push_back(name);
+        }
+    }
+    closedir(dirPtr);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+}  // namespace
+
+/**
+ * @tc.number: InstalldClient_0413
+ * @tc.name: Test MoveHapToTempDir through the real ipc channel
+ * @tc.desc: 1.Test that the file is moved from the bundle code dir to the temp dir under the bms bundle manager
+ *            service path, and the target dir and file name are built with the bundle name and the hap index
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0413, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string srcPath = BUNDLE_CODE_DIR + "/entry.hap";
+    const std::string tempModuleDir = "/data/service/el1/public/bms/bundle_manager_service/temp_com.example.l3jsdemo";
+    const std::string dstPath = tempModuleDir + "/module_3.hap";
+
+    OHOS::ForceCreateDirectory(tempModuleDir);
+    OHOS::ForceCreateDirectory(BUNDLE_CODE_DIR);
+    CreateFile(srcPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->MoveHapToTempDir(BUNDLE_NAME13, "entry.hap", 3);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(srcPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(dstPath.c_str(), F_OK), 0);
+    EXPECT_EQ(GetEntriesInDir(tempModuleDir), std::vector<std::string>({ "module_3.hap" }));
+    OHOS::ForceRemoveDirectory(tempModuleDir);
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
+}
+
+/**
+ * @tc.number: InstalldClient_0415
+ * @tc.name: Test MoveExtendResourceFileToTempDir through the real ipc channel
+ * @tc.desc: 1.Test that the file is moved from the bms bundle manager service path to the extend resource dir of
+ *            the bundle, and the target file keeps the file name of the source file
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0415, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string srcDir = "/data/service/el1/public/bms/bundle_manager_service/installd_move_ext_resource_test";
+    const std::string srcPath = srcDir + "/entry.hsp";
+    const std::string extendResourceDir = BUNDLE_CODE_DIR + "/ext_resource";
+    const std::string dstPath = extendResourceDir + "/entry.hsp";
+
+    OHOS::ForceCreateDirectory(srcDir);
+    OHOS::ForceCreateDirectory(extendResourceDir);
+    CreateFile(srcPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->MoveExtendResourceFileToTempDir(BUNDLE_NAME13, srcPath);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(srcPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(dstPath.c_str(), F_OK), 0);
+    EXPECT_EQ(GetEntriesInDir(extendResourceDir), std::vector<std::string>({ "entry.hsp" }));
+    OHOS::ForceRemoveDirectory(srcDir);
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
+}
+
+/**
+ * @tc.number: InstalldClient_0416
+ * @tc.name: Test MoveExtendResourceFileToInstallDir through the real ipc channel
+ * @tc.desc: 1.Test that the temp file is moved to the file named after the module name with the hsp suffix
+ *            under the extend resource dir of the bundle
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0416, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string extendResourceDir = BUNDLE_CODE_DIR + "/ext_resource";
+    const std::string srcPath = extendResourceDir + "/temp_entry.hsp";
+    const std::string dstPath = extendResourceDir + "/entry.hsp";
+
+    OHOS::ForceCreateDirectory(extendResourceDir);
+    CreateFile(srcPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->MoveExtendResourceFileToInstallDir(
+        BUNDLE_NAME13, "entry", "temp_entry.hsp");
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(srcPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(dstPath.c_str(), F_OK), 0);
+    EXPECT_EQ(GetEntriesInDir(extendResourceDir), std::vector<std::string>({ "entry.hsp" }));
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
+}
+
+/**
+ * @tc.number: InstalldClient_0417
+ * @tc.name: Test MoveAbcFileToRealDir through the real ipc channel
+ * @tc.desc: 1.Test that the file is moved from the abcs temp dir to the abcs dir of the bundle, and the relative
+ *            path is kept in both paths
+*/
+HWTEST_F(BmsInstallDaemonTest, InstalldClient_0417, Function | SmallTest | Level0)
+{
+    std::shared_ptr<InstalldService> service = std::make_shared<InstalldService>();
+    if (!service->IsServiceReady()) {
+        service->Start();
+    }
+    const std::string relativePath = "entry/modules.abc";
+    const std::string abcsDir = BUNDLE_CODE_DIR + "/abcs";
+    const std::string srcPath = abcsDir + "/temp/" + relativePath;
+    const std::string dstPath = abcsDir + "/" + relativePath;
+
+    OHOS::ForceCreateDirectory(abcsDir + "/temp/entry");
+    OHOS::ForceCreateDirectory(abcsDir + "/entry");
+    CreateFile(srcPath, TEST_STRING_MOVE_FILE);
+    auto ret = InstalldClient::GetInstance()->MoveAbcFileToRealDir(BUNDLE_NAME13, relativePath);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(access(srcPath.c_str(), F_OK), -1);
+    EXPECT_EQ(access(dstPath.c_str(), F_OK), 0);
+    EXPECT_EQ(GetEntriesInDir(abcsDir + "/temp/entry"), std::vector<std::string>());
+    EXPECT_EQ(GetEntriesInDir(abcsDir + "/entry"), std::vector<std::string>({ "modules.abc" }));
+    OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
 }
 
 /**

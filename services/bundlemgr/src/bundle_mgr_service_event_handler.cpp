@@ -48,6 +48,7 @@
 #include "bundle_resource_constants.h"
 #include "bundle_spm_manager.h"
 #include "bundle_scanner.h"
+#include "bundle_service_constants.h"
 #include "bundle_util.h"
 #include "event_report.h"
 #include "on_demand_install_data_mgr.h"
@@ -99,8 +100,6 @@ namespace OHOS {
 namespace AppExecFwk {
 namespace {
 constexpr const char* APP_SUFFIX = "/app";
-constexpr const char* TEMP_PREFIX = "temp_";
-constexpr const char* MODULE_PREFIX = "module_";
 constexpr const char* PRE_INSTALL_HSP_PATH = "/shared_bundles/";
 constexpr const char* BMS_TEST_UPGRADE = "persist.bms.test-upgrade";
 constexpr const char* MODULE_UPDATE_PATH = "module_update";
@@ -206,7 +205,8 @@ void MoveTempPath(const std::vector<std::string> &fromPaths,
     const std::string &bundleName, std::vector<std::string> &toPaths)
 {
     std::string tempDir =
-        std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::PATH_SEPARATOR + TEMP_PREFIX + bundleName;
+        std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::PATH_SEPARATOR +
+            ServiceConstants::TEMP_FILE_PREFIX + bundleName;
     if (!BundleUtil::CreateDir(tempDir)) {
         LOG_E(BMS_TAG_DEFAULT, "create tempdir failed %{public}s", tempDir.c_str());
         return;
@@ -214,11 +214,14 @@ void MoveTempPath(const std::vector<std::string> &fromPaths,
 
     int32_t hapIndex = 0;
     for (const auto &path : fromPaths) {
-        auto toPath = tempDir + ServiceConstants::PATH_SEPARATOR + MODULE_PREFIX
+        auto toPath = tempDir + ServiceConstants::PATH_SEPARATOR + ServiceConstants::TEMP_MODULE_FILE_PREFIX
             + std::to_string(hapIndex) + ServiceConstants::INSTALL_FILE_SUFFIX;
+        // only the bundle name and the file name are passed to installd, both paths are built there.
+        // toPath is only used for the following install
+        int32_t currentIndex = hapIndex;
         hapIndex++;
-        if (InstalldClient::GetInstance()->MoveFile(path, toPath, BundleDirScene::MOVE_HAP_TO_TEMP_DIR, bundleName) !=
-            ERR_OK) {
+        std::string hapFileName = path.substr(path.rfind(ServiceConstants::PATH_SEPARATOR) + 1);
+        if (InstalldClient::GetInstance()->MoveHapToTempDir(bundleName, hapFileName, currentIndex) != ERR_OK) {
             LOG_W(BMS_TAG_DEFAULT, "move from %{public}s to %{public}s failed", path.c_str(), toPath.c_str());
             continue;
         }
@@ -278,7 +281,7 @@ public:
         }
 
         std::string tempDir = std::string(ServiceConstants::HAP_COPY_PATH)
-            + ServiceConstants::PATH_SEPARATOR + TEMP_PREFIX + bundleName_;
+            + ServiceConstants::PATH_SEPARATOR + ServiceConstants::TEMP_FILE_PREFIX + bundleName_;
         LOG_D(BMS_TAG_DEFAULT, "delete tempDir %{public}s", tempDir.c_str());
         BundleUtil::DeleteDir(tempDir);
     }

@@ -49,6 +49,12 @@ const std::string NEW_PATH = "newPath";
 const std::string BUNDLE_NAME = "bundleName";
 const std::string APL = "apl";
 const std::string MODULE_NAME = "ModuleName";
+const std::string DRIVER_FILE_NAME = "driver.file";
+const std::string HAP_FILE_NAME = "entry.hap";
+const std::string DRIVER_DIR = "/print_service/";
+const int32_t HAP_INDEX = 1;
+const uint32_t VERSION_CODE = 1;
+const std::string ABC_RELATIVE_PATH = "entry/modules.abc";
 const std::string DIR = "dir";
 const std::string FILE = "file";
 const std::string FILE_PATH = "filePath";
@@ -900,51 +906,75 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ScanDir_0200, TestSize.Lev
 
 /**
  * @tc.number: BmsInstalldClientTest_MoveFile_0100
- * @tc.name: MoveFile
- * @tc.desc: Test whether MoveFile is called normally.(oldPath is empty)
+ * @tc.name: MoveHapToInstallDir with empty params
+ * @tc.desc: Test whether MoveHapToInstallDir returns the param error with empty params.
  */
 HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveFile_0100, TestSize.Level1)
 {
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0100 start";
-    std::string oldPath = EMPTY_STRING;
-    std::string newPath = NEW_PATH;
-    std::string bundleName = BUNDLE_NAME;
-    ErrCode result = installClient_->MoveFile(oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, bundleName);
+    std::string moduleName = MODULE_NAME;
+    std::string hapFileName = HAP_FILE_NAME;
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.modulePackage = moduleName;
+    moveHapToInstallDirParam.hapFileName = hapFileName;
+    ErrCode result = installClient_->MoveHapToInstallDir(moveHapToInstallDirParam);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveHapToTempDir(BUNDLE_NAME, EMPTY_STRING, 0);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->RenameDriverKoFile(BUNDLE_NAME, moduleName, EMPTY_STRING);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->RenameDriverSoFile(BUNDLE_NAME, moduleName, DRIVER_FILE_NAME, EMPTY_STRING);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveExtendResourceFileToTempDir(BUNDLE_NAME, EMPTY_STRING);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveExtendResourceFileToInstallDir(BUNDLE_NAME, EMPTY_STRING, hapFileName);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveHspToInstallDir(BUNDLE_NAME, EMPTY_STRING, VERSION_CODE, false);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveAbcFileToRealDir(BUNDLE_NAME, EMPTY_STRING);
     EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0100 end";
 }
 
 /**
  * @tc.number: BmsInstalldClientTest_MoveFile_0200
- * @tc.name: MoveFile
- * @tc.desc: Test whether MoveFile is called normally.(newPath is empty)
+ * @tc.name: the scene specific move interfaces with empty params
+ * @tc.desc: Test whether the scene specific move interfaces return the param error with empty params.
  */
 HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveFile_0200, TestSize.Level1)
 {
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0200 start";
-    std::string oldPath = OLD_PATH;
-    std::string newPath = EMPTY_STRING;
-    std::string bundleName = BUNDLE_NAME;
-    ErrCode result = installClient_->MoveFile(oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, bundleName);
-    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0200 end";
-}
-
-/**
- * @tc.number: BmsInstalldClientTest_MoveFile_0300
- * @tc.name: MoveFile
- * @tc.desc: Test whether MoveFile is called normally.
- */
-HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveFile_0300, TestSize.Level1)
-{
-    GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0300 start";
-    std::string oldPath = OLD_PATH;
-    std::string newPath = NEW_PATH;
-    std::string bundleName = BUNDLE_NAME;
-    ErrCode result = installClient_->MoveFile(oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, bundleName);
+    std::string moduleName = MODULE_NAME;
+    std::string hapFileName = MODULE_NAME + ServiceConstants::INSTALL_FILE_SUFFIX;
+    std::string srcHapPath = OLD_PATH;
+    MoveHapToInstallDirParam moveHapToInstallDirParam;
+    moveHapToInstallDirParam.bundleName = BUNDLE_NAME;
+    moveHapToInstallDirParam.modulePackage = moduleName;
+    moveHapToInstallDirParam.hapFileName = hapFileName;
+    moveHapToInstallDirParam.isUpdate = true;
+    ErrCode result = installClient_->MoveHapToInstallDir(moveHapToInstallDirParam);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::MoveHapToInstallDir, moveHapToInstallDirParam));
+    result = installClient_->MoveHapToTempDir(BUNDLE_NAME, HAP_FILE_NAME, HAP_INDEX);
     EXPECT_EQ(result, installClient_->CallService(
-                          &IInstalld::MoveFile, oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, bundleName));
-    GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0300 end";
+        &IInstalld::MoveHapToTempDir, BUNDLE_NAME, HAP_FILE_NAME, HAP_INDEX));
+    result = installClient_->RenameDriverKoFile(BUNDLE_NAME, moduleName, DRIVER_FILE_NAME);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::RenameDriverKoFile, BUNDLE_NAME, moduleName, DRIVER_FILE_NAME));
+    result = installClient_->RenameDriverSoFile(BUNDLE_NAME, moduleName, DRIVER_FILE_NAME, DRIVER_DIR);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::RenameDriverSoFile, BUNDLE_NAME, moduleName, DRIVER_FILE_NAME, DRIVER_DIR));
+    result = installClient_->MoveExtendResourceFileToTempDir(BUNDLE_NAME, srcHapPath);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::MoveExtendResourceFileToTempDir, BUNDLE_NAME, srcHapPath));
+    result = installClient_->MoveExtendResourceFileToInstallDir(BUNDLE_NAME, moduleName, hapFileName);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::MoveExtendResourceFileToInstallDir, BUNDLE_NAME, moduleName, hapFileName));
+    result = installClient_->MoveHspToInstallDir(BUNDLE_NAME, moduleName, VERSION_CODE, true);
+    EXPECT_EQ(result, installClient_->CallService(
+        &IInstalld::MoveHspToInstallDir, BUNDLE_NAME, moduleName, VERSION_CODE, true));
+    result = installClient_->MoveAbcFileToRealDir(BUNDLE_NAME, ABC_RELATIVE_PATH);
+    EXPECT_EQ(result, installClient_->CallService(&IInstalld::MoveAbcFileToRealDir, BUNDLE_NAME, ABC_RELATIVE_PATH));
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_MoveFile_0200 end";
 }
 
 /**
@@ -3342,5 +3372,54 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_GetEnterpriseCertInfo_0300
     EXPECT_NE(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
     GTEST_LOG_(INFO) << "BmsInstalldClientTest_GetEnterpriseCertInfo_0300 end";
 }
+
+/**
+ * @tc.number: BmsInstalldClientTest_MoveHapToInstallDirParam_0100
+ * @tc.name: MoveHapToInstallDirParam serialization
+ * @tc.desc: Verify every field of MoveHapToInstallDirParam survives Marshalling/Unmarshalling round-trip
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveHapToInstallDirParam_0100, TestSize.Level1)
+{
+    MoveHapToInstallDirParam param;
+    param.bundleName = BUNDLE_NAME;
+    param.modulePackage = "entry";
+    param.hapFileName = "entry.hap";
+    param.isUpdate = true;
+    param.isFeatureNeedUninstall = true;
+
+    Parcel parcel;
+    EXPECT_TRUE(param.Marshalling(parcel));
+    parcel.SetDataCapacity(parcel.GetDataCapacity());
+    parcel.SetDataSize(parcel.GetDataSize());
+    std::unique_ptr<MoveHapToInstallDirParam> readParam(MoveHapToInstallDirParam::Unmarshalling(parcel));
+    ASSERT_NE(readParam, nullptr);
+    EXPECT_EQ(readParam->bundleName, param.bundleName);
+    EXPECT_EQ(readParam->modulePackage, param.modulePackage);
+    EXPECT_EQ(readParam->hapFileName, param.hapFileName);
+    EXPECT_TRUE(readParam->isUpdate);
+    EXPECT_TRUE(readParam->isFeatureNeedUninstall);
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_MoveHapToInstallDirParam_0200
+ * @tc.name: MoveHapToInstallDirParam serialization (default values)
+ * @tc.desc: Verify the default bool values of MoveHapToInstallDirParam survive the round-trip
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveHapToInstallDirParam_0200, TestSize.Level1)
+{
+    MoveHapToInstallDirParam param;
+    param.bundleName = BUNDLE_NAME;
+    param.hapFileName = "library.hsp";
+
+    Parcel parcel;
+    EXPECT_TRUE(param.Marshalling(parcel));
+    std::unique_ptr<MoveHapToInstallDirParam> readParam(MoveHapToInstallDirParam::Unmarshalling(parcel));
+    ASSERT_NE(readParam, nullptr);
+    EXPECT_EQ(readParam->bundleName, BUNDLE_NAME);
+    EXPECT_EQ(readParam->hapFileName, "library.hsp");
+    EXPECT_FALSE(readParam->isUpdate);
+    EXPECT_FALSE(readParam->isFeatureNeedUninstall);
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

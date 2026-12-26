@@ -123,6 +123,11 @@ void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode);
 // -1 keeps the passthrough to the real installd chain (the default).
 void SetSharedHspSaveStubRetForTest(int32_t stubRet);
 void ResetSharedHspSaveStubForTest();
+// Scene specific move knobs of the installd client mock (test/mock/src/installd_client.cpp):
+// the params of the last MoveHapToInstallDir call, and a return value stub that bypasses the installd chain.
+void ResetSceneMoveStateForTest();
+bool GetLastMoveHapToInstallDirParamForTest(MoveHapToInstallDirParam &param);
+void SetMoveHapToInstallDirStubRetForTest(int32_t stubRet);
 }
 namespace Security {
 namespace AccessToken {
@@ -148,6 +153,8 @@ const std::string MODULE_NAME_TEST = "moduleName";
 const std::string RESOURCE_ROOT_PATH = "/data/test/resource/bms/install_bundle/";
 const std::string TEST_CREATE_DIR_PATH = "/data/test/resource/bms/install_bundle/test_create_dir";
 const std::string TEST_CREATE_FILE_PATH = "/data/test/resource/bms/install_bundle/test_create_dir/test.hap";
+const std::string TEMP_MODULE_HAP_PATH = "/data/service/el1/bundle/public/temp/moduleName.hap";
+const std::string MOVE_REAL_DIR_PATH = "/data/test/resource/bms/install_bundle/test_move_real_dir";
 const std::string INVALID_PATH = "/install_bundle/";
 const std::string RIGHT_BUNDLE = "right.hap";
 const std::string INVALID_BUNDLE = "nonfile.hap";
@@ -845,6 +852,7 @@ void BmsBundleInstallerTest::SetUp()
     // Isolate every test of this suite from the LinkDedupedSo mock knobs a
     // dedup so case may have left behind.
     ResetLinkDedupedSoStateForTest();
+    ResetSceneMoveStateForTest();
     if (!installdService_->IsServiceReady()) {
         installdService_->Start();
     }
@@ -924,6 +932,8 @@ void BmsBundleInstallerTest::TearDown()
     OHOS::ForceRemoveDirectory(BUNDLE_LIBRARY_PATH_DIR);
     // Never leak the LinkDedupedSo mock knobs into the next test.
     ResetLinkDedupedSoStateForTest();
+    // Never leak the scene specific move knobs (an armed stub would bypass the installd chain).
+    ResetSceneMoveStateForTest();
     // Never leak the force-scan gate switch: an aborted case would otherwise
     // loosen the read/write gates of every later case.
     OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
@@ -9263,6 +9273,90 @@ HWTEST_F(BmsBundleInstallerTest, MoveFileToRealInstallationDir_0100, Function | 
 }
 
 /**
+ * @tc.number: MoveFileToRealInstallationDir_0200
+ * @tc.name: test MoveFileToRealInstallationDir
+ * @tc.desc: 1.record the path of the module
+ *           2.installd fails to move the module
+ *           3.check the fragments passed to installd and return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED
+*/
+HWTEST_F(BmsBundleInstallerTest, MoveFileToRealInstallationDir_0200, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.hapPathRecords_.emplace(MODULE_NAME_TEST, TEMP_MODULE_HAP_PATH);
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = BUNDLE_NAME;
+    InnerBundleInfo info;
+    info.SetBaseApplicationInfo(applicationInfo);
+    info.SetCurrentModulePackage(MODULE_NAME_TEST);
+    // the hap file name comes from the module name looked up by the module package
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = MODULE_NAME_TEST;
+    info.InsertInnerModuleInfo(MODULE_NAME_TEST, moduleInfo);
+    std::unordered_map<std::string, InnerBundleInfo> innerBundleInfos;
+    innerBundleInfos.try_emplace(MODULE_NAME_TEST, info);
+
+    ResetSceneMoveStateForTest();
+    SetMoveHapToInstallDirStubRetForTest(ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ErrCode ret = installer.MoveFileToRealInstallationDir(innerBundleInfos);
+
+    // only the bundle name, the module package and the file name are passed to installd, never a path
+    MoveHapToInstallDirParam param;
+    ASSERT_TRUE(GetLastMoveHapToInstallDirParamForTest(param));
+    EXPECT_EQ(param.bundleName, BUNDLE_NAME);
+    EXPECT_EQ(param.modulePackage, MODULE_NAME_TEST);
+    EXPECT_EQ(param.hapFileName, MODULE_NAME_TEST + ServiceConstants::INSTALL_FILE_SUFFIX);
+    EXPECT_FALSE(param.isUpdate);
+    EXPECT_FALSE(param.isFeatureNeedUninstall);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+}
+
+/**
+ * @tc.number: MoveFileToRealInstallationDir_0300
+ * @tc.name: test MoveFileToRealInstallationDir
+ * @tc.desc: 1.record the path of the module
+ *           2.installd moves the module and the module exists in the real installation dir
+ *           3.check the fragments passed to installd and return ERR_OK
+*/
+HWTEST_F(BmsBundleInstallerTest, MoveFileToRealInstallationDir_0300, Function | MediumTest | Level1)
+{
+    OHOS::ForceRemoveDirectory(MOVE_REAL_DIR_PATH);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(MOVE_REAL_DIR_PATH));
+    ScopeGuard dirGuard([&] { OHOS::ForceRemoveDirectory(MOVE_REAL_DIR_PATH); });
+    ASSERT_TRUE(SaveStringToFile(MOVE_REAL_DIR_PATH + ServiceConstants::PATH_SEPARATOR + MODULE_NAME_TEST +
+        ServiceConstants::INSTALL_FILE_SUFFIX, MODULE_NAME_TEST));
+
+    BaseBundleInstaller installer;
+    installer.hapPathRecords_.emplace(MODULE_NAME_TEST, TEMP_MODULE_HAP_PATH);
+    installer.installedModules_[MODULE_NAME_TEST] = true;
+    installer.isFeatureNeedUninstall_ = true;
+    ApplicationInfo applicationInfo;
+    applicationInfo.bundleName = BUNDLE_NAME;
+    InnerBundleInfo info;
+    info.SetBaseApplicationInfo(applicationInfo);
+    info.SetAppCodePath(MOVE_REAL_DIR_PATH);
+    info.SetCurrentModulePackage(MODULE_NAME_TEST);
+    // the hap file name comes from the module name looked up by the module package
+    InnerModuleInfo moduleInfo;
+    moduleInfo.moduleName = MODULE_NAME_TEST;
+    info.InsertInnerModuleInfo(MODULE_NAME_TEST, moduleInfo);
+    std::unordered_map<std::string, InnerBundleInfo> innerBundleInfos;
+    innerBundleInfos.try_emplace(MODULE_NAME_TEST, info);
+
+    ResetSceneMoveStateForTest();
+    SetMoveHapToInstallDirStubRetForTest(ERR_OK);
+    ErrCode ret = installer.MoveFileToRealInstallationDir(innerBundleInfos);
+
+    MoveHapToInstallDirParam param;
+    ASSERT_TRUE(GetLastMoveHapToInstallDirParamForTest(param));
+    EXPECT_EQ(param.bundleName, BUNDLE_NAME);
+    EXPECT_EQ(param.modulePackage, MODULE_NAME_TEST);
+    EXPECT_EQ(param.hapFileName, MODULE_NAME_TEST + ServiceConstants::INSTALL_FILE_SUFFIX);
+    EXPECT_TRUE(param.isUpdate);
+    EXPECT_TRUE(param.isFeatureNeedUninstall);
+    EXPECT_EQ(ret, ERR_OK);
+}
+
+/**
  * @tc.number: CreateExtensionDataDir_0100
  * @tc.name: test CreateExtensionDataDir
  * @tc.desc: test CreateExtensionDataDir of BaseBundleInstaller
@@ -17062,15 +17156,149 @@ HWTEST_F(BmsBundleInstallerTest, StopSetFileCon_0100, Function | SmallTest | Lev
 
 /**
  * @tc.number: MoveFile_0100
- * @tc.name: test MoveFile
- * @tc.desc: test MoveFile of InstalldHostImpl
+ * @tc.name: test MoveHapToInstallDir
+ * @tc.desc: test MoveHapToInstallDir of InstalldHostImpl, the params are only validated by the concatenated
+ *           paths as MoveFile did before the refactoring
  */
 HWTEST_F(BmsBundleInstallerTest, MoveFile_0100, Function | SmallTest | Level0)
 {
     InstalldHostImpl impl;
-    std::string oldPath = TEST_EMPTY_STRING;
-    std::string newPath = TEST_EMPTY_STRING;
-    auto ret = impl.MoveFile(oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME);
+    std::string hapFileName = TEST_STRING + ServiceConstants::INSTALL_FILE_SUFFIX;
+    MoveHapToInstallDirParam param;
+    param.modulePackage = TEST_STRING;
+    param.hapFileName = hapFileName;
+    auto ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    // the paths concatenated with the empty modulePackage still pass the validation by scene,
+    // so the move is executed and fails as MoveFile did before the refactoring
+    param.bundleName = BUNDLE_NAME;
+    param.modulePackage = TEST_EMPTY_STRING;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    // the paths do not end with the hap or hsp file suffix
+    param.modulePackage = TEST_STRING;
+    param.hapFileName = TEST_STRING;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    // the file name with the path separator is not rejected, the source path under the module dir is valid
+    param.hapFileName = TEST_STRING + ServiceConstants::PATH_SEPARATOR + hapFileName;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+}
+
+/**
+ * @tc.number: MoveFile_0300
+ * @tc.name: test the scene specific move interfaces of InstalldHostImpl
+ * @tc.desc: test the other scene specific move interfaces of InstalldHostImpl. The params are only validated by
+ *           the concatenated paths as MoveFile did before the refactoring, except the driver file params which
+ *           were checked by the foundation process before the refactoring
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveFile_0300, Function | SmallTest | Level0)
+{
+    InstalldHostImpl impl;
+    std::string codeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR;
+    auto ret = impl.MoveHapToTempDir(TEST_EMPTY_STRING, "entry.hap", 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    // the paths concatenated with the invalid params still pass the validation by scene,
+    // so the move is executed and fails as MoveFile did before the refactoring
+    ret = impl.MoveHapToTempDir(BUNDLE_NAME, "entry.hap", -1);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = impl.MoveHapToTempDir(BUNDLE_NAME, codeDir + BUNDLE_NAME + "/entry.hap", 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    // the source path does not end with the hap or hsp file suffix
+    ret = impl.MoveHapToTempDir(BUNDLE_NAME, "entry.txt", 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    // the paths concatenated with the file name containing the path separator still pass the validation by
+    // scene, so the move is executed and fails as MoveFile did before the refactoring
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, TEST_STRING, TEST_STRING + ServiceConstants::PATH_SEPARATOR + "a.ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    // the module name cannot be empty and the length of the driver ko file path is limited,
+    // as the foundation process checked before the refactoring
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, "", "a.ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, TEST_STRING, std::string(200, 'a') + ".ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    // the module name and the file name cannot be empty, as the foundation process checked before the refactoring
+    ret = impl.RenameDriverSoFile(BUNDLE_NAME, TEST_STRING, "", "/print_service/");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    // the empty driver dir only makes the paths under the system service dir, which are valid for the scene,
+    // so the move is executed and fails as MoveFile did before the refactoring. The empty metadata value is
+    // rejected by the foundation process before the interface is called.
+    ret = impl.RenameDriverSoFile(BUNDLE_NAME, TEST_STRING, "liba.so", TEST_EMPTY_STRING);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveExtendResourceFileToTempDir(BUNDLE_NAME, codeDir + BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.MoveExtendResourceFileToInstallDir(BUNDLE_NAME, TEST_STRING,
+        TEST_STRING + ServiceConstants::PATH_SEPARATOR + "a.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveHspToInstallDir(BUNDLE_NAME, TEST_STRING, 0, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = impl.MoveHspToInstallDir(TEST_EMPTY_STRING, TEST_STRING, 1, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveAbcFileToRealDir(BUNDLE_NAME, "../entry/modules.abc");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.MoveAbcFileToRealDir(TEST_EMPTY_STRING, "entry/modules.abc");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: MoveFile_0400
+ * @tc.name: test the scene specific move interfaces of InstalldHostImpl with a path fragment containing ..
+ * @tc.desc: test that every scene specific move interface of InstalldHostImpl rejects a path fragment
+ *           containing .. with ERR_APPEXECFWK_INSTALLD_PARAM_ERROR, the concatenated paths are validated by
+ *           the internal MoveFile before any file is moved
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveFile_0400, Function | SmallTest | Level0)
+{
+    InstalldHostImpl impl;
+
+    MoveHapToInstallDirParam param;
+    param.bundleName = BUNDLE_NAME;
+    param.modulePackage = TEST_STRING;
+    param.hapFileName = "../entry.hap";
+    auto ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    param.hapFileName = TEST_STRING + ServiceConstants::INSTALL_FILE_SUFFIX;
+    param.isFeatureNeedUninstall = true;
+    param.modulePackage = "../entry";
+    ret = impl.MoveHapToInstallDir(param);
+    // the module package is not used when the feature needs uninstall, the source path is still valid
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    param.isFeatureNeedUninstall = false;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveHapToTempDir(BUNDLE_NAME, "../entry.hap", 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, TEST_STRING, "../a.ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, "../entry", "a.ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.RenameDriverSoFile(BUNDLE_NAME, TEST_STRING, "../liba.so", "/print_service/");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.RenameDriverSoFile(BUNDLE_NAME, TEST_STRING, "liba.so", "../print_service/");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveExtendResourceFileToTempDir(BUNDLE_NAME,
+        std::string(ServiceConstants::HAP_COPY_PATH) + "/../entry.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveExtendResourceFileToInstallDir(BUNDLE_NAME, TEST_STRING, "../entry.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = impl.MoveExtendResourceFileToInstallDir(BUNDLE_NAME, "../entry", "temp.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveHspToInstallDir(BUNDLE_NAME, "../entry", 1, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+
+    ret = impl.MoveAbcFileToRealDir(BUNDLE_NAME, "../entry/modules.abc");
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
@@ -20039,23 +20267,47 @@ HWTEST_F(BmsBundleInstallerTest, RenameModuleDir_0100, Function | SmallTest | Le
 
 /**
  * @tc.number: MoveFile_0200
- * @tc.name: test MoveFile
- * @tc.desc: test MoveFile of InstalldHostImpl
+ * @tc.name: test the scene specific move interfaces when the source file does not exist
+ * @tc.desc: test the scene specific move interfaces of InstalldHostImpl when the source file does not exist
  */
 HWTEST_F(BmsBundleInstallerTest, MoveFile_0200, Function | SmallTest | Level0)
 {
     InstalldHostImpl impl;
-    auto ret = impl.MoveFile(TEST_STRING, TEST_STRING, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, TEST_EMPTY_STRING);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    ret = impl.MoveFile(TEST_EMPTY_STRING, TEST_EMPTY_STRING, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    std::string oldPath = BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + ServiceConstants::BUNDLE_NEW_CODE_DIR +
-                          TEST_STRING + ServiceConstants::PATH_SEPARATOR + TEST_STRING +
-                          ServiceConstants::INSTALL_FILE_SUFFIX;
-    std::string newPath = BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + ServiceConstants::BUNDLE_OLD_CODE_DIR +
-                          TEST_STRING + ServiceConstants::PATH_SEPARATOR + TEST_STRING +
-                          ServiceConstants::INSTALL_FILE_SUFFIX;
-    ret = impl.MoveFile(oldPath, newPath, BundleDirScene::MOVE_HAP_TO_INSTALL_DIR, BUNDLE_NAME);
+    std::string codeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR;
+    std::string hapFileName = TEST_STRING + ServiceConstants::INSTALL_FILE_SUFFIX;
+    MoveHapToInstallDirParam param;
+    param.bundleName = BUNDLE_NAME;
+    param.modulePackage = TEST_STRING;
+    param.hapFileName = hapFileName;
+    auto ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    param.isUpdate = true;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    param.isUpdate = false;
+    param.isFeatureNeedUninstall = true;
+    ret = impl.MoveHapToInstallDir(param);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveHapToTempDir(BUNDLE_NAME, "entry.hap", 0);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.RenameDriverKoFile(BUNDLE_NAME, TEST_STRING, "a.b.ko");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = impl.RenameDriverSoFile(BUNDLE_NAME, TEST_STRING, "liba.so", "/print_service/");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveExtendResourceFileToTempDir(BUNDLE_NAME, std::string(ServiceConstants::HAP_COPY_PATH) + "/a.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = impl.MoveExtendResourceFileToInstallDir(BUNDLE_NAME, TEST_STRING, "a.hsp");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveHspToInstallDir(BUNDLE_NAME, TEST_STRING, 1, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = impl.MoveHspToInstallDir(BUNDLE_NAME, TEST_STRING, 1, true);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+
+    ret = impl.MoveAbcFileToRealDir(BUNDLE_NAME, "entry/modules.abc");
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
 }
 
