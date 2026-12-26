@@ -811,6 +811,8 @@ bool RdbDataManager::RdbIntegrityCheckNeedRestore()
         return true;
     }
     APP_LOGI_NOFUNC("integrity check succeed db %{public}s", bmsRdbConfig_.dbName.c_str());
+    SendDbErrorEvent(bmsRdbConfig_.dbName,
+        static_cast<int32_t>(DB_OPERATION_TYPE::INTEGRITY_CHECK), NativeRdb::E_OK);
     return false;
 }
 
