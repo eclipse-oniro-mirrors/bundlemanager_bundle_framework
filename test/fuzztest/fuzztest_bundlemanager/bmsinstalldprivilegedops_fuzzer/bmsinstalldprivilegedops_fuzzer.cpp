@@ -427,18 +427,16 @@ void FuzzDeleteBackupSandboxDir(InstalldHost& host, FuzzedDataProvider& fdp)
     host.HandleDeleteBackupSandboxDir(data, reply);
 }
 
-// RenameModuleDir: ReadString16(oldPath), ReadString16(newPath), ReadString16(bundleName), ReadInt32(scene)
-void FuzzRenameModuleDir(InstalldHost& host, FuzzedDataProvider& fdp)
+// RenameModuleInstallDir: ReadString16(bundleName), ReadString16(moduleName)
+void FuzzRenameModuleInstallDir(InstalldHost& host, FuzzedDataProvider& fdp)
 {
     MessageParcel data;
     PrepareParcel<InstalldHost>(data);
     MessageParcel reply;
-    WriteString16Field(data, fdp);  // oldPath
-    WriteString16Field(data, fdp);  // newPath
-    WriteString16Field(data, fdp); // bundleName
-    WriteInt32Field(data, fdp);                             // scene
+    WriteString16Field(data, fdp);  // bundleName
+    WriteString16Field(data, fdp);  // moduleName
     FinishParcel(data);
-    host.HandleRenameModuleDir(data, reply);
+    host.HandleRenameModuleInstallDir(data, reply);
 }
 
 // MoveHapToCodeDir: ReadString16(originPath), ReadString16(targetPath)
@@ -1243,7 +1241,7 @@ enum InstalldMethod {
     FUZZRECOVERSANDBOXDIR,
     FUZZDELETESANDBOXDIR,
     FUZZDELETEBACKUPSANDBOXDIR,
-    FUZZRENAMEMODULEDIR,
+    FUZZRENAMEMODULEINSTALLDIR,
     FUZZMOVEHAPTOCODEDIR,
     FUZZAPPLYDIFFPATCH,
     FUZZEXTRACTDIFFFILES,
@@ -1344,7 +1342,7 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
         case FUZZRECOVERSANDBOXDIR: FuzzRecoverSandboxDir(installdHost, fdp); break;
         case FUZZDELETESANDBOXDIR: FuzzDeleteSandboxDir(installdHost, fdp); break;
         case FUZZDELETEBACKUPSANDBOXDIR: FuzzDeleteBackupSandboxDir(installdHost, fdp); break;
-        case FUZZRENAMEMODULEDIR: FuzzRenameModuleDir(installdHost, fdp);       break;
+        case FUZZRENAMEMODULEINSTALLDIR: FuzzRenameModuleInstallDir(installdHost, fdp); break;
         case FUZZMOVEHAPTOCODEDIR: FuzzMoveHapToCodeDir(installdHost, fdp);     break;
         case FUZZAPPLYDIFFPATCH: FuzzApplyDiffPatch(installdHost, fdp);       break;
         case FUZZEXTRACTDIFFFILES: FuzzExtractDiffFiles(installdHost, fdp);     break;

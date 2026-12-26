@@ -187,21 +187,6 @@ HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_0100, Function | SmallTest |
 }
 
 /**
- * @tc.number: InstalldProxyTest_0300
- * @tc.name: test Marshalling function of FileStat
- * @tc.desc: 1. calling RenameModuleDir of proxy
- * @tc.require: issueI5T6P3
-*/
-HWTEST_F(BmsInstallDaemonIpcTest, InstalldProxyTest_0300, Function | SmallTest | Level0)
-{
-    auto proxy = GetInstallProxy();
-    EXPECT_NE(proxy, nullptr);
-
-    auto ret = proxy->RenameModuleDir(TEST_STRING, TEST_STRING, TEST_STRING, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_OK);
-}
-
-/**
  * @tc.number: InstalldProxyTest_RenameModuleInstallDir_0100
  * @tc.name: test RenameModuleInstallDir of proxy
  * @tc.desc: 1. calling RenameModuleInstallDir of proxy

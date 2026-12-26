@@ -278,12 +278,6 @@ ErrCode InstalldClient::DeleteUninstallTmpDirs(const std::vector<std::string> &d
     return ERR_OK;
 }
 
-ErrCode InstalldClient::RenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    return 0;
-}
-
 ErrCode InstalldClient::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
 {
     return 0;

@@ -148,9 +148,6 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::EXTRACT_HAP_MODULE_FILES):
             result = this->HandleExtractHapModuleFiles(data, reply);
             break;
-        case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_MODULE_DIR):
-            result = this->HandleRenameModuleDir(data, reply);
-            break;
         case static_cast<uint32_t>(InstalldInterfaceCode::RENAME_MODULE_INSTALL_DIR):
             result = this->HandleRenameModuleInstallDir(data, reply);
             break;
@@ -824,17 +821,6 @@ bool InstalldHost::HandleDeleteUninstallTmpDirs(MessageParcel &data, MessageParc
         dirs.emplace_back(dir);
     }
     ErrCode result = DeleteUninstallTmpDirs(dirs);
-    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
-    return true;
-}
-
-bool InstalldHost::HandleRenameModuleDir(MessageParcel &data, MessageParcel &reply)
-{
-    std::string oldPath = Str16ToStr8(data.ReadString16());
-    std::string newPath = Str16ToStr8(data.ReadString16());
-    std::string bundleName = Str16ToStr8(data.ReadString16());
-    int32_t scene = data.ReadInt32();
-    ErrCode result = RenameModuleDir(oldPath, newPath, bundleName, static_cast<BundleDirScene>(scene));
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     return true;
 }

@@ -1133,36 +1133,6 @@ ErrCode InstalldHostImpl::DeleteUninstallTmpDirs(const std::vector<std::string> 
     return ret;
 }
 
-ErrCode InstalldHostImpl::RenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    LOG_D(BMS_TAG_INSTALLD, "rename %{public}s to %{public}s", oldPath.c_str(), newPath.c_str());
-    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
-        LOG_E(BMS_TAG_INSTALLD, "installd permission denied, only used for foundation process");
-        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
-    }
-    if (oldPath.empty() || newPath.empty()) {
-        LOG_E(BMS_TAG_INSTALLD, "Calling the function RenameModuleDir with invalid param");
-        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
-    }
-
-    if (!InstalldOperator::IsValidBundleName(bundleName) ||
-        !InstalldOperator::IsValidPathByRenameModuleDir(oldPath, newPath, bundleName, scene)) {
-        LOG_E(BMS_TAG_INSTALLD,
-            "Calling the function RenameModuleDir with invalid param, bundleName:%{public}s, oldPath:%{private}s, "
-            "newPath:%{private}s, scene:%{public}d",
-            bundleName.c_str(), oldPath.c_str(), newPath.c_str(), static_cast<int32_t>(scene));
-        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
-    }
-
-    if (!InstalldOperator::RenameDir(oldPath, newPath)) {
-        LOG_D(BMS_TAG_INSTALLD, "rename module dir %{public}s to %{public}s failed errno:%{public}d",
-            oldPath.c_str(), newPath.c_str(), errno);
-        return ERR_APPEXECFWK_INSTALLD_RNAME_DIR_FAILED;
-    }
-    return ERR_OK;
-}
-
 namespace {
 constexpr const char* LIBS_DIR_NAME = "libs";
 constexpr const char* LIBS_TMP_NAME = "libs_tmp";

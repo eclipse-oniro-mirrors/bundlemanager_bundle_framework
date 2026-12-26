@@ -46,8 +46,6 @@ namespace {
 const std::string BUNDLE_NAME13 = "com.example.l3jsdemo";
 const std::string BUNDLE_FILE = "/data/test/resource/bms/install_daemon/right.hap";
 const std::string SYSTEM_DIR = "/sys/com.example.l3jsdemo";
-const std::string TEMP_DIR = "/data/app/el1/bundle/public/com.example.l3jsdemo/temp";
-const std::string MODULE_DIR = "/data/app/el1/bundle/public/com.example.l3jsdemo/com.example.l3jsdemo";
 const std::string BUNDLE_DATA_DIR = "/data/app/el2/100/base/com.example.l3jsdemo";
 const std::string BUNDLE_DATA_DIR_CACHE = "/data/app/el2/100/base/com.example.l3jsdemo/cache/temp";
 const std::string BUNDLE_DATA_DIR_TEMP = "/data/app/el2/100/base/com.example.l3jsdemo/files/temp";
@@ -108,7 +106,6 @@ public:
     int RemoveBundleDir(const std::string &bundleDir) const;
     int RemoveBundleDataDir(const std::string &bundleDataDir) const;
     int CleanBundleDataDir(const std::string &bundleDataDir, const std::string &bundleName, int32_t userId) const;
-    int RenameModuleDir(const std::string &oldPath, const std::string &newPath) const;
     bool CheckBundleDirExist() const;
     bool CheckBundleDataDirExist() const;
     bool GetBundleStats(const std::string &bundleName, const int32_t userId,
@@ -230,15 +227,6 @@ int32_t BmsInstallDaemonTest::MigrateData(
         service_->Start();
     }
     return InstalldClient::GetInstance()->MigrateData(sourcePaths, destinationPath);
-}
-
-int BmsInstallDaemonTest::RenameModuleDir(const std::string &oldPath, const std::string &newPath) const
-{
-    if (!service_->IsServiceReady()) {
-        service_->Start();
-    }
-    return InstalldClient::GetInstance()->RenameModuleDir(oldPath, newPath,
-        BUNDLE_NAME13, BundleDirScene::BUNDLE_CODE_DIR);
 }
 
 int BmsInstallDaemonTest::VerifyCodeSignature(const CodeSignatureParam &codeSignatureParam) const
@@ -971,36 +959,6 @@ HWTEST_F(BmsInstallDaemonTest, InstalldClient_1000, Function | SmallTest | Level
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
-
-/**
- * @tc.number: ExtractBundleFile_0400
- * @tc.name: test the RenameModuleDir function of installd service
- * @tc.desc: 1. the old path does not exist
- *           2. the bundle file can't be renamed and the result is error
-*/
-HWTEST_F(BmsInstallDaemonTest, ExtractBundleFile_0400, Function | SmallTest | Level0)
-{
-    CreateBundleDir(BUNDLE_CODE_DIR);
-    bool dirExist = CheckBundleDirExist();
-    EXPECT_TRUE(dirExist);
-    int result1 = RenameModuleDir("", MODULE_DIR);
-    EXPECT_EQ(result1, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-}
-
-/**
- * @tc.number: ExtractBundleFile_0500
- * @tc.name: test the RenameModuleDir function of installd service
- * @tc.desc: 1. the new path does not exist
- *           2. the bundle file can't be renamed and the result is error
-*/
-HWTEST_F(BmsInstallDaemonTest, ExtractBundleFile_0500, Function | SmallTest | Level0)
-{
-    CreateBundleDir(BUNDLE_CODE_DIR);
-    bool dirExist = CheckBundleDirExist();
-    EXPECT_TRUE(dirExist);
-    int result1 = RenameModuleDir(TEMP_DIR, "");
-    EXPECT_EQ(result1, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-}
 
 /**
  * @tc.number: GetBundleStats_0100

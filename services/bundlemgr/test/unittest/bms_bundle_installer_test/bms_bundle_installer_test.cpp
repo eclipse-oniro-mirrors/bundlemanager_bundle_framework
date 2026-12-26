@@ -3513,30 +3513,6 @@ HWTEST_F(BmsBundleInstallerTest, InstalldHostImpl_0100, Function | SmallTest | L
 }
 
 /**
- * @tc.number: InstalldHostImpl_0300
- * @tc.name: test CheckArkNativeFileWithOldInfo
- * @tc.desc: 1.Test the RenameModuleDir of InstalldHostImpl
-*/
-HWTEST_F(BmsBundleInstallerTest, InstalldHostImpl_0300, Function | SmallTest | Level0)
-{
-    InstalldHostImpl impl;
-    auto ret = impl.RenameModuleDir("", "", BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-
-    ret = impl.RenameModuleDir("", TEST_STRING, BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-
-    ret = impl.RenameModuleDir(TEST_STRING, " ", BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-
-    ret = impl.RenameModuleDir("wrong", "wrong", BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-
-    ret = impl.RenameModuleDir(TEST_STRING, TEST_STRING, BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-}
-
-/**
  * @tc.number: InstalldHostImpl_0400
  * @tc.name: test CheckArkNativeFileWithOldInfo
  * @tc.desc: 1.Test the CreateBundleDataDir of InstalldHostImpl
@@ -19962,26 +19938,6 @@ HWTEST_F(BmsBundleInstallerTest, CreateBundleDir_0100, Function | SmallTest | Le
     ret = impl.CreateBundleDir(BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR, bundleDir);
     EXPECT_EQ(ret, ERR_OK);
     OHOS::ForceRemoveDirectory(bundleDir);
-}
-
-/**
- * @tc.number: RenameModuleDir_0100
- * @tc.name: test RenameModuleDir
- * @tc.desc: test RenameModuleDir of InstalldHostImpl
- */
-HWTEST_F(BmsBundleInstallerTest, RenameModuleDir_0100, Function | SmallTest | Level0)
-{
-    InstalldHostImpl impl;
-    auto ret = impl.RenameModuleDir(TEST_STRING, TEST_STRING, TEST_EMPTY_STRING, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    ret = impl.RenameModuleDir(TEST_STRING, TEST_STRING, BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    std::string oldPath =
-        BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + ServiceConstants::BUNDLE_NEW_CODE_DIR + TEST_STRING;
-    std::string newPath =
-        BUNDLE_CODE_DIR + ServiceConstants::PATH_SEPARATOR + ServiceConstants::BUNDLE_OLD_CODE_DIR + TEST_STRING;
-    ret = impl.RenameModuleDir(oldPath, newPath, BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RNAME_DIR_FAILED);
 }
 
 /**

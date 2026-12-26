@@ -101,16 +101,6 @@ public:
 
     virtual ErrCode DeleteUninstallTmpDirs(const std::vector<std::string> &dirs) override;
     /**
-     * @brief Rename the module directory from temporaily path to the real path through a proxy object.
-     * @param oldPath Indicates the old path name.
-     * @param newPath Indicates the new path name.
-     * @param bundleName Indicates the bundle name for path validation.
-     * @param scene Indicates the scene code for path validation.
-     * @return Returns ERR_OK if the module directory renamed successfully; returns error code otherwise.
-     */
-    virtual ErrCode RenameModuleDir(const std::string &oldPath, const std::string &newPath,
-        const std::string &bundleName, BundleDirScene scene) override;
-    /**
      * @brief Rename a module install directory from the temporary path to the real path through a proxy object.
      * @param bundleName Indicates the bundle name (effective name, including clone/sandbox prefix).
      * @param moduleName Indicates the module name whose temp directory is renamed.
