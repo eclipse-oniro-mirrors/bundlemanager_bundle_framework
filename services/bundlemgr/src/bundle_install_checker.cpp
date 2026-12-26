@@ -298,7 +298,7 @@ ErrCode BundleInstallChecker::CheckMultipleHapsSignInfo(
 
     if (skipEnterpriseResign) {
         LOG_I(BMS_TAG_INSTALLER, "skip enterprise resign check for permission-granted caller");
-    } else if (!CheckEnterpriseResign(hapVerifyRes[0].GetProvisionInfo(), userId)) {
+    } else if (!CheckEnterpriseResign(hapVerifyRes, userId)) {
         LOG_E(BMS_TAG_INSTALLER, "enterprise resign check failed");
         return ERR_APPEXECFWK_INSTALL_FAILED_APP_SOURCE_NOT_TRUESTED;
     }
@@ -320,17 +320,25 @@ ErrCode BundleInstallChecker::CheckMultipleHapsSignInfo(
 }
 
 bool BundleInstallChecker::CheckEnterpriseResign(
-    const Security::Verify::ProvisionInfo &provisionInfo, const int32_t userId)
+    const std::vector<Security::Verify::HapVerifyResult> &hapVerifyRes, const int32_t userId)
 {
-    if (provisionInfo.distributionType != Security::Verify::AppDistType::ENTERPRISE &&
-        provisionInfo.distributionType != Security::Verify::AppDistType::ENTERPRISE_NORMAL &&
-        provisionInfo.distributionType != Security::Verify::AppDistType::ENTERPRISE_MDM) {
-        return true;
-    }
-    if (provisionInfo.isEnterpriseResigned) {
-        return true;
+    if (hapVerifyRes.empty()) {
+        return false;
     }
     if (!OHOS::system::GetBoolParameter(ServiceConstants::IS_ENTERPRISE_DEVICE, false)) {
+        return true;
+    }
+    bool hasUnresignedEnterpriseHap = false;
+    for (const auto &result : hapVerifyRes) {
+        const auto provisionInfo = result.GetProvisionInfo();
+        const auto type = provisionInfo.distributionType;
+        if (!provisionInfo.isEnterpriseResigned && (type == Security::Verify::AppDistType::ENTERPRISE ||
+            type == Security::Verify::AppDistType::ENTERPRISE_NORMAL ||
+            type == Security::Verify::AppDistType::ENTERPRISE_MDM)) {
+            hasUnresignedEnterpriseHap = true;
+        }
+    }
+    if (!hasUnresignedEnterpriseHap) {
         return true;
     }
     std::vector<std::string> certificateAlias;

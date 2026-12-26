@@ -15,15 +15,20 @@
 
 #define private public
 #define protected public
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <map>
 #include <set>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "account_helper.h"
 #include "base_bundle_installer.h"
 #include "bundle_multiuser_installer.h"
+#include "bundle_service_constants.h"
+#include "directory_ex.h"
+#include "scope_guard.h"
 #include "parameters.h"
 #include "bundle_mgr_service.h"
 
@@ -623,7 +628,9 @@ HWTEST_F(BmsSpaceIsolationTest, CheckEnterpriseResign_0100, Function | SmallTest
 
     int32_t userId = Constants::START_USERID;
     BundleInstallChecker checker;
-    EXPECT_TRUE(checker.CheckEnterpriseResign(provisionInfo, userId));
+    Security::Verify::HapVerifyResult result;
+    result.SetProvisionInfo(provisionInfo);
+    EXPECT_TRUE(checker.CheckEnterpriseResign({result}, userId));
 }
 
 /**
@@ -640,7 +647,66 @@ HWTEST_F(BmsSpaceIsolationTest, CheckEnterpriseResign_0200, Function | SmallTest
     // parameter mock 默认 IS_ENTERPRISE_DEVICE == false
     int32_t userId = Constants::START_USERID;
     BundleInstallChecker checker;
-    EXPECT_TRUE(checker.CheckEnterpriseResign(provisionInfo, userId));
+    Security::Verify::HapVerifyResult result;
+    result.SetProvisionInfo(provisionInfo);
+    EXPECT_TRUE(checker.CheckEnterpriseResign({result}, userId));
+}
+
+/**
+ * @tc.number: CheckEnterpriseResign_0300
+ * @tc.name: Check enterprise re-signing across all HAPs
+ * @tc.desc: Reject an unresigned enterprise HAP at any position when the user has a certificate.
+ */
+HWTEST_F(BmsSpaceIsolationTest, CheckEnterpriseResign_0300, Function | SmallTest | Level1)
+{
+    constexpr int32_t certTestUserId = 99999;
+    const std::string certRoot = std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::ENTERPRISE_CERT_PATH;
+    const std::string certDir = certRoot + std::to_string(certTestUserId);
+    ASSERT_TRUE(ForceCreateDirectory(certRoot));
+    ASSERT_EQ(mkdir(certDir.c_str(), S_IRWXU), 0);
+    ScopeGuard removeDir([&certDir] { rmdir(certDir.c_str()); });
+
+    const auto previous = system::GetParameter(ServiceConstants::IS_ENTERPRISE_DEVICE, "");
+    ScopeGuard restoreDevice([&previous] {
+        if (previous.empty()) {
+            system::RemoveParameter(ServiceConstants::IS_ENTERPRISE_DEVICE);
+        } else {
+            system::SetParameter(ServiceConstants::IS_ENTERPRISE_DEVICE, previous);
+        }
+    });
+    ASSERT_TRUE(system::SetParameter(ServiceConstants::IS_ENTERPRISE_DEVICE, "true"));
+
+    BundleInstallChecker checker;
+    Security::Verify::ProvisionInfo provision;
+    provision.distributionType = Security::Verify::AppDistType::ENTERPRISE;
+    Security::Verify::HapVerifyResult unresigned;
+    unresigned.SetProvisionInfo(provision);
+    EXPECT_TRUE(checker.CheckEnterpriseResign({unresigned, unresigned}, certTestUserId));
+
+    const std::string certPath = certDir + "/test.cer";
+    const int fd = open(certPath.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ScopeGuard removeCert([&certPath] { unlink(certPath.c_str()); });
+
+    Security::Verify::HapVerifyResult resigned;
+    provision.isEnterpriseResigned = true;
+    resigned.SetProvisionInfo(provision);
+    EXPECT_FALSE(checker.CheckEnterpriseResign({unresigned, resigned}, certTestUserId));
+    EXPECT_FALSE(checker.CheckEnterpriseResign({resigned, unresigned, resigned}, certTestUserId));
+    EXPECT_FALSE(checker.CheckEnterpriseResign({resigned, unresigned}, certTestUserId));
+    EXPECT_TRUE(checker.CheckEnterpriseResign({resigned, resigned}, certTestUserId));
+}
+
+/**
+ * @tc.number: CheckEnterpriseResign_0400
+ * @tc.name: Check enterprise re-signing with no verification results
+ * @tc.desc: Reject an empty verification result list.
+ */
+HWTEST_F(BmsSpaceIsolationTest, CheckEnterpriseResign_0400, Function | SmallTest | Level1)
+{
+    BundleInstallChecker checker;
+    EXPECT_FALSE(checker.CheckEnterpriseResign({}, Constants::START_USERID));
 }
 
 /**
