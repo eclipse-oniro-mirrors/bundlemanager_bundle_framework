@@ -3247,7 +3247,9 @@ HWTEST_F(BmsBundleAppControlTest, RecoverDisposedRule_2400, Function | SmallTest
     predicates.EqualTo("USER_ID", std::to_string(USERID));
     rdb->rdbDataManager_->DeleteData(predicates);
     BundleInstallerHost bundleInstallerHost;
-    EXPECT_FALSE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID));
+    std::string callerName;
+    EXPECT_FALSE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID, callerName));
+    EXPECT_TRUE(callerName.empty());
 }
 
 /**
@@ -3278,7 +3280,9 @@ HWTEST_F(BmsBundleAppControlTest, RecoverDisposedRule_2500, Function | SmallTest
     BundleInstallerHost bundleInstallerHost;
     // EXTENSION/UI_EXTENSION branches depend on the real AbilityManagerClient IPC
     // and cannot be mocked in unit tests, so they are not covered here.
-    EXPECT_TRUE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID));
+    std::string callerName;
+    EXPECT_TRUE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID, callerName));
+    EXPECT_EQ(callerName, CALLER_BUNDLE_NAME);
     EXPECT_EQ(rdb->DeleteRecoverDisposedRule(CALLER_BUNDLE_NAME, USERID), ERR_OK);
 }
 
@@ -3306,7 +3310,8 @@ HWTEST_F(BmsBundleAppControlTest, RecoverDisposedRule_2600, Function | SmallTest
     EXPECT_EQ(rdb->GetRecoverDisposedRuleByUserId(USERID, storedRule, ruleCaller, ruleTime), ERR_OK);
     ASSERT_EQ(storedRule.want, nullptr);
     BundleInstallerHost bundleInstallerHost;
-    EXPECT_FALSE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID));
+    std::string callerName;
+    EXPECT_FALSE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID, callerName));
     EXPECT_EQ(rdb->DeleteRecoverDisposedRule(CALLER_BUNDLE_NAME, USERID), ERR_OK);
 }
 
@@ -3375,6 +3380,36 @@ HWTEST_F(BmsBundleAppControlTest, RecoverDisposedRule_2800, Function | SmallTest
     EXPECT_EQ(impl.DeleteRecoverDisposedRule(TEST_USERID), ERR_OK);
     EXPECT_EQ(impl.GetRecoverDisposedRule(TEST_USERID, storedRule),
         ERR_BUNDLE_MANAGER_RECOVER_DISPOSED_RULE_NOT_CONFIGURED);
+}
+
+/**
+ * @tc.number: RecoverDisposedRule_2900
+ * @tc.name: Test recover disposed rule triggers ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED
+ * @tc.desc: 1.When a recover disposed rule exists, CheckRecoverDisposedRule returns true,
+ *              confirming that Recover returns ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED
+ *              which maps to the dedicated JS error code ERROR_RECOVER_DISPOSED_RULE_FAILED
+ */
+HWTEST_F(BmsBundleAppControlTest, RecoverDisposedRule_2900, Function | SmallTest | Level1)
+{
+    auto rdb = std::make_shared<AppControlManagerRdb>();
+    ASSERT_NE(rdb, nullptr);
+    ASSERT_NE(rdb->rdbDataManager_, nullptr);
+    NativeRdb::AbsRdbPredicates predicates(rdb->rdbDataManager_->bmsRdbConfig_.tableName);
+    predicates.EqualTo("APP_CONTROL_LIST", "RecoverDisposedRule");
+    predicates.EqualTo("USER_ID", std::to_string(USERID));
+    rdb->rdbDataManager_->DeleteData(predicates);
+    ScopeGuard ruleGuard([&] { rdb->DeleteRecoverDisposedRule(CALLER_BUNDLE_NAME, USERID); });
+    RecoverDisposedRule rule;
+    rule.recoverComponentType = static_cast<RecoverComponentType>(99);
+    rule.priority = 0;
+    rule.want = std::make_shared<Want>();
+    rule.want->SetBundle(CALLER_BUNDLE_NAME);
+    EXPECT_EQ(rdb->SetRecoverDisposedRule(CALLER_BUNDLE_NAME, rule, USERID), ERR_OK);
+    BundleInstallerHost bundleInstallerHost;
+    std::string callerName;
+    EXPECT_TRUE(bundleInstallerHost.CheckRecoverDisposedRule(TARGET_BUNDLE_NAME, USERID, callerName));
+    EXPECT_EQ(callerName, CALLER_BUNDLE_NAME);
+    EXPECT_EQ(static_cast<int32_t>(ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED), 8522257);
 }
 
 /**

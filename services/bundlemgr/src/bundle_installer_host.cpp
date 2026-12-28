@@ -627,9 +627,13 @@ bool BundleInstallerHost::Recover(
         statusReceiver->OnFinished(ERR_APPEXECFWK_INSTALL_PERMISSION_DENIED, "");
         return false;
     }
-    if (installParam.IsVerifyRecoverRule() && CheckRecoverDisposedRule(bundleName, installParam.userId)) {
-        LOG_W(BMS_TAG_INSTALLER, "CheckRecoverDisposedRule failed");
-        statusReceiver->OnFinished(ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED, "");
+    std::string ruleCallerName;
+    if (installParam.IsVerifyRecoverRule() &&
+        CheckRecoverDisposedRule(bundleName, installParam.userId, ruleCallerName)) {
+        LOG_W(BMS_TAG_INSTALLER, "CheckRecoverDisposedRule failed, rule caller:%{public}s",
+            ruleCallerName.c_str());
+        statusReceiver->OnFinished(ERR_APPEXECFWK_RECOVER_DISPOSED_RULE_FAILED,
+            "rule set by caller: " + ruleCallerName);
         return false;
     }
     manager_->CreateRecoverTask(bundleName, CheckInstallParam(installParam), statusReceiver);
@@ -1668,7 +1672,8 @@ bool BundleInstallerHost::CheckUninstallDisposedRule(
 #endif
 }
 
-bool BundleInstallerHost::CheckRecoverDisposedRule(const std::string &bundleName, int32_t userId)
+bool BundleInstallerHost::CheckRecoverDisposedRule(const std::string &bundleName, int32_t userId,
+    std::string &callerName)
 {
 #if defined (BUNDLE_FRAMEWORK_APP_CONTROL) && defined (ABILITY_RUNTIME_ENABLE)
     if (userId == Constants::UNSPECIFIED_USERID) {
@@ -1676,7 +1681,7 @@ bool BundleInstallerHost::CheckRecoverDisposedRule(const std::string &bundleName
     }
 
     RecoverDisposedRule rule;
-    std::string callerName;
+    callerName.clear();
     int64_t timeStamp = 0;
     auto ret = DelayedSingleton<AppControlManager>::GetInstance()
                    ->GetRecoverDisposedRuleByUserId(userId, rule, callerName, timeStamp);

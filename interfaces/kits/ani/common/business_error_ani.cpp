@@ -137,13 +137,13 @@ void BusinessErrorAni::ThrowCommonNewError(ani_env *env, int32_t err,
 }
 
 void BusinessErrorAni::ThrowInstallError(ani_env *env, int32_t err, int32_t innerCode,
-    const std::string &parameter, const std::string &type, bool needSplice)
+    const std::string &parameter, const std::string &type, bool needSplice, const std::string &appendix)
 {
     if (env == nullptr) {
         APP_LOGE("err is nullptr");
         return;
     }
-    ani_object error = CreateInstallError(env, err, innerCode, parameter, type, needSplice);
+    ani_object error = CreateInstallError(env, err, innerCode, parameter, type, needSplice, appendix);
     ThrowError(env, error);
 }
 
@@ -222,7 +222,8 @@ ani_object BusinessErrorAni::CreateNewCommonError(ani_env *env, int32_t err,
 
 ani_object BusinessErrorAni::CreateInstallError(
     ani_env *env, int32_t err, int32_t innerCode,
-    const std::string &functionName, const std::string &permissionName, bool needSplice)
+    const std::string &functionName, const std::string &permissionName, bool needSplice,
+    const std::string &appendix)
 {
     if (env == nullptr) {
         APP_LOGE("err is nullptr");
@@ -240,6 +241,9 @@ ani_object BusinessErrorAni::CreateInstallError(
     }
     if (needSplice) {
         errMessage += "[" + std::to_string(innerCode) + "]";
+    }
+    if (!appendix.empty()) {
+        errMessage += " " + appendix;
     }
     iter = errMessage.find(ERROR_MESSAGE_PLACEHOLDER);
     if (iter != std::string::npos) {

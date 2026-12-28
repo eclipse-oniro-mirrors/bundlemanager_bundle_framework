@@ -32,7 +32,8 @@ public:
     static ani_object CreateNewCommonError(ani_env *env, int32_t err, const std::string &functionName = "",
         const std::string &permissionName = "", const std::string &appendix = "");
     static ani_object CreateInstallError(ani_env *env, int32_t err, int32_t innerCode,
-        const std::string &functionName = "", const std::string &permissionName = "", bool needSplice = true);
+        const std::string &functionName = "", const std::string &permissionName = "", bool needSplice = true,
+        const std::string &appendix = "");
     static ani_object CreateEnumError(ani_env *env, const std::string &parameter, const std::string &enumClass);
     static void ThrowTooFewParametersError(ani_env *env, int32_t err);
     static void ThrowCommonError(ani_env *env, int32_t err,
@@ -40,7 +41,8 @@ public:
     static void ThrowCommonNewError(ani_env *env, int32_t err,
         const std::string &parameter, const std::string &type, const std::string &appendix = "");
     static void ThrowInstallError(ani_env *env, int32_t err, int32_t innerCode,
-        const std::string &parameter, const std::string &type, bool needSplice = true);
+        const std::string &parameter, const std::string &type, bool needSplice = true,
+        const std::string &appendix = "");
     static void ThrowEnumError(ani_env *env, const std::string &parameter, const std::string &type);
     static void ThrowError(ani_env *env, int32_t err, const std::string &msg = "");
     static void ThrowErrorForSetAppEnabled(ani_env *env, int32_t err,

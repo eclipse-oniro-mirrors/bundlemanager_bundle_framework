@@ -805,7 +805,8 @@ void OperationCompleted(napi_env env, napi_status status, void *data)
                 break;
             case InstallOption::RECOVER:
                 result[FIRST_PARAM] = BusinessError::CreateInstallError(env, callbackPtr->installResult.resultCode,
-                    callbackPtr->installResult.innerCode, RESOURCE_NAME_OF_RECOVER, RECOVER_PERMISSION);
+                    callbackPtr->installResult.innerCode, RESOURCE_NAME_OF_RECOVER, RECOVER_PERMISSION,
+                    true, callbackPtr->installResult.resultMsg);
                 break;
             case InstallOption::UNINSTALL:
                 result[FIRST_PARAM] = BusinessError::CreateCommonError(env, callbackPtr->installResult.resultCode,
