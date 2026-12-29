@@ -1701,6 +1701,7 @@ ErrCode InstalldProxy::ExtractDriverSoFiles(const std::string &srcPath,
     const std::unordered_multimap<std::string, std::string> &dirMap)
 {
     MessageParcel data;
+    (void)data.SetMaxCapacity(Constants::CAPACITY_SIZE);
     INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
     INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(srcPath));
     INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(dirMap.size()));
