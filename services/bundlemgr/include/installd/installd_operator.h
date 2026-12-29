@@ -838,6 +838,18 @@ public:
     static std::string GetReconcileCacheFilePath(const std::string &bundleName,
         const std::string &rootDir = ServiceConstants::BUNDLE_RECONCILE_CACHE_ROOT_DIR);
 
+    static ErrCode ResolveVnodePath(uint64_t vnode, std::string &path);
+
+    // CC-12: extracted from the anonymous namespace in installd_operator.cpp so
+    // the success-path boundary check of ResolveVnodePath can be unit-tested
+    // directly. open_by_handle_at / fstat / readlink need CAP_DAC_READ_SEARCH,
+    // which the unit-test sandbox does not hold, so ResolveVnodePath's success
+    // path cannot be driven end-to-end in a host test. Exposing this pure
+    // predicate lets tests cover the accept/reject branches (true sub-path,
+    // sibling-prefixed path, anchor-equal path) that the CC-6 separator guard
+    // and HIST-7 defense-in-depth rely on. Mirrors EndsWith above.
+    static bool IsUnderBundleCodeRoot(const std::string &path);
+
 private:
     // Reconcile cache helpers: atomic tmp+fsync+rename write (any step failure
     // unlinks the tmp file) and the binary record codec (header + length

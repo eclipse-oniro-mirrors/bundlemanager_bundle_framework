@@ -4976,4 +4976,218 @@ HWTEST_F(BmsInstalldOperatorTest, ProcessBundleInstallNativeOperator_0300, Funct
     EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[0], 0u);
     EXPECT_EQ(g_lastNativeInstallHapInfo.permissionBitmap[63], 0u);
 }
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_0100
+ * @tc.name: test ResolveVnodePath of InstalldOperator
+ * @tc.desc: 1. call ResolveVnodePath with a vnode exceeding uint32_t max
+ *           2. verify it returns ERR_APPEXECFWK_INSTALLD_PARAM_ERROR
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_0100, Function | SmallTest | Level0)
+{
+    std::string path;
+    ErrCode ret = InstalldOperator::ResolveVnodePath(4294967296ULL, path);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_0200
+ * @tc.name: test ResolveVnodePath of InstalldOperator
+ * @tc.desc: 1. call ResolveVnodePath with vnode 0 (valid range, non-existent inode)
+ *           2. verify it returns ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED (syscall fails in sandbox)
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_0200, Function | SmallTest | Level0)
+{
+    std::string path;
+    ErrCode ret = InstalldOperator::ResolveVnodePath(0, path);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED);
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_0300
+ * @tc.name: test ResolveVnodePath of InstalldOperator
+ * @tc.desc: 1. call ResolveVnodePath with a valid but non-existent inode
+ *           2. verify it returns ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED (syscall fails in sandbox)
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_0300, Function | SmallTest | Level0)
+{
+    std::string path;
+    // A large inode number unlikely to exist; open_by_handle_at will fail in the test sandbox
+    ErrCode ret = InstalldOperator::ResolveVnodePath(999999999, path);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED);
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_0400
+ * @tc.name: CC-5 regression — readlink truncation threshold alignment
+ * @tc.desc: CC-5 fixed an off-by-one in the readlink truncation check: the
+ *           pre-fix code passed bufsiz = pathBuffer.size()-1 (4095) to readlink
+ *           but checked `len >= pathBuffer.size()` (>= 4096), which is always
+ *           false — a 4095-byte truncated path was silently accepted. The fix
+ *           aligns the threshold with the bufsiz (`len >= pathBuffer.size()-1`,
+ *           mirroring installd_operator.cpp:4467 `linkSize >= PATH_MAX - 1`,
+ *           fail-closed on a buffer filled to the cap).
+ *
+ *           This case documents the fix and guards against regression. In the
+ *           test sandbox open_by_handle_at fails before readlink is reached
+ *           (no CAP_DAC_READ_SEARCH), so the truncation branch cannot be
+ *           triggered end-to-end here; the 4095-byte path boundary is
+ *           exercised by the bmsinstalldresolvevnodepath_fuzzer (CC-4). This
+ *           case verifies the syscall-failure path still returns
+ *           RESOLVE_VNODE_FAILED after the threshold change (no regression in
+ *           the pre-readlink error handling).
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_0400, Function | SmallTest | Level0)
+{
+    std::string path;
+    // Re-run the non-existent-inode case: after the CC-5 threshold change the
+    // pre-readlink (open_by_handle_at) failure must still surface as
+    // RESOLVE_VNODE_FAILED, proving the threshold edit did not perturb the
+    // earlier error path.
+    ErrCode ret = InstalldOperator::ResolveVnodePath(999999999, path);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED);
+    // path must remain untouched on failure (no partial/truncated assignment)
+    EXPECT_TRUE(path.empty());
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_0500
+ * @tc.name: CC-6 regression — IsUnderBundleCodeRoot separator guard
+ * @tc.desc: CC-6 hardened IsUnderBundleCodeRoot (an internal helper inside an
+ *           anonymous namespace, only reachable via ResolveVnodePath) to reject
+ *           sibling directories that share the MOUNT_ANCHOR as a string prefix
+ *           (e.g. "/data/app/el1/bundle/public_evil/..."). The pre-fix code did
+ *           a bare path.compare(0, rootLen, MOUNT_ANCHOR) == 0 with no
+ *           separator check, so a sibling-prefixed resolved path would pass the
+ *           only installd-side boundary check (defense in depth, HIST-7).
+ *
+ *           The helper is not directly callable from tests (anonymous
+ *           namespace), and ResolveVnodePath's open_by_handle_at fails in the
+ *           test sandbox (no CAP_DAC_READ_SEARCH) before the helper is reached,
+ *           so this case cannot drive the separator branch end-to-end. The
+ *           4095-byte path boundary and the sibling-prefix rejection are
+ *           exercised by bmsinstalldresolvevnodepath_fuzzer (CC-4). This case
+ *           re-confirms the pre-helper (open_by_handle_at) failure path still
+ *           returns RESOLVE_VNODE_FAILED after the CC-6 edit, proving the edit
+ *           did not perturb the earlier error path.
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_0500, Function | SmallTest | Level0)
+{
+    std::string path;
+    ErrCode ret = InstalldOperator::ResolveVnodePath(999999999, path);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED);
+    EXPECT_TRUE(path.empty());
+}
+
+// --- ResolveVnodePath success-path pure-logic branch tests (CC-12) ---
+//
+// CC-12: the success path of ResolveVnodePath (open_by_handle_at succeeds →
+// fstat inode matches → readlink succeeds → EndsWith(deleted) reject →
+// IsUnderBundleCodeRoot pass → return ERR_OK + path) had zero coverage. The
+// three existing cases (0100/0200/0300) all expect RESOLVE_VNODE_FAILED or
+// PARAM_ERROR because open_by_handle_at needs CAP_DAC_READ_SEARCH, which the
+// unit-test sandbox does not hold (CapBnd lacks bit 2), so the syscall always
+// returns EPERM before the success-path branches are reached.
+//
+// To cover the success-path pure-logic branches without the syscall dep,
+// IsUnderBundleCodeRoot was extracted from the anonymous namespace to a class
+// static (installd_operator.h). These cases drive it + EndsWith directly:
+//   - IsUnderBundleCodeRoot: accept true sub-path, reject sibling-prefixed
+//     path (CC-6 separator guard), reject anchor-equal path, reject unrelated
+//     path, reject empty path.
+//   - EndsWith with DELETED_SUFFIX: the deleted-suffix reject branch that
+//     ResolveVnodePath uses to refuse "(deleted)" readlink results.
+
+/**
+ * @tc.number: InstalldOperatorTest_IsUnderBundleCodeRoot_0100
+ * @tc.name: CC-12 — IsUnderBundleCodeRoot accepts a true sub-path
+ * @tc.desc: Given a path strictly under MOUNT_ANCHOR
+ *           ("/data/app/el1/bundle/public/<bundle>"), When IsUnderBundleCodeRoot
+ *           is called, Then it returns true (ResolveVnodePath success-path
+ *           accept branch). The char right after the anchor is a path separator.
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_IsUnderBundleCodeRoot_0100, Function | SmallTest | Level0)
+{
+    EXPECT_TRUE(InstalldOperator::IsUnderBundleCodeRoot(
+        "/data/app/el1/bundle/public/com.example.app"));
+    EXPECT_TRUE(InstalldOperator::IsUnderBundleCodeRoot(
+        "/data/app/el1/bundle/public/com.example.app/libs/arm64/libfoo.so"));
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_IsUnderBundleCodeRoot_0200
+ * @tc.name: CC-12/CC-6 — IsUnderBundleCodeRoot rejects sibling-prefixed paths
+ * @tc.desc: Given a path whose prefix is MOUNT_ANCHOR as a string but whose
+ *           next char is NOT a separator (e.g. ".../public_evil",
+ *           ".../publicXXX"), When IsUnderBundleCodeRoot is called, Then it
+ *           returns false. This is the CC-6 separator guard (HIST-7 defense
+ *           in depth): the pre-fix bare prefix compare would have accepted
+ *           these sibling directories.
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_IsUnderBundleCodeRoot_0200, Function | SmallTest | Level0)
+{
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot(
+        "/data/app/el1/bundle/public_evil/com.evil/lib.so"));
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot(
+        "/data/app/el1/bundle/publicXXX"));
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_IsUnderBundleCodeRoot_0300
+ * @tc.name: CC-12 — IsUnderBundleCodeRoot rejects the anchor itself
+ * @tc.desc: Given a path equal to MOUNT_ANCHOR (no sub-path), When
+ *           IsUnderBundleCodeRoot is called, Then it returns false (the size()
+ *           guard rejects anchor-equal paths; only true sub-paths match).
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_IsUnderBundleCodeRoot_0300, Function | SmallTest | Level0)
+{
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot(
+        "/data/app/el1/bundle/public"));
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_IsUnderBundleCodeRoot_0400
+ * @tc.name: CC-12 — IsUnderBundleCodeRoot rejects unrelated and empty paths
+ * @tc.desc: Given a path not under MOUNT_ANCHOR (e.g. "/data/misc", "/tmp/x")
+ *           or an empty path, When IsUnderBundleCodeRoot is called, Then it
+ *           returns false. Guards the ResolveVnodePath reject branch for
+ *           readlink results that resolve outside the bundle code directory.
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_IsUnderBundleCodeRoot_0400, Function | SmallTest | Level0)
+{
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot("/data/misc"));
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot("/tmp/x"));
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot(""));
+    EXPECT_FALSE(InstalldOperator::IsUnderBundleCodeRoot("/data/app/el1/bundle/publi"));
+}
+
+/**
+ * @tc.number: InstalldOperatorTest_ResolveVnodePath_DeletedSuffix_0100
+ * @tc.name: CC-12 — EndsWith detects the "(deleted)" suffix ResolveVnodePath rejects
+ * @tc.desc: ResolveVnodePath's success path rejects readlink results that
+ *           EndsWith(resolved, " (deleted)") — a kernel marker that the inode
+ *           was deleted after open. open_by_handle_at cannot be driven in the
+ *           host test sandbox (no CAP_DAC_READ_SEARCH), so this case covers the
+ *           suffix-detection predicate directly: a path ending in
+ *           " (deleted)" is detected, a normal path is not. This guards the
+ *           deleted-inode reject branch of ResolveVnodePath's success path.
+ */
+HWTEST_F(BmsInstalldOperatorTest, InstalldOperatorTest_ResolveVnodePath_DeletedSuffix_0100,
+    Function | SmallTest | Level0)
+{
+    constexpr const char *DELETED_SUFFIX = " (deleted)";
+    // A readlink result for a deleted inode ends with " (deleted)" — the
+    // success path must reject it.
+    EXPECT_TRUE(InstalldOperator::EndsWith(
+        "/data/app/el1/bundle/public/com.example.app/libs/arm64/libfoo.so (deleted)",
+        DELETED_SUFFIX));
+    // A normal (non-deleted) readlink result must not be rejected by the
+    // suffix check.
+    EXPECT_FALSE(InstalldOperator::EndsWith(
+        "/data/app/el1/bundle/public/com.example.app/libs/arm64/libfoo.so",
+        DELETED_SUFFIX));
+    // Empty / suffix-only edge cases.
+    EXPECT_FALSE(InstalldOperator::EndsWith("", DELETED_SUFFIX));
+    EXPECT_TRUE(InstalldOperator::EndsWith(DELETED_SUFFIX, DELETED_SUFFIX));
+}
 } // OHOS

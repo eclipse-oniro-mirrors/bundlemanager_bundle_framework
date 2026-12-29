@@ -559,9 +559,19 @@ ohos_shared_library("libbms") {
   }
 
   if (hisysevent_enable) {
-    sources += [ "src/inner_event_report.cpp" ]
-    external_deps += [ "hisysevent:libhisysevent" ]
-    defines += [ "HISYSEVENT_ENABLE" ]
+    sources += [
+      "src/inner_event_report.cpp",
+      "src/fs_verity_event_listener.cpp",
+      "src/execute_recover_mgr.cpp",
+    ]
+    external_deps += [
+      "hisysevent:libhisysevent",
+      "hisysevent:libhisyseventmanager",
+    ]
+    defines += [
+      "HISYSEVENT_ENABLE",
+      "BMS_FS_VERITY_ENABLE",
+    ]
   }
 
   if (defined(global_parts_info) &&

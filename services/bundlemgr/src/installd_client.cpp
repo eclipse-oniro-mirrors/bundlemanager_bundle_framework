@@ -1416,5 +1416,14 @@ ErrCode InstalldClient::BatchCreateReconcileCache(const std::vector<ReconcileCac
     // per-record fan-out lives installd-side.
     return CallService(&IInstalld::BatchCreateReconcileCache, params, std::ref(failedCount));
 }
+
+ErrCode InstalldClient::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    if (vnode == 0) {
+        APP_LOGE("vnode is 0");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return CallService(&IInstalld::ResolveVnodePath, vnode, path);
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

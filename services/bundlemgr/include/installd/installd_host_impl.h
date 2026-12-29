@@ -633,6 +633,8 @@ public:
     virtual ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
         int32_t &failedCount) override;
 
+    virtual ErrCode ResolveVnodePath(uint64_t vnode, std::string &path) override;
+
 private:
     ErrCode MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
         BundleDirScene scene);

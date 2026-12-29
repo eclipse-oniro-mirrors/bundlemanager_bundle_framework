@@ -132,6 +132,7 @@ group("unittest") {
       "unittest/bms_dynamic_skills_test:unittest",
       "unittest/bms_enterprise_cert_backup_test:unittest",
       "unittest/bms_event_handler_test:unittest",
+      "unittest/bms_fs_verity_event_listener_test:unittest",
       "unittest/bms_extend_resource_manager_test:unittest",
       "unittest/bms_hap_module_info_test:unittest",
       "unittest/bms_host_impl_permission_test:unittest",

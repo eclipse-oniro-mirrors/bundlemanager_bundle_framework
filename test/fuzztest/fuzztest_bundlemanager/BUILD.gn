@@ -122,6 +122,7 @@ group("bundlemanagerfuzztest") {
     "bmsidleconditionmgr_fuzzer:BMSIdleConditionMgrFuzzTest",
     "bmsidlemanagerrdb_fuzzer:BMSIdleManagerRdbFuzzTest",
     "bmsinstalldlinkdedupedso_fuzzer:BMSInstalldLinkDedupedSoFuzzTest",
+    "bmsinstalldresolvevnodepath_fuzzer:BMSInstalldResolveVnodePathFuzzTest",
     "bmsinstalldloadcallback_fuzzer:BMSInstalldLoadCallbackFuzzTest",
     "bmsinstalldpermissionmgr_fuzzer:BMSInstalldPermissionMgrFuzzTest",
     "bmsinstalldservice_fuzzer:BMSInstalldServiceFuzzTest",

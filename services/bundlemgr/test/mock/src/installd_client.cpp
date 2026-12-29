@@ -38,6 +38,11 @@ int32_t g_migrateBundleDirsOwnerRet = 0;
 static int32_t g_linkDedupedSoCallCount = 0;
 static int32_t g_linkDedupedSoIpcRet = ERR_OK;
 static uint32_t g_linkDedupedSoResultCode = 0;
+// ResolveVnodePath knobs: call count, captured vnode, IPC ret, injected path.
+static int32_t g_resolveVnodePathCallCount = 0;
+static int32_t g_resolveVnodePathIpcRet = ERR_OK;
+static std::string g_resolveVnodePathResult;
+static uint64_t g_lastResolveVnodePathVnode = 0;
 // MoveSoToRealPath knobs: call count plus an injected IPC ret, so the caller tests can reach the failure
 // branch of the foundation callers without a failing installd service. Internal linkage for the same
 // reason as the LinkDedupedSo knobs; tests arm them via the *ForTest accessors below, never extern.
@@ -273,6 +278,34 @@ void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet)
 void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode)
 {
     g_linkDedupedSoResultCode = resultCode;
+}
+
+void ResetResolveVnodePathStateForTest()
+{
+    g_resolveVnodePathCallCount = 0;
+    g_resolveVnodePathIpcRet = ERR_OK;
+    g_resolveVnodePathResult.clear();
+    g_lastResolveVnodePathVnode = 0;
+}
+
+int32_t GetResolveVnodePathCallCountForTest()
+{
+    return g_resolveVnodePathCallCount;
+}
+
+bool GetLastResolveVnodePathVnodeForTest(uint64_t &vnode)
+{
+    if (g_resolveVnodePathCallCount == 0) {
+        return false;
+    }
+    vnode = g_lastResolveVnodePathVnode;
+    return true;
+}
+
+void SetResolveVnodePathIpcRetForTest(int32_t ipcRet, const std::string &pathResult)
+{
+    g_resolveVnodePathIpcRet = ipcRet;
+    g_resolveVnodePathResult = pathResult;
 }
 
 void ResetMoveSoToRealPathStateForTest()
@@ -1747,6 +1780,17 @@ ErrCode InstalldClient::LinkDedupedSo(const std::string &bundleName, const std::
     g_lastLinkDedupedSoSha256 = sha256;
     resultCode = g_linkDedupedSoResultCode;
     return g_linkDedupedSoIpcRet;
+}
+
+ErrCode InstalldClient::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    if (vnode == 0) {
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    g_resolveVnodePathCallCount++;
+    g_lastResolveVnodePathVnode = vnode;
+    path = g_resolveVnodePathResult;
+    return g_resolveVnodePathIpcRet;
 }
 
 void InstalldClient::OnLoadSystemAbilityFail() {}

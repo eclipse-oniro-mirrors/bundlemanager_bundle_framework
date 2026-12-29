@@ -551,6 +551,9 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::LINK_DEDUPED_SO):
             result = HandleLinkDedupedSo(data, reply);
             break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::RESOLVE_VNODE_PATH):
+            result = HandleResolveVnodePath(data, reply);
+            break;
         default :
             LOG_W(BMS_TAG_INSTALLD, "installd host receives unknown code, code = %{public}u", code);
             int ret = IPCObjectStub::OnRemoteRequest(code, data, reply, option);
@@ -2572,6 +2575,19 @@ bool InstalldHost::HandleLinkDedupedSo(MessageParcel &data, MessageParcel &reply
     ErrCode result = LinkDedupedSo(bundleName, libraryPath, sha256, resultCode);
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     WRITE_PARCEL_AND_RETURN_FALSE_IF_FAIL(Uint32, reply, resultCode);
+    return true;
+}
+
+bool InstalldHost::HandleResolveVnodePath(MessageParcel &data, MessageParcel &reply)
+{
+    uint64_t vnode = data.ReadUint64();
+    std::string path;
+    ErrCode result = ResolveVnodePath(vnode, path);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    if (!reply.WriteString16(Str8ToStr16(path))) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] fail to write resolved path to reply");
+        return false;
+    }
     return true;
 }
 }  // namespace AppExecFwk

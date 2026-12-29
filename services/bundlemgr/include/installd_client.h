@@ -757,6 +757,14 @@ public:
     ErrCode BatchCreateReconcileCache(const std::vector<ReconcileCacheParam> &params,
         int32_t &failedCount);
 
+    /**
+     * @brief Resolve the absolute file path from a vnode (inode number).
+     * @param vnode Indicates the vnode (inode number) to resolve.
+     * @param path Output parameter for the resolved absolute file path.
+     * @return Returns ERR_OK if resolved successfully; returns error code otherwise.
+     */
+    ErrCode ResolveVnodePath(uint64_t vnode, std::string &path);
+
 private:
     sptr<IInstalld> GetInstalldProxy();
     bool LoadInstalldService();
