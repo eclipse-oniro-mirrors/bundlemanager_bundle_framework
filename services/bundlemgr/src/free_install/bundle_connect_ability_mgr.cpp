@@ -138,8 +138,7 @@ void BundleConnectAbilityMgr::ProcessPreloadRequestToServiceCenter(int32_t flag,
     loadServiceThread.detach();
     Want serviceCenterWant;
     serviceCenterWant.SetElementName(bundleName, abilityName);
-    int32_t userId = targetAbilityInfo.targetInfo.callingUid / Constants::BASE_USER_RANGE;
-    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr, userId);
+    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr);
     if (!isConnectSuccess) {
         LOG_E(BMS_TAG_DEFAULT, "Fail to connect ServiceCenter");
         return;
@@ -488,7 +487,8 @@ void BundleConnectAbilityMgr::WaitFromConnected(std::unique_lock<std::mutex> &lo
 
 bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemoteObject> &callerToken, int32_t userId)
 {
-    LOG_I(BMS_TAG_DEFAULT, "ConnectAbility start target bundle = %{public}s", want.GetBundle().c_str());
+    LOG_I(BMS_TAG_DEFAULT, "ConnectAbility start target bundle = %{public}s, -u %{public}d",
+        want.GetBundle().c_str(), userId);
     std::unique_lock<std::mutex> lock(mutex_);
     ++disconnectGeneration_;
     serialQueue_->CancelDelayTask(DISCONNECT_DELAY_TASK);
