@@ -129,6 +129,7 @@ ErrCode DefaultAppHost::HandleSetDefaultApplication(Parcel& data, Parcel& reply)
         LOG_E(BMS_TAG_DEFAULT, "ReadParcelable<Want> failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     ErrCode ret = SetDefaultApplication(userId, type, *want);
     if (!reply.WriteInt32(ret)) {
         LOG_E(BMS_TAG_DEFAULT, "write ret failed");

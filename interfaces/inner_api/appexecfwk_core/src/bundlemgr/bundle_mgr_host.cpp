@@ -2988,6 +2988,7 @@ ErrCode BundleMgrHost::HandleQueryExtAbilityInfosWithoutType(MessageParcel &data
         APP_LOGE("ReadParcelable<want> failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
 
     int32_t flag = data.ReadInt32();
     int32_t userId = data.ReadInt32();
@@ -3036,6 +3037,7 @@ ErrCode BundleMgrHost::HandleQueryExtAbilityInfos(MessageParcel &data, MessagePa
         APP_LOGE("ReadParcelable<want> failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
+    want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
 
     ExtensionAbilityType type = static_cast<ExtensionAbilityType>(data.ReadInt32());
     int32_t flag = data.ReadInt32();

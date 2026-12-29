@@ -491,6 +491,9 @@ ErrCode AppControlHost::HandleSetDisposedRule(MessageParcel& data, MessageParcel
         LOG_E(BMS_TAG_DEFAULT, "ReadParcelable<disposedRule> failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
     }
+    if (disposedRule->want != nullptr) {
+        disposedRule->want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
+    }
     ErrCode ret = SetDisposedRule(appId, *disposedRule, userId);
     if (!reply.WriteInt32(ret)) {
         LOG_E(BMS_TAG_DEFAULT, "write ret failed");
@@ -728,6 +731,9 @@ ErrCode AppControlHost::HandleSetRecoverDisposedRule(MessageParcel& data, Messag
     if (recoverDisposedRule == nullptr) {
         LOG_E(BMS_TAG_DEFAULT, "ReadParcelable<RecoverDisposedRule> failed");
         return ERR_APPEXECFWK_PARCEL_ERROR;
+    }
+    if (recoverDisposedRule->want != nullptr) {
+        recoverDisposedRule->want->AdoptAllLegacyFd(AAFwk::FdTraversalMode::RECURSIVE);
     }
     int32_t userId = data.ReadInt32();
     ErrCode ret = SetRecoverDisposedRule(*recoverDisposedRule, userId);
