@@ -1159,9 +1159,11 @@ bool BundleMgrHostImpl::QueryAbilityInfo(const Want &want, int32_t flags, int32_
         return false;
     }
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         LOG_E(BMS_TAG_QUERY, "connectAbilityMgr is nullptr");
+        // The caller collects the result through callBack, so a request rejected here must still notify it.
+        CallAbilityManager(ERR_APPEXECFWK_USER_NOT_EXIST, want, userId, callBack);
         return false;
     }
     return connectAbilityMgr->QueryAbilityInfo(want, flags, userId, abilityInfo, callBack);
@@ -1235,7 +1237,7 @@ bool BundleMgrHostImpl::SilentInstall(const Want &want, int32_t userId, const sp
             packageName.c_str(), callingBundleName.c_str());
         return false;
     }
-    auto connectMgr = GetConnectAbilityMgrFromService();
+    auto connectMgr = GetConnectAbilityMgrFromService(userId);
     if (connectMgr == nullptr) {
         APP_LOGE("connectMgr is nullptr");
         return false;
@@ -1255,7 +1257,7 @@ void BundleMgrHostImpl::UpgradeAtomicService(const Want &want, int32_t userId)
             IPCSkeleton::GetCallingUid(), IPCSkeleton::GetCallingPid());
         return;
     }
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         APP_LOGE("connectAbilityMgr is nullptr");
         return;
@@ -1297,7 +1299,8 @@ bool BundleMgrHostImpl::ProcessPreload(const Want &want)
         return false;
     }
     APP_LOGD("begin to process preload");
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
+    int32_t userId = want.GetIntParam("uid", 0) / Constants::BASE_USER_RANGE;
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
     if (connectAbilityMgr == nullptr) {
         APP_LOGE("connectAbilityMgr is nullptr");
         return false;
@@ -4767,10 +4770,28 @@ int32_t BundleMgrHostImpl::GetDualModePolicyForEvent(const std::string &bundleNa
 }
 
 #ifdef BUNDLE_FRAMEWORK_FREE_INSTALL
-const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrHostImpl::GetConnectAbilityMgrFromService()
+const std::shared_ptr<BundleConnectAbilityMgr> BundleMgrHostImpl::GetConnectAbilityMgrFromService(int32_t userId)
 {
-    int32_t currentUserId = AccountHelper::GetUserIdByCallerType();
-    return DelayedSingleton<BundleMgrService>::GetInstance()->GetConnectAbility(currentUserId);
+    // The manager cached under Constants::UNSPECIFIED_USERID serves distributed queries only, so sentinel user IDs
+    // from request callers are resolved here instead of being used as cache keys.
+    int32_t keyUserId = userId;
+    if (keyUserId == Constants::UNSPECIFIED_USERID || keyUserId == Constants::INVALID_USERID) {
+        keyUserId = AccountHelper::GetUserIdByCallerType();
+    }
+    // Every cache key owns a connection manager, so a user ID taken from a request must belong to an existing user.
+    // A caller user that cannot be resolved keeps Constants::INVALID_USERID as its only cache key.
+    if (keyUserId != Constants::INVALID_USERID) {
+        auto dataMgr = GetDataMgrFromService();
+        if (dataMgr == nullptr) {
+            APP_LOGE("DataMgr is nullptr");
+            return nullptr;
+        }
+        if (!dataMgr->HasUserId(keyUserId)) {
+            APP_LOGW("userId %{private}d does not exist", keyUserId);
+            return nullptr;
+        }
+    }
+    return DelayedSingleton<BundleMgrService>::GetInstance()->GetConnectAbility(keyUserId);
 }
 #endif
 

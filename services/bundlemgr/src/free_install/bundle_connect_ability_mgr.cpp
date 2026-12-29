@@ -138,7 +138,8 @@ void BundleConnectAbilityMgr::ProcessPreloadRequestToServiceCenter(int32_t flag,
     loadServiceThread.detach();
     Want serviceCenterWant;
     serviceCenterWant.SetElementName(bundleName, abilityName);
-    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr);
+    int32_t userId = targetAbilityInfo.targetInfo.callingUid / Constants::BASE_USER_RANGE;
+    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr, userId);
     if (!isConnectSuccess) {
         LOG_E(BMS_TAG_DEFAULT, "Fail to connect ServiceCenter");
         return;
@@ -406,7 +407,7 @@ bool BundleConnectAbilityMgr::SendRequestToServiceCenter(int32_t flag, const Tar
     };
     std::thread loadServiceThread(task);
     loadServiceThread.detach();
-    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr);
+    bool isConnectSuccess = ConnectAbility(serviceCenterWant, nullptr, userId);
     if (!isConnectSuccess) {
         if (freeInstallParams.serviceCenterFunction == ServiceCenterFunction::CONNECT_UPGRADE_INSTALL) {
             LOG_E(BMS_TAG_DEFAULT, "Fail to connect ServiceCenter, but freeinstall upgrade return ok");
@@ -485,7 +486,7 @@ void BundleConnectAbilityMgr::WaitFromConnected(std::unique_lock<std::mutex> &lo
     LOG_I(BMS_TAG_DEFAULT, "ConnectAbility await end CONNECTED");
 }
 
-bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemoteObject> &callerToken)
+bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemoteObject> &callerToken, int32_t userId)
 {
     LOG_I(BMS_TAG_DEFAULT, "ConnectAbility start target bundle = %{public}s", want.GetBundle().c_str());
     std::unique_lock<std::mutex> lock(mutex_);
@@ -504,7 +505,8 @@ bool BundleConnectAbilityMgr::ConnectAbility(const Want &want, const sptr<IRemot
             return false;
         }
         LOG_I(BMS_TAG_DEFAULT, "ConnectAbility start");
-        int result = AbilityManagerClient::GetInstance()->ConnectAbility(want, serviceCenterConnection_, callerToken);
+        int result = AbilityManagerClient::GetInstance()->ConnectAbility(
+            want, serviceCenterConnection_, callerToken, userId);
         if (result == ERR_OK) {
             if (connectState_ != ServiceCenterConnectState::CONNECTED) {
                 WaitFromConnected(lock);

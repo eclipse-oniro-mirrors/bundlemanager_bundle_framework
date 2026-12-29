@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2021-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -47,6 +47,17 @@ public:
     {
         return 0;
     }
+    virtual int StartAbilityWithSpecifyTokenId(const Want &want, const sptr<IRemoteObject> &callerToken,
+        uint32_t specifyTokenId, int32_t userId = DEFAULT_INVAL_VALUE,
+        int requestCode = DEFAULT_INVAL_VALUE) override
+    {
+        return 0;
+    }
+    virtual int32_t StartAbilityByInsightIntent(const Want &want, const sptr<IRemoteObject> &callerToken,
+        uint64_t intentId, int32_t userId = DEFAULT_INVAL_VALUE) override
+    {
+        return 0;
+    }
     virtual int StartAbility(const Want &want, const AbilityStartSetting &abilityStartSetting,
         const sptr<IRemoteObject> &callerToken, int32_t userId, int requestCode) override
     {
@@ -61,12 +72,13 @@ public:
     {
         return 0;
     }
-    virtual int StartAbilityByCall(
-        const Want &want, const sptr<IAbilityConnection> &connect, const sptr<IRemoteObject> &callerToken) override
+    virtual int StartAbilityByCall(const Want &want, const sptr<IAbilityConnection> &connect,
+        const sptr<IRemoteObject> &callerToken, int32_t accountId = DEFAULT_INVAL_VALUE, bool isSilent = false,
+        bool promotePriority = false, bool isVisible = false, uint64_t specifiedFullTokenId = 0) override
     {
         return 0;
     }
-    virtual int ReleaseAbility(
+    virtual int ReleaseCall(
         const sptr<IAbilityConnection> &connect, const AppExecFwk::ElementName &element) override
     {
         return 0;
@@ -153,7 +165,8 @@ public:
         return 0;
     }
 
-    virtual int KillProcess(const std::string &bundleName, const bool clearPageStack = true) override
+    virtual int KillProcess(const std::string &bundleName, bool clearPageStack = false, int32_t appIndex = 0,
+        const std::string &reason = "Abilityms::KillProcess") override
     {
         return 0;
     }
@@ -171,13 +184,17 @@ public:
         return 0;
     }
 
+    virtual void GetAbilityTokenByCalleeObj(const sptr<IRemoteObject> &callStub,
+        sptr<IRemoteObject> &token) override
+    {}
+
     virtual sptr<IWantSender> GetWantSender(
         const WantSenderInfo &wantSenderInfo, const sptr<IRemoteObject> &callerToken, int32_t uid) override
     {
         return nullptr;
     }
 
-    virtual int SendWantSender(const sptr<IWantSender> &target, const SenderInfo &senderInfo) override
+    virtual int SendWantSender(sptr<IWantSender> target, SenderInfo &senderInfo) override
     {
         return 0;
     }
@@ -221,7 +238,7 @@ public:
         return 0;
     }
 
-    void GetSystemMemoryAttr(AppExecFwk::SystemMemoryAttr &memoryInfo) override
+    void GetSystemMemoryAttr(AppExecFwk::SystemMemoryAttr &memoryInfo)
     {}
 
     int GetWantSenderInfo(const sptr<IWantSender> &target, std::shared_ptr<WantSenderInfo> &info) override
@@ -249,7 +266,8 @@ public:
     {
         return 0;
     }
-    int ContinueAbility(const std::string &deviceId, int32_t missionId, uint32_t versionCode) override
+    int ContinueAbility(const std::string &deviceId, int32_t missionId, uint32_t versionCode,
+        int32_t userId = -1) override
     {
         return 0;
     }
@@ -298,8 +316,14 @@ public:
         return 0;
     }
 
+    virtual int32_t IsValidMissionIds(const std::vector<int32_t> &missionIds,
+        std::vector<MissionValidResult> &results) override
+    {
+        return 0;
+    }
+
     virtual int GetMissionSnapshot(const std::string& deviceId, int32_t missionId,
-        MissionSnapshot& snapshot) override
+        MissionSnapshot& snapshot, bool isLowResolution) override
     {
         return 0;
     }
@@ -334,7 +358,8 @@ public:
         return 0;
     }
 
-    virtual int StartUser(int userId, sptr<IUserCallback> callback, bool isAppRecovery) override
+    virtual int StartUser(int userId, uint64_t displayId, sptr<IUserCallback> callback,
+        bool isAppRecovery = false) override
     {
         return 0;
     }
@@ -374,7 +399,7 @@ public:
         return 0;
     }
 
-    virtual int SendANRProcessID(int pid) override
+    virtual int SendANRProcessID(int pid)
     {
         return 0;
     }
@@ -390,7 +415,8 @@ public:
         return 0;
     }
 
-    virtual int GetTopAbility(sptr<IRemoteObject> &token) override
+    using AAFwk::IAbilityManager::GetTopAbility;
+    virtual int GetTopAbility(sptr<IRemoteObject> &token, int32_t userId = INVALID_USER_ID) override
     {
         return 0;
     }
@@ -415,7 +441,45 @@ public:
         return 0;
     }
 
-    int32_t SetApplicationAutoStartupByEDM(const AutoStartupInfo &info, bool flag) override
+    virtual int32_t ReportDrawnCompleted(const sptr<IRemoteObject> &callerToken) override
+    {
+        return 0;
+    }
+
+    virtual int32_t RegisterAppDebugListener(sptr<AppExecFwk::IAppDebugListener> listener) override
+    {
+        return 0;
+    }
+
+    virtual int32_t UnregisterAppDebugListener(sptr<AppExecFwk::IAppDebugListener> listener) override
+    {
+        return 0;
+    }
+
+    virtual int32_t AttachAppDebug(const std::string &bundleName, bool isDebugFromLocal) override
+    {
+        return 0;
+    }
+
+    virtual int32_t DetachAppDebug(const std::string &bundleName, bool isDebugFromLocal) override
+    {
+        return 0;
+    }
+
+    virtual int32_t ExecuteIntent(uint64_t key, const sptr<IRemoteObject> &callerToken,
+        const InsightIntentExecuteParam &param) override
+    {
+        return 0;
+    }
+
+    virtual int32_t ExecuteInsightIntentDone(const sptr<IRemoteObject> &token, uint64_t intentId,
+        const InsightIntentExecuteResult &result) override
+    {
+        return 0;
+    }
+
+    int32_t SetApplicationAutoStartupByEDM(const AutoStartupInfo &info, bool flag,
+        bool isHiddenStart = false) override
     {
         return 0;
     }
@@ -425,8 +489,14 @@ public:
         return 0;
     }
 
+    virtual int32_t GetForegroundUIAbilities(std::vector<AppExecFwk::AbilityStateData> &list) override
+    {
+        return 0;
+    }
+
 #ifdef SUPPORT_GRAPHICS
-    virtual int RegisterWindowManagerServiceHandler(const sptr<IWindowManagerServiceHandler>& handler) override
+    virtual int RegisterWindowManagerServiceHandler(const sptr<IWindowManagerServiceHandler>& handler,
+        bool animationEnabled = true) override
     {
         return 0;
     }
