@@ -117,6 +117,10 @@ bool GetLastLinkDedupedSoParamForTest(std::string &bundleName, std::string &libr
     std::string &sha256);
 void SetLinkDedupedSoIpcRetForTest(int32_t ipcRet);
 void SetLinkDedupedSoResultCodeForTest(uint32_t resultCode);
+// mock installd client MoveSoToRealPath knobs (test/mock/src/installd_client.cpp)
+void ResetMoveSoToRealPathStateForTest();
+int32_t GetMoveSoToRealPathCallCountForTest();
+void SetMoveSoToRealPathIpcRetForTest(int32_t ipcRet);
 // Normal-flow shared-HSP save chain stub (test/mock/src/installd_client.cpp):
 // >= 0 short-circuits MoveSharedHspToCodeDir and VerifyCodeSignatureForHap
 // (the real whole-file code signature can never pass an unsigned fixture);
@@ -853,6 +857,7 @@ void BmsBundleInstallerTest::SetUp()
     // dedup so case may have left behind.
     ResetLinkDedupedSoStateForTest();
     ResetSceneMoveStateForTest();
+    ResetMoveSoToRealPathStateForTest();
     if (!installdService_->IsServiceReady()) {
         installdService_->Start();
     }
@@ -930,10 +935,19 @@ void BmsBundleInstallerTest::TearDown()
     OHOS::ForceRemoveDirectory(BUNDLE_DATA_DIR);
     OHOS::ForceRemoveDirectory(BUNDLE_CODE_DIR);
     OHOS::ForceRemoveDirectory(BUNDLE_LIBRARY_PATH_DIR);
+    // The +new- directory of the test bundle is not covered by BUNDLE_CODE_DIR.
+    OHOS::ForceRemoveDirectory(std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::BUNDLE_NEW_CODE_DIR + TEST_BUNDLE_NAME);
+    // The code directory of the test bundle is not covered by BUNDLE_CODE_DIR either. Tests that rely on
+    // an absent so directory would otherwise be affected by a leftover of an aborted test.
+    OHOS::ForceRemoveDirectory(std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        TEST_BUNDLE_NAME);
     // Never leak the LinkDedupedSo mock knobs into the next test.
     ResetLinkDedupedSoStateForTest();
     // Never leak the scene specific move knobs (an armed stub would bypass the installd chain).
     ResetSceneMoveStateForTest();
+    // Never leak the so move failure injection (an armed knob would fail every later so move).
+    ResetMoveSoToRealPathStateForTest();
     // Never leak the force-scan gate switch: an aborted case would otherwise
     // loosen the read/write gates of every later case.
     OHOS::system::SetParameter(ServiceConstants::BMS_TEST_SHARED_UID_PARAM, "false");
@@ -21070,6 +21084,354 @@ HWTEST_F(BmsBundleInstallerTest, MoveFiles_0100, Function | SmallTest | Level1)
              ServiceConstants::PATH_SEPARATOR + TEST_STRING;
     ret = hostImpl.MoveFiles(srcDir, desDir, TEST_BUNDLE_NAME, BundleDirScene::MOVE_SO_TO_REAL_PATH);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+}
+
+namespace {
+constexpr uint32_t MOVE_SO_VERSION_CODE = 1;
+constexpr const char* MOVE_SO_MODULE_NAME = "entry";
+constexpr const char* MOVE_SO_NATIVE_LIBRARY_PATH = "libs/arm64";
+constexpr const char* MOVE_SO_FILE_NAME = "libentry.so";
+constexpr const char* MOVE_SO_VERSION_DIR_PREFIX = "v";
+constexpr const char* MOVE_SO_INVALID_MODULE_NAME = "../entry";
+constexpr const char* MOVE_SO_INVALID_NATIVE_LIBRARY_PATH = "libs/../arm64";
+
+std::string GetMoveSoBundleCodeDir()
+{
+    return std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
+        ServiceConstants::PATH_SEPARATOR;
+}
+
+void CreateMoveSoTempDir(const std::string &tempSoDir)
+{
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(tempSoDir));
+    std::ofstream soFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME);
+    soFile << "so";
+    soFile.close();
+}
+
+// Module info whose so files are compressed and not isolated, so that
+// BaseBundleInstaller::MoveSoFileToRealInstallationDir needs to move its so files
+std::unordered_map<std::string, InnerBundleInfo> CreateMoveSoCallerInfos()
+{
+    InnerBundleInfo info;
+    info.baseApplicationInfo_->nativeLibraryPath = MOVE_SO_NATIVE_LIBRARY_PATH;
+    AddBinModule(info, MOVE_SO_MODULE_NAME, {});
+    // AddBinModule only sets the module name; the attributes below are looked up by moduleName
+    info.innerModuleInfos_[MOVE_SO_MODULE_NAME].moduleName = MOVE_SO_MODULE_NAME;
+    std::unordered_map<std::string, InnerBundleInfo> infos;
+    infos.emplace(MOVE_SO_MODULE_NAME, info);
+    return infos;
+}
+} // namespace
+
+/**
+ * @tc.number: MoveModuleSoFilesToRealPath_0100
+ * @tc.name: test MoveModuleSoFilesToRealPath with invalid param
+ * @tc.desc: 1.invalid bundleName / moduleName / nativeLibraryPath is rejected by MoveFiles,
+ *           and the temp so dir built from an empty param does not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveModuleSoFilesToRealPath_0100, Function | SmallTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    auto ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, "",
+        MOVE_SO_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, MOVE_SO_MODULE_NAME, "");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, MOVE_SO_INVALID_MODULE_NAME,
+        MOVE_SO_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, MOVE_SO_MODULE_NAME,
+        MOVE_SO_INVALID_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = hostImpl.MoveModuleSoFilesToRealPath("", MOVE_SO_VERSION_CODE, MOVE_SO_MODULE_NAME,
+        MOVE_SO_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: MoveModuleSoFilesToRealPath_0200
+ * @tc.name: test MoveModuleSoFilesToRealPath
+ * @tc.desc: 1.move so files from {bundleName}/v{versionCode}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to {bundleName}/v{versionCode}/{nativeLibraryPath}
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveModuleSoFilesToRealPath_0200, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string versionDir = GetMoveSoBundleCodeDir() + MOVE_SO_VERSION_DIR_PREFIX +
+        std::to_string(MOVE_SO_VERSION_CODE);
+    std::string tempSoDir = versionDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_MODULE_NAME +
+        ServiceConstants::TMP_SUFFIX + ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = versionDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, MOVE_SO_MODULE_NAME,
+        MOVE_SO_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(GetMoveSoBundleCodeDir());
+}
+
+/**
+ * @tc.number: MoveModuleSoFilesToRealPath_0300
+ * @tc.name: test MoveModuleSoFilesToRealPath when temp so dir is not exist
+ * @tc.desc: 1.temp so dir is not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveModuleSoFilesToRealPath_0300, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string realSoDir = GetMoveSoBundleCodeDir() + MOVE_SO_VERSION_DIR_PREFIX +
+        std::to_string(MOVE_SO_VERSION_CODE) + ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveModuleSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_VERSION_CODE, MOVE_SO_MODULE_NAME,
+        MOVE_SO_NATIVE_LIBRARY_PATH);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    OHOS::ForceRemoveDirectory(GetMoveSoBundleCodeDir());
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_0100
+ * @tc.name: test MoveHapSoFilesToRealPath with invalid param
+ * @tc.desc: 1.invalid bundleName / moduleName / nativeLibraryPath is rejected by MoveFiles,
+ *           and the temp so dir built from an empty param does not exist
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveHapSoFilesToRealPath_0100, Function | SmallTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    auto ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, "", MOVE_SO_NATIVE_LIBRARY_PATH, false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME, "", false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_INVALID_MODULE_NAME,
+        MOVE_SO_NATIVE_LIBRARY_PATH, false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME,
+        MOVE_SO_INVALID_NATIVE_LIBRARY_PATH, false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    ret = hostImpl.MoveHapSoFilesToRealPath("", MOVE_SO_MODULE_NAME, MOVE_SO_NATIVE_LIBRARY_PATH, false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_0200
+ * @tc.name: test MoveHapSoFilesToRealPath
+ * @tc.desc: 1.move so files from {bundleName}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to {bundleName}/{nativeLibraryPath}
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveHapSoFilesToRealPath_0200, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string bundleCodeDir = GetMoveSoBundleCodeDir();
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = bundleCodeDir + MOVE_SO_NATIVE_LIBRARY_PATH;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME, MOVE_SO_NATIVE_LIBRARY_PATH,
+        false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_0300
+ * @tc.name: test MoveHapSoFilesToRealPath when bundle is updating
+ * @tc.desc: 1.move so files from +new-{bundleName}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to +new-{bundleName}/{nativeLibraryPath}
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveHapSoFilesToRealPath_0300, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string bundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::BUNDLE_NEW_CODE_DIR + TEST_BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR;
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = bundleCodeDir + MOVE_SO_NATIVE_LIBRARY_PATH;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME, MOVE_SO_NATIVE_LIBRARY_PATH,
+        true, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_0400
+ * @tc.name: test MoveHapSoFilesToRealPath when need delete old library path
+ * @tc.desc: 1.move so files to {bundleName}/libs+tmp
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveHapSoFilesToRealPath_0400, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string bundleCodeDir = GetMoveSoBundleCodeDir();
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = bundleCodeDir + ServiceConstants::LIBS_TMP_DIR;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME, MOVE_SO_NATIVE_LIBRARY_PATH,
+        false, true);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_0500
+ * @tc.name: test MoveHapSoFilesToRealPath when bundle is updating and need delete old library path
+ * @tc.desc: 1.move so files from +new-{bundleName}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to +new-{bundleName}/libs+tmp
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveHapSoFilesToRealPath_0500, Function | MediumTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    std::string bundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::BUNDLE_NEW_CODE_DIR + TEST_BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR;
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = bundleCodeDir + ServiceConstants::LIBS_TMP_DIR;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+
+    auto ret = hostImpl.MoveHapSoFilesToRealPath(TEST_BUNDLE_NAME, MOVE_SO_MODULE_NAME, MOVE_SO_NATIVE_LIBRARY_PATH,
+        true, true);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveSoFileToRealInstallationDir_0010
+ * @tc.name: test MoveSoFileToRealInstallationDir when InstalldClient returns an error
+ * @tc.desc: 1.the temp so dir of the module exists and InstalldClient::MoveHapSoFilesToRealPath fails
+ *           2.ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED is returned and the so file is not moved
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveSoFileToRealInstallationDir_0010, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.bundleName_ = TEST_BUNDLE_NAME;
+    std::string bundleCodeDir = GetMoveSoBundleCodeDir();
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    CreateMoveSoTempDir(tempSoDir);
+    auto infos = CreateMoveSoCallerInfos();
+    SetMoveSoToRealPathIpcRetForTest(ERR_APPEXECFWK_INSTALLD_SERVICE_DIED);
+
+    auto ret = installer.MoveSoFileToRealInstallationDir(infos, false, false);
+    auto callCount = GetMoveSoToRealPathCallCountForTest();
+    ResetMoveSoToRealPathStateForTest();
+    EXPECT_EQ(callCount, 1);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveSoFileToRealInstallationDir_0020
+ * @tc.name: test MoveSoFileToRealInstallationDir when the so files are moved to the real so dir
+ * @tc.desc: 1.neither flag is set, so files are moved from {bundleName}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to {bundleName}/{nativeLibraryPath} and the temp so dir is removed
+ *           2.both flags are set, the stale so files in +new-{bundleName}/libs+tmp are removed first,
+ *           then so files are moved from +new-{bundleName}/{moduleName}_tmp/{nativeLibraryPath}
+ *           to +new-{bundleName}/libs+tmp and the temp so dir is removed
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveSoFileToRealInstallationDir_0020, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.bundleName_ = TEST_BUNDLE_NAME;
+    std::string bundleCodeDir = GetMoveSoBundleCodeDir();
+    std::string newBundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
+        ServiceConstants::BUNDLE_NEW_CODE_DIR + TEST_BUNDLE_NAME + ServiceConstants::PATH_SEPARATOR;
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string realSoDir = bundleCodeDir + MOVE_SO_NATIVE_LIBRARY_PATH;
+    CreateMoveSoTempDir(tempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(realSoDir));
+    auto infos = CreateMoveSoCallerInfos();
+
+    auto ret = installer.MoveSoFileToRealInstallationDir(infos, false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(realSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistDir(tempSoDir));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
+
+    std::string newTempSoDir = newBundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string newRealSoDir = newBundleCodeDir + ServiceConstants::LIBS_TMP_DIR;
+    CreateMoveSoTempDir(newTempSoDir);
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(newRealSoDir));
+    std::string staleSoFile = newRealSoDir + ServiceConstants::PATH_SEPARATOR + "stale.so";
+    std::ofstream staleSoFileWriter(staleSoFile);
+    staleSoFileWriter << "stale";
+    staleSoFileWriter.close();
+    ASSERT_TRUE(InstalldOperator::IsExistFile(staleSoFile));
+
+    ret = installer.MoveSoFileToRealInstallationDir(infos, true, true);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_FALSE(InstalldOperator::IsExistFile(staleSoFile));
+    EXPECT_TRUE(InstalldOperator::IsExistFile(newRealSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    EXPECT_FALSE(InstalldOperator::IsExistDir(newTempSoDir));
+    OHOS::ForceRemoveDirectory(newBundleCodeDir);
+}
+
+/**
+ * @tc.number: MoveSoFileToRealInstallationDir_0030
+ * @tc.name: test MoveSoFileToRealInstallationDir when the so files of a module need not be moved
+ * @tc.desc: 1.the temp so dir of the module does not exist, the so files of the module are decompressed
+ *           or isolated, or the bundle has no native library path, the module is skipped
+ *           2.ERR_OK is returned, InstalldClient::MoveHapSoFilesToRealPath is not called
+ *           and the so file of the module is not moved
+ */
+HWTEST_F(BmsBundleInstallerTest, MoveSoFileToRealInstallationDir_0030, Function | MediumTest | Level1)
+{
+    BaseBundleInstaller installer;
+    installer.bundleName_ = TEST_BUNDLE_NAME;
+    std::string bundleCodeDir = GetMoveSoBundleCodeDir();
+    std::string tempSoDir = bundleCodeDir + MOVE_SO_MODULE_NAME + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + MOVE_SO_NATIVE_LIBRARY_PATH;
+
+    // 1. the temp so dir of the module does not exist
+    auto infos = CreateMoveSoCallerInfos();
+    auto ret = installer.MoveSoFileToRealInstallationDir(infos, false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
+
+    CreateMoveSoTempDir(tempSoDir);
+    // 2. the so files of the module are decompressed
+    auto decompressedInfos = CreateMoveSoCallerInfos();
+    decompressedInfos[MOVE_SO_MODULE_NAME].innerModuleInfos_[MOVE_SO_MODULE_NAME].compressNativeLibs = false;
+    ret = installer.MoveSoFileToRealInstallationDir(decompressedInfos, false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
+    // 3. the so files of the module are isolated
+    auto isolatedInfos = CreateMoveSoCallerInfos();
+    isolatedInfos[MOVE_SO_MODULE_NAME].innerModuleInfos_[MOVE_SO_MODULE_NAME].isLibIsolated = true;
+    ret = installer.MoveSoFileToRealInstallationDir(isolatedInfos, false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
+    // 4. the bundle has no native library path
+    auto noSoInfos = CreateMoveSoCallerInfos();
+    noSoInfos[MOVE_SO_MODULE_NAME].baseApplicationInfo_->nativeLibraryPath = "";
+    ret = installer.MoveSoFileToRealInstallationDir(noSoInfos, false, false);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
+
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
+    EXPECT_TRUE(InstalldOperator::IsExistFile(tempSoDir + ServiceConstants::PATH_SEPARATOR + MOVE_SO_FILE_NAME));
+    OHOS::ForceRemoveDirectory(bundleCodeDir);
 }
 
 /**

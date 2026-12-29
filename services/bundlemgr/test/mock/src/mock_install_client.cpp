@@ -662,8 +662,14 @@ ErrCode InstalldClient::CheckEncryption(const CheckEncryptionParam &checkEncrypt
     return ERR_OK;
 }
 
-ErrCode InstalldClient::MoveFiles(const std::string &srcDir, const std::string &desDir,
-    const std::string &bundleName, BundleDirScene scene)
+ErrCode InstalldClient::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldClient::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
 {
     return ERR_OK;
 }

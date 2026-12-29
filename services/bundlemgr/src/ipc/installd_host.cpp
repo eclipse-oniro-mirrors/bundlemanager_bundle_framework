@@ -383,8 +383,11 @@ int InstalldHost::OnRemoteRequest(uint32_t code, MessageParcel &data, MessagePar
         case static_cast<uint32_t>(InstalldInterfaceCode::CHECK_ENCRYPTION):
             result = this->HandleCheckEncryption(data, reply);
             break;
-        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_FILES):
-            result = this->HandMoveFiles(data, reply);
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_MODULE_SO_FILES_TO_REAL_PATH):
+            result = this->HandMoveModuleSoFilesToRealPath(data, reply);
+            break;
+        case static_cast<uint32_t>(InstalldInterfaceCode::MOVE_HAP_SO_FILES_TO_REAL_PATH):
+            result = this->HandMoveHapSoFilesToRealPath(data, reply);
             break;
         case static_cast<uint32_t>(InstalldInterfaceCode::EXTRACT_DRIVER_SO_FILE):
             result = this->HandExtractDriverSoFiles(data, reply);
@@ -1806,14 +1809,28 @@ bool InstalldHost::HandleCheckEncryption(MessageParcel &data, MessageParcel &rep
     return true;
 }
 
-bool InstalldHost::HandMoveFiles(MessageParcel &data, MessageParcel &reply)
+bool InstalldHost::HandMoveModuleSoFilesToRealPath(MessageParcel &data, MessageParcel &reply)
 {
-    std::string srcDir = Str16ToStr8(data.ReadString16());
-    std::string desDir = Str16ToStr8(data.ReadString16());
     std::string bundleName = Str16ToStr8(data.ReadString16());
-    int32_t scene = data.ReadInt32();
+    uint32_t versionCode = data.ReadUint32();
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    std::string nativeLibraryPath = Str16ToStr8(data.ReadString16());
 
-    ErrCode result = MoveFiles(srcDir, desDir, bundleName, static_cast<BundleDirScene>(scene));
+    ErrCode result = MoveModuleSoFilesToRealPath(bundleName, versionCode, moduleName, nativeLibraryPath);
+    WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
+    return true;
+}
+
+bool InstalldHost::HandMoveHapSoFilesToRealPath(MessageParcel &data, MessageParcel &reply)
+{
+    std::string bundleName = Str16ToStr8(data.ReadString16());
+    std::string moduleName = Str16ToStr8(data.ReadString16());
+    std::string nativeLibraryPath = Str16ToStr8(data.ReadString16());
+    bool isBundleUpdate = data.ReadBool();
+    bool needDeleteOldLibraryPath = data.ReadBool();
+
+    ErrCode result = MoveHapSoFilesToRealPath(bundleName, moduleName, nativeLibraryPath, isBundleUpdate,
+        needDeleteOldLibraryPath);
     WRITE_PARCEL_ERRCODE_ERRNO_RETURN_FALSE_IF_FAIL(Int32, reply, result);
     return true;
 }

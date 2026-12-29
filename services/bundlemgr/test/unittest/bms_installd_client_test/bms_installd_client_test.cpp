@@ -53,7 +53,6 @@ const std::string DRIVER_FILE_NAME = "driver.file";
 const std::string HAP_FILE_NAME = "entry.hap";
 const std::string DRIVER_DIR = "/print_service/";
 const int32_t HAP_INDEX = 1;
-const uint32_t VERSION_CODE = 1;
 const std::string ABC_RELATIVE_PATH = "entry/modules.abc";
 const std::string DIR = "dir";
 const std::string FILE = "file";
@@ -72,6 +71,7 @@ const std::string EMPTY_STRING = "";
 const std::string TEST_STRING = "test.string";
 const std::string TEST_CPU_ABI = "arm64";
 constexpr uint32_t INSTALLS_UID = 3060;
+constexpr uint32_t VERSION_CODE = 1;
 // The load callback always targets the singleton, so the instance under test never receives the
 // proxy; wait the minimum instead of the production timeout in proxy-unavailable cases.
 constexpr int32_t LOAD_SA_TIMEOUT_MS_FOR_TEST = 1;
@@ -2240,16 +2240,24 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldDeathRecipientTest_OnLoadSystemAbilit
 }
 
 /**
- * @tc.number: BmsInstalldDeathRecipientTest_MoveFiles_0100
- * @tc.name: MoveFiles
- * @tc.desc: call MoveFiles.
+ * @tc.number: MoveSoFilesToRealPath_0100
+ * @tc.name: MoveSoFilesToRealPath
+ * @tc.desc: call MoveModuleSoFilesToRealPath and MoveHapSoFilesToRealPath with empty param.
  */
-HWTEST_F(BmsInstalldClientTest, BmsInstalldDeathRecipientTest_MoveFiles_0100, TestSize.Level0)
+HWTEST_F(BmsInstalldClientTest, MoveSoFilesToRealPath_0100, TestSize.Level0)
 {
     ASSERT_NE(installClient_, nullptr);
-    std::string srcDir;
-    std::string desDir;
-    auto result = installClient_->MoveFiles(srcDir, desDir, BUNDLE_NAME, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+    auto result = installClient_->MoveModuleSoFilesToRealPath("", VERSION_CODE, BUNDLE_NAME, BUNDLE_NAME);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveModuleSoFilesToRealPath(BUNDLE_NAME, VERSION_CODE, "", BUNDLE_NAME);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveModuleSoFilesToRealPath(BUNDLE_NAME, VERSION_CODE, BUNDLE_NAME, "");
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveHapSoFilesToRealPath("", BUNDLE_NAME, BUNDLE_NAME, false, false);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveHapSoFilesToRealPath(BUNDLE_NAME, "", BUNDLE_NAME, false, false);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    result = installClient_->MoveHapSoFilesToRealPath(BUNDLE_NAME, BUNDLE_NAME, "", false, false);
     EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 

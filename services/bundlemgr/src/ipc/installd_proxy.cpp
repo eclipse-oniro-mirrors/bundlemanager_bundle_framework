@@ -1677,19 +1677,40 @@ ErrCode InstalldProxy::CheckEncryption(const CheckEncryptionParam &checkEncrypti
     return ERR_OK;
 }
 
-ErrCode InstalldProxy::MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
-    BundleDirScene scene)
+ErrCode InstalldProxy::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
 {
     MessageParcel data;
     INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(srcDir));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(desDir));
     INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
-    INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(scene));
+    INSTALLD_PARCEL_WRITE(data, Uint32, versionCode);
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(nativeLibraryPath));
 
     MessageParcel reply;
     MessageOption option(MessageOption::TF_SYNC);
-    auto ret = TransactInstalldCmd(InstalldInterfaceCode::MOVE_FILES, data, reply, option);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::MOVE_MODULE_SO_FILES_TO_REAL_PATH, data, reply, option);
+    if (ret != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed");
+        return ret;
+    }
+    return ERR_OK;
+}
+
+ErrCode InstalldProxy::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
+{
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(moduleName));
+    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(nativeLibraryPath));
+    INSTALLD_PARCEL_WRITE(data, Bool, isBundleUpdate);
+    INSTALLD_PARCEL_WRITE(data, Bool, needDeleteOldLibraryPath);
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    auto ret = TransactInstalldCmd(InstalldInterfaceCode::MOVE_HAP_SO_FILES_TO_REAL_PATH, data, reply, option);
     if (ret != ERR_OK) {
         LOG_E(BMS_TAG_INSTALLD, "TransactInstalldCmd failed");
         return ret;

@@ -710,6 +710,18 @@ ErrCode InstalldHostImpl::MoveFiles(const std::string &srcDir, const std::string
     return ERR_OK;
 }
 
+ErrCode InstalldHostImpl::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
+{
+    return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
+{
+    return ERR_OK;
+}
+
 ErrCode InstalldHostImpl::ExtractDriverSoFiles(const std::string &srcPath,
     const std::unordered_multimap<std::string, std::string> &dirMap)
 {

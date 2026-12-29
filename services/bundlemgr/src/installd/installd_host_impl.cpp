@@ -1167,7 +1167,6 @@ ErrCode InstalldHostImpl::RenameModuleDir(
 namespace {
 constexpr const char* LIBS_DIR_NAME = "libs";
 constexpr const char* LIBS_TMP_NAME = "libs_tmp";
-constexpr const char* LIBS_PLUS_TMP_NAME = "libs+tmp";
 constexpr size_t MAX_SO_PATH_SEGMENT_COUNT = 2;
 
 bool IsValidRelativeSoPath(const std::string &relativeSoPath)
@@ -1260,7 +1259,7 @@ ErrCode InstalldHostImpl::RenameSoInstallDir(const std::string &bundleName, cons
     }
     const std::string bundleDir =
         std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
-    const std::string oldPath = bundleDir + ServiceConstants::PATH_SEPARATOR + LIBS_PLUS_TMP_NAME;
+    const std::string oldPath = bundleDir + ServiceConstants::PATH_SEPARATOR + ServiceConstants::LIBS_TMP_DIR;
     const std::string newPath = bundleDir + ServiceConstants::PATH_SEPARATOR + relativeSoPath;
     return DoRenameInstallDir(oldPath, newPath);
 }
@@ -4261,6 +4260,37 @@ ErrCode InstalldHostImpl::MoveFiles(const std::string &srcDir, const std::string
         return ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED;
     }
     return ERR_OK;
+}
+
+ErrCode InstalldHostImpl::MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+    const std::string &moduleName, const std::string &nativeLibraryPath)
+{
+    // Both dirs are built here rather than passed from foundation process:
+    // {BUNDLE_CODE_DIR}/{bundleName}/v{versionCode}/
+    std::string versionDir = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + bundleName +
+        ServiceConstants::PATH_SEPARATOR + HSP_VERSION_PREFIX + std::to_string(versionCode);
+    std::string tempSoPath = versionDir + ServiceConstants::PATH_SEPARATOR +
+        InstalldOperator::ObtainTempSoPath(moduleName, nativeLibraryPath);
+    std::string realSoPath = versionDir + ServiceConstants::PATH_SEPARATOR + nativeLibraryPath +
+        ServiceConstants::PATH_SEPARATOR;
+    return MoveFiles(tempSoPath, realSoPath, bundleName, BundleDirScene::MOVE_SO_TO_REAL_PATH);
+}
+
+ErrCode InstalldHostImpl::MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+    const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
+{
+    // Both dirs are built here rather than passed from foundation process:
+    // {BUNDLE_CODE_DIR}/{bundleName or +new-{bundleName}}/
+    std::string bundleCodePathName = isBundleUpdate ?
+        (std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName) : bundleName;
+    std::string bundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) +
+        ServiceConstants::PATH_SEPARATOR + bundleCodePathName + ServiceConstants::PATH_SEPARATOR;
+    std::string tempSoDir = bundleCodeDir + moduleName + ServiceConstants::TMP_SUFFIX +
+        ServiceConstants::PATH_SEPARATOR + nativeLibraryPath;
+    std::string realSoDir = bundleCodeDir +
+        (needDeleteOldLibraryPath ? ServiceConstants::LIBS_TMP_DIR : nativeLibraryPath);
+    return MoveFiles(tempSoDir, realSoDir, bundleName, BundleDirScene::MOVE_SO_TO_REAL_PATH);
 }
 
 ErrCode InstalldHostImpl::ExtractDriverSoFiles(const std::string &srcPath,

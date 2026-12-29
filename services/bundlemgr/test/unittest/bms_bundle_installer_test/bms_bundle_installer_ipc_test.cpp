@@ -978,11 +978,11 @@ HWTEST_F(BmsBundleInstallerIPCTest, OnRemoteRequestTest_2300, Function | SmallTe
 /**
  * @tc.number: OnRemoteRequestTest_2400
  * @tc.name: test OnRemoteRequest of InstalldHost
- * @tc.desc: 1. Calling function with InstalldInterfaceCode MOVE_FILES
+ * @tc.desc: 1. Calling function with InstalldInterfaceCode MOVE_MODULE_SO_FILES_TO_REAL_PATH
  */
 HWTEST_F(BmsBundleInstallerIPCTest, OnRemoteRequestTest_2400, Function | SmallTest | Level0)
 {
-    uint32_t code = static_cast<uint32_t>(InstalldInterfaceCode::MOVE_FILES);
+    uint32_t code = static_cast<uint32_t>(InstalldInterfaceCode::MOVE_MODULE_SO_FILES_TO_REAL_PATH);
     MessageParcel datas;
     std::u16string descriptor = InstalldHost::GetDescriptor();
     datas.WriteInterfaceToken(descriptor);
@@ -2319,11 +2319,31 @@ HWTEST_F(BmsBundleInstallerIPCTest, HandGetNativeLibraryFileNames_0100, Function
 }
 
 /**
- * @tc.number: HandMoveFiles_0100
- * @tc.name: HandMoveFiles
- * @tc.desc: test HandMoveFiles of InstalldHost
+ * @tc.number: OnRemoteRequestTest_2401
+ * @tc.name: test OnRemoteRequest of InstalldHost
+ * @tc.desc: 1. Calling function with InstalldInterfaceCode MOVE_HAP_SO_FILES_TO_REAL_PATH
  */
-HWTEST_F(BmsBundleInstallerIPCTest, HandMoveFiles_0100, Function | SmallTest | Level0)
+HWTEST_F(BmsBundleInstallerIPCTest, OnRemoteRequestTest_2401, Function | SmallTest | Level0)
+{
+    uint32_t code = static_cast<uint32_t>(InstalldInterfaceCode::MOVE_HAP_SO_FILES_TO_REAL_PATH);
+    MessageParcel datas;
+    std::u16string descriptor = InstalldHost::GetDescriptor();
+    datas.WriteInterfaceToken(descriptor);
+    datas.WriteBuffer(DATA, DATA_SIZE);
+    datas.RewindRead(0);
+    MessageParcel reply;
+    MessageOption option;
+    InstalldHost installdHost;
+    int res = installdHost.OnRemoteRequest(code, datas, reply, option);
+    EXPECT_EQ(res, 0);
+}
+
+/**
+ * @tc.number: HandMoveModuleSoFilesToRealPath_0100
+ * @tc.name: HandMoveModuleSoFilesToRealPath
+ * @tc.desc: test HandMoveModuleSoFilesToRealPath of InstalldHost
+ */
+HWTEST_F(BmsBundleInstallerIPCTest, HandMoveModuleSoFilesToRealPath_0100, Function | SmallTest | Level0)
 {
     InstalldHost host;
     MessageParcel datas;
@@ -2332,7 +2352,25 @@ HWTEST_F(BmsBundleInstallerIPCTest, HandMoveFiles_0100, Function | SmallTest | L
     datas.WriteBuffer(DATA, DATA_SIZE);
     datas.RewindRead(0);
     MessageParcel reply;
-    bool res = host.HandMoveFiles(datas, reply);
+    bool res = host.HandMoveModuleSoFilesToRealPath(datas, reply);
+    EXPECT_EQ(res, true);
+}
+
+/**
+ * @tc.number: HandMoveHapSoFilesToRealPath_0100
+ * @tc.name: HandMoveHapSoFilesToRealPath
+ * @tc.desc: test HandMoveHapSoFilesToRealPath of InstalldHost
+ */
+HWTEST_F(BmsBundleInstallerIPCTest, HandMoveHapSoFilesToRealPath_0100, Function | SmallTest | Level0)
+{
+    InstalldHost host;
+    MessageParcel datas;
+    std::u16string descriptor = InstalldHost::GetDescriptor();
+    datas.WriteInterfaceToken(descriptor);
+    datas.WriteBuffer(DATA, DATA_SIZE);
+    datas.RewindRead(0);
+    MessageParcel reply;
+    bool res = host.HandMoveHapSoFilesToRealPath(datas, reply);
     EXPECT_EQ(res, true);
 }
 

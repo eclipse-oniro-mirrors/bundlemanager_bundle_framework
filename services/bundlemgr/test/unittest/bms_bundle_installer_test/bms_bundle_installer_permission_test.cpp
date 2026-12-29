@@ -812,6 +812,30 @@ HWTEST_F(BmsBundleInstallerPermissionTest, MoveFiles_0100, Function | SmallTest 
 }
 
 /**
+ * @tc.number: MoveModuleSoFilesToRealPath_1100
+ * @tc.name: test MoveModuleSoFilesToRealPath
+ * @tc.desc: 1.Test the MoveModuleSoFilesToRealPath of InstalldHostImpl without permission
+ */
+HWTEST_F(BmsBundleInstallerPermissionTest, MoveModuleSoFilesToRealPath_1100, Function | SmallTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    ErrCode ret = hostImpl.MoveModuleSoFilesToRealPath(BUNDLE_NAME, 1, "entry", "libs/arm64");
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: MoveHapSoFilesToRealPath_1100
+ * @tc.name: test MoveHapSoFilesToRealPath
+ * @tc.desc: 1.Test the MoveHapSoFilesToRealPath of InstalldHostImpl without permission
+ */
+HWTEST_F(BmsBundleInstallerPermissionTest, MoveHapSoFilesToRealPath_1100, Function | SmallTest | Level1)
+{
+    InstalldHostImpl hostImpl;
+    ErrCode ret = hostImpl.MoveHapSoFilesToRealPath(BUNDLE_NAME, "entry", "libs/arm64", false, false);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
  * @tc.number: SetEncryptionPolicy_0100
  * @tc.name: test SetEncryptionPolicy
  * @tc.desc: 1.Test the SetEncryptionPolicy of InstalldHostImpl without permission

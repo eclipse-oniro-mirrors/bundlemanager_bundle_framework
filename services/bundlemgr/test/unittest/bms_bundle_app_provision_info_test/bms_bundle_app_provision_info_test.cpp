@@ -32,6 +32,7 @@
 #include "bundle_mgr_service_event_handler.h"
 #include "bundle_permission_mgr.h"
 #include "bundle_service_constants.h"
+#include "bundle_util.h"
 #include "bundle_verify_mgr.h"
 #include "directory_ex.h"
 #include "file_ex.h"
@@ -51,6 +52,15 @@ using namespace OHOS::Security;
 using namespace OHOS::NativeRdb;
 
 namespace OHOS {
+namespace AppExecFwk {
+// mock installd client MoveSoToRealPath knobs (test/mock/src/installd_client.cpp)
+void ResetMoveSoToRealPathStateForTest();
+int32_t GetMoveSoToRealPathCallCountForTest();
+void SetMoveSoToRealPathIpcRetForTest(int32_t ipcRet);
+}
+}
+
+namespace OHOS {
 namespace {
 const std::string BUNDLE_NAME = "com.example.bmsaccesstoken1";
 const std::string HAP_FILE_PATH1 = "/data/test/resource/bms/accesstoken_bundle/bmsAccessTokentest1.hap";
@@ -64,6 +74,22 @@ const std::string NOT_EXIST_PATH = "notExist";
 const std::string EXIST_PATH = "/data/test/resource/bms/quickfix";
 const std::string EXIST_PATH2 = "/data/test/resource/bms/accesstoken_bundle";
 const int32_t USERID = 100;
+constexpr uint32_t TEST_VERSION_CODE = 1;
+const std::string MOVE_SO_VERSION_DIR_PREFIX = "v";
+const std::string MOVE_SO_BUNDLE_NAME = "com.example.hspmovesotest";
+const std::string MOVE_SO_FILE_NAME = "libentry.so";
+// The module name is not part of it, as in a real install: the temp so path is {moduleName}_tmp/libs/arm64
+const std::string MOVE_SO_NATIVE_LIBRARY_PATH = "libs/arm64";
+
+// Create the temp so dir of a module and write one so file into it
+void CreateMoveSoTempDir(const std::string &tempSoDir)
+{
+    ASSERT_TRUE(OHOS::ForceCreateDirectory(tempSoDir));
+    std::ofstream soFile(tempSoDir + PATH_SEPARATOR + MOVE_SO_FILE_NAME);
+    soFile << "so";
+    soFile.close();
+}
+
 const int32_t WAIT_TIME = 2; // init mocked bms
 
 // --- SPM ON install prerequisite -------------------------------------------
@@ -177,11 +203,19 @@ void BmsBundleAppProvisionInfoTest::TearDownTestCase()
 
 void BmsBundleAppProvisionInfoTest::SetUp()
 {
+    // Isolate every test from the MoveSoToRealPath mock knobs an aborted case may have left behind
+    ResetMoveSoToRealPathStateForTest();
     StartInstalldService();
 }
 
 void BmsBundleAppProvisionInfoTest::TearDown()
-{}
+{
+    // InnerSharedBundleInstallerTest_1301 and _1302 write into the code directory of their own test bundle.
+    // Clean it up here so that nothing is left behind when the test stops at a failed assertion.
+    OHOS::ForceRemoveDirectory(std::string(Constants::BUNDLE_CODE_DIR) + PATH_SEPARATOR + MOVE_SO_BUNDLE_NAME);
+    // Never leak the so move failure injection (an armed knob would fail every later so move)
+    ResetMoveSoToRealPathStateForTest();
+}
 
 ErrCode BmsBundleAppProvisionInfoTest::InstallBundle(const std::string &bundlePath) const
 {
@@ -1254,8 +1288,7 @@ HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1100, Fun
 HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1200, Function | SmallTest | Level0)
 {
     InnerSharedBundleInstaller installer(HAP_FILE_PATH1);
-    std::string versionDir = "data/test";
-    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, versionDir);
+    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, TEST_VERSION_CODE);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
@@ -1268,28 +1301,83 @@ HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1300, Fun
 {
     InnerSharedBundleInstaller installer(HAP_FILE_PATH1);
     installer.nativeLibraryPath_ = "path/testModuleName";
-    std::string versionDir = "data/test_not_exist";
-    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, versionDir);
+    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, TEST_VERSION_CODE);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
 /**
  * @tc.number: InnerSharedBundleInstallerTest_1301
  * @tc.name: test MoveSoToRealPath with existing temp so path
- * @tc.desc: 1.Test MoveSoToRealPath when temp so path exists and MoveFiles is called
+ * @tc.desc: 1.Test MoveSoToRealPath when temp so path exists, the so files are moved to the real so path
+ *           and the temp so dir is removed
  */
-HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1301, Function | SmallTest | Level0)
+HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1301, Function | MediumTest | Level1)
 {
     InnerSharedBundleInstaller installer(HAP_FILE_PATH1);
-    installer.nativeLibraryPath_ = "path/testModuleName";
-    std::string versionDir = EXIST_PATH2;
-    std::string createPath = versionDir + "/"+
+    installer.bundleName_ = MOVE_SO_BUNDLE_NAME;
+    installer.nativeLibraryPath_ = MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string bundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) + PATH_SEPARATOR + installer.bundleName_ +
+        PATH_SEPARATOR;
+    std::string versionDir = bundleCodeDir + MOVE_SO_VERSION_DIR_PREFIX + std::to_string(TEST_VERSION_CODE);
+    std::string tempSoPath = versionDir + PATH_SEPARATOR +
         installer.ObtainTempSoPath(TEST_MODULE_NAME, installer.nativeLibraryPath_);
-    auto ans = OHOS::ForceCreateDirectory(createPath);
-    EXPECT_TRUE(ans);
-    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, versionDir);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
-    OHOS::ForceRemoveDirectory(createPath);
+    std::string tempSoFile = tempSoPath + MOVE_SO_FILE_NAME;
+    CreateMoveSoTempDir(tempSoPath);
+
+    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, TEST_VERSION_CODE);
+    EXPECT_EQ(ret, ERR_OK);
+    std::string realSoFile = versionDir + PATH_SEPARATOR + installer.nativeLibraryPath_ + PATH_SEPARATOR +
+        MOVE_SO_FILE_NAME;
+    EXPECT_TRUE(OHOS::FileExists(realSoFile));
+    EXPECT_FALSE(OHOS::FileExists(tempSoFile));
+    // the whole temp so dir {moduleName}_tmp is removed after the move
+    EXPECT_FALSE(BundleUtil::IsExistDirNoLog(versionDir + PATH_SEPARATOR + TEST_MODULE_NAME +
+        ServiceConstants::TMP_SUFFIX));
+}
+
+/**
+ * @tc.number: InnerSharedBundleInstallerTest_1302
+ * @tc.name: test MoveSoToRealPath when InstalldClient returns an error
+ * @tc.desc: 1.Test MoveSoToRealPath when InstalldClient::MoveModuleSoFilesToRealPath fails
+ *           2.ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED is returned and the so file is not moved
+ */
+HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1302, Function | MediumTest | Level1)
+{
+    InnerSharedBundleInstaller installer(HAP_FILE_PATH1);
+    installer.bundleName_ = MOVE_SO_BUNDLE_NAME;
+    installer.nativeLibraryPath_ = MOVE_SO_NATIVE_LIBRARY_PATH;
+    std::string bundleCodeDir = std::string(Constants::BUNDLE_CODE_DIR) + PATH_SEPARATOR + installer.bundleName_ +
+        PATH_SEPARATOR;
+    std::string versionDir = bundleCodeDir + MOVE_SO_VERSION_DIR_PREFIX + std::to_string(TEST_VERSION_CODE);
+    std::string tempSoPath = versionDir + PATH_SEPARATOR +
+        installer.ObtainTempSoPath(TEST_MODULE_NAME, installer.nativeLibraryPath_);
+    std::string tempSoFile = tempSoPath + MOVE_SO_FILE_NAME;
+    CreateMoveSoTempDir(tempSoPath);
+
+    SetMoveSoToRealPathIpcRetForTest(ERR_APPEXECFWK_INSTALLD_SERVICE_DIED);
+    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, TEST_VERSION_CODE);
+    auto callCount = GetMoveSoToRealPathCallCountForTest();
+    ResetMoveSoToRealPathStateForTest();
+    EXPECT_EQ(callCount, 1);
+    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_MOVE_FILE_FAILED);
+    EXPECT_TRUE(OHOS::FileExists(tempSoFile));
+}
+
+/**
+ * @tc.number: InnerSharedBundleInstallerTest_1303
+ * @tc.name: test MoveSoToRealPath when the temp so path does not exist
+ * @tc.desc: 1.Test MoveSoToRealPath when temp so path does not exist, there is nothing to move
+ *           2.ERR_OK is returned and InstalldClient::MoveModuleSoFilesToRealPath is not called
+ */
+HWTEST_F(BmsBundleAppProvisionInfoTest, InnerSharedBundleInstallerTest_1303, Function | MediumTest | Level1)
+{
+    InnerSharedBundleInstaller installer(HAP_FILE_PATH1);
+    installer.bundleName_ = MOVE_SO_BUNDLE_NAME;
+    installer.nativeLibraryPath_ = MOVE_SO_NATIVE_LIBRARY_PATH;
+
+    auto ret = installer.MoveSoToRealPath(TEST_MODULE_NAME, TEST_VERSION_CODE);
+    EXPECT_EQ(ret, ERR_OK);
+    EXPECT_EQ(GetMoveSoToRealPathCallCountForTest(), 0);
 }
 
 /**

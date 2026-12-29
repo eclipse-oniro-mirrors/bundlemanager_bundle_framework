@@ -124,7 +124,7 @@ private:
     ErrCode SaveHspToRealInstallationDir(const std::string &bundlePath, const std::string &moduleDir,
         const std::string &moduleName, bool isEscape, uint32_t versionCode);
     std::string ObtainTempSoPath(const std::string &moduleName, const std::string &nativeLibPath);
-    ErrCode MoveSoToRealPath(const std::string &moduleName, const std::string &versionDir);
+    ErrCode MoveSoToRealPath(const std::string &moduleName, uint32_t versionCode);
     ErrCode ProcessNativeLibrary(const std::string &bundlePath,
         const std::string &moduleDir, const std::string &moduleName, const std::string &versionDir,
         InnerBundleInfo &newInfo);

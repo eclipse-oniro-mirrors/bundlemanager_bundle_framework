@@ -470,8 +470,11 @@ public:
 
     virtual ErrCode CheckEncryption(const CheckEncryptionParam &checkEncryptionParam, bool &isEncryption) override;
 
-    virtual ErrCode MoveFiles(const std::string &srcDir, const std::string &desDir,
-        const std::string &bundleName, BundleDirScene scene) override;
+    virtual ErrCode MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+        const std::string &moduleName, const std::string &nativeLibraryPath) override;
+
+    virtual ErrCode MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+        const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath) override;
 
     virtual ErrCode ExtractDriverSoFiles(const std::string &srcPath,
         const std::unordered_multimap<std::string, std::string> &dirMap) override;
@@ -631,6 +634,9 @@ public:
         int32_t &failedCount) override;
 
 private:
+    ErrCode MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
+        BundleDirScene scene);
+
     /**
      * @brief Query the provision info of an SPM session from the access token service.
      *        sessionId == 0 keeps the legacy behaviour (info untouched, ERR_OK). Results

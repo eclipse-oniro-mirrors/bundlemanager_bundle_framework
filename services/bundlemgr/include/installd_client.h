@@ -498,8 +498,11 @@ public:
 
     ErrCode CheckEncryption(const CheckEncryptionParam &checkEncryptionParam, bool &isEncryption);
 
-    ErrCode MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
-        BundleDirScene scene);
+    ErrCode MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+        const std::string &moduleName, const std::string &nativeLibraryPath);
+
+    ErrCode MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+        const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath);
 
     ErrCode ExtractDriverSoFiles(const std::string &srcPath,
         const std::unordered_multimap<std::string, std::string> &dirMap);

@@ -50,7 +50,8 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     appServiceFwkInstaller.Install(hspPaths, installParam);
 
     std::string moduleName = fdp.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-    appServiceFwkInstaller.MoveSoToRealPath(moduleName, "", "");
+    uint32_t versionCode = fdp.ConsumeIntegral<uint32_t>();
+    appServiceFwkInstaller.MoveSoToRealPath(moduleName, versionCode, "");
     std::string nativeLibPath;
     ObtainTempSoPath(moduleName, nativeLibPath);
 
@@ -122,7 +123,6 @@ bool DoSomethingInterestingWithMyAPI(const uint8_t* data, size_t size)
     bool isAppExist = false;
     appServiceFwkInstaller.FetchInnerBundleInfo(emptyInfo, isAppExist);
 
-    uint32_t versionCode = fdp.ConsumeIntegral<uint32_t>();
     appServiceFwkInstaller.versionUpgrade_ = true;
     appServiceFwkInstaller.RemoveLowerVersionSoDir(versionCode);
     appServiceFwkInstaller.MarkInstallFinish();

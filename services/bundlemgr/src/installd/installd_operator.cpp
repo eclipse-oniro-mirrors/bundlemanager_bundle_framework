@@ -143,7 +143,6 @@ constexpr const char* HMDFS_CLOUD_DATA_PATH = "/hmdfs/cloud/data/";
 constexpr const char* HMDFS_ACCOUNT_DATA_DIR = "/hmdfs/account/data";
 constexpr const char* PGO_DIR_PATH = "/data/local/pgo/";
 constexpr const char* PGO_FILE_PATH = "pgo_files";
-constexpr const char* LIBS_TMP_DIR = "libs+tmp";
 constexpr const char* DEPRECATED_ARK_CACHE_PATH = "/data/local/ark-cache";
 constexpr const char* DEPRECATED_ARK_PROFILE_PATH = "/data/local/ark-profile";
 constexpr const char* FRAMEWORK_ARK_CACHE_PATH = "framework_ark_cache/";
@@ -6294,7 +6293,8 @@ bool InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartOne(
             return StartsWith(dir, APP_EL1_PATH) && IsContainsPathPart(dir, ARK_PROFILE_PATH);
         case BundleDirScene::REMOVE_BUNDLE_LIB_DIR:
             return StartsWith(dir, Constants::BUNDLE_CODE_DIR) &&
-                   (IsContainsPathPart(dir, ServiceConstants::LIBS) || IsContainsPathPart(dir, LIBS_TMP_DIR));
+                   (IsContainsPathPart(dir, ServiceConstants::LIBS) ||
+                   IsContainsPathPart(dir, ServiceConstants::LIBS_TMP_DIR));
         default:
             return false;
     }

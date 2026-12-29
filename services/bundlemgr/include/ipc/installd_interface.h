@@ -857,8 +857,34 @@ public:
         return ERR_OK;
     }
 
-    virtual ErrCode MoveFiles(const std::string &srcDir, const std::string &desDir, const std::string &bundleName,
-        BundleDirScene scene)
+    /**
+     * @brief Moves the so files extracted to the temp dir of a module (shared bundle or service
+     *        framework module) to the real so dir. Both dirs are built in installs process from
+     *        {BUNDLE_CODE_DIR}/{bundleName}/v{versionCode}/.
+     * @param bundleName Indicates the bundle name of the module.
+     * @param versionCode Indicates the version code of the module.
+     * @param moduleName Indicates the module name.
+     * @param nativeLibraryPath Indicates the native library relative path, such as libs/arm64.
+     * @return Returns ERR_OK if successful; returns error code otherwise.
+     */
+    virtual ErrCode MoveModuleSoFilesToRealPath(const std::string &bundleName, uint32_t versionCode,
+        const std::string &moduleName, const std::string &nativeLibraryPath)
+    {
+        return ERR_OK;
+    }
+
+    /**
+     * @brief Moves the so files extracted to the temp dir of a hap module to the real so dir.
+     *        Both dirs are built in installs process from {BUNDLE_CODE_DIR}/{bundleName}/.
+     * @param bundleName Indicates the bundle name of the hap.
+     * @param moduleName Indicates the module package name of the hap.
+     * @param nativeLibraryPath Indicates the native library relative path, such as libs/arm64.
+     * @param isBundleUpdate Indicates whether the bundle is being updated.
+     * @param needDeleteOldLibraryPath Indicates whether the so files are moved to libs+tmp dir.
+     * @return Returns ERR_OK if successful; returns error code otherwise.
+     */
+    virtual ErrCode MoveHapSoFilesToRealPath(const std::string &bundleName, const std::string &moduleName,
+        const std::string &nativeLibraryPath, bool isBundleUpdate, bool needDeleteOldLibraryPath)
     {
         return ERR_OK;
     }
