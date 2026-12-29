@@ -181,7 +181,10 @@ group("unittest") {
       deps += [ "unittest/bms_service_startup_emulator_test:unittest" ]
     }
     if (bundle_framework_default_app) {
-      deps += [ "unittest/bms_bundle_default_app_test:unittest" ]
+      deps += [
+        "unittest/bms_bundle_default_app_test:unittest",
+        "unittest/bms_browser_permission_config_test:unittest",
+      ]
     }
     if (bundle_framework_quick_fix) {
       deps += [
