@@ -359,7 +359,7 @@ void BundleDataMgr::SplitLoadedDataNoLock(std::map<std::string, InnerBundleInfo>
                 std::lock_guard<std::mutex> stateLock(stateMutex_);
                 installStates_.emplace(key, InstallState::INSTALL_SUCCESS);
             }
-            bundleInfos_[key] = std::move(item.second);
+            bundleInfos_.insert_or_assign(key, item.second);
             AddAppHspBundleName(type, key);
             continue;
         }
@@ -409,7 +409,7 @@ void BundleDataMgr::SplitLoadedDataNoLock(std::map<std::string, InnerBundleInfo>
             std::lock_guard<std::mutex> stateLock(stateMutex_);
             installStates_.emplace(key, InstallState::INSTALL_SUCCESS);
         }
-        userBundleInfos_[keyUserId][keyBundleName] = std::move(item.second);
+        userBundleInfos_[keyUserId].insert_or_assign(keyBundleName, item.second);
         // The app-service HSP name set is a bare-bundleName set (its entries are looked
         // up against bundleInfos_ and erased by bare name on uninstall), so isolate
         // records contribute the parsed name, never their DB key.

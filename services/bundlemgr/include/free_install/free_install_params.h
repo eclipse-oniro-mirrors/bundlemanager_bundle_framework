@@ -47,7 +47,7 @@ enum ServiceCenterFunction {
     CONNECT_DELAYED_HEARTBEAT = 8,
 };
 
-const std::set<ServiceCenterFunction> DISCONNECT_ABILITY_FUNC = {
+inline const std::set<ServiceCenterFunction> DISCONNECT_ABILITY_FUNC = {
     ServiceCenterFunction::CONNECT_UPGRADE_CHECK,
     ServiceCenterFunction::CONNECT_PRELOAD_INSTALL
 };

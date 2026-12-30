@@ -53,7 +53,6 @@ ExtensionAbilityInfo InnerExtensionInfo::ConvertToExtensionInfo(const InnerExten
     extensionAbilityInfo.permissions = innerExtensionInfo.permissions;
     extensionAbilityInfo.appIdentifierAllowList = innerExtensionInfo.appIdentifierAllowList;
     extensionAbilityInfo.metadata = innerExtensionInfo.metadata;
-    extensionAbilityInfo.skillUri = innerExtensionInfo.skillUri;
     extensionAbilityInfo.skills = innerExtensionInfo.skills;
     extensionAbilityInfo.dataGroupIds = innerExtensionInfo.dataGroupIds;
     extensionAbilityInfo.validDataGroupIds = innerExtensionInfo.validDataGroupIds;

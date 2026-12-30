@@ -114,7 +114,6 @@ struct InnerAbilityInfo {
     std::vector<std::string> deviceTypes;
     std::vector<std::string> deviceCapabilities;
     std::vector<std::string> configChanges;
-    std::vector<SkillUriForAbilityAndExtension> skillUri;
     std::vector<Skill> skills;
     std::vector<Metadata> metadata;
     std::vector<SupportWindowMode> windowModes;

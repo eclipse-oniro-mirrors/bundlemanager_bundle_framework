@@ -47,15 +47,15 @@ constexpr const char* DIR_EL2 = "el2";
 constexpr const char* DIR_EL3 = "el3";
 constexpr const char* DIR_EL4 = "el4";
 constexpr const char* DIR_EL5 = "el5";
-const std::vector<std::string> BUNDLE_EL = {DIR_EL1, DIR_EL2, DIR_EL3, DIR_EL4};
-const std::vector<std::string> FULL_BUNDLE_EL = {DIR_EL1, DIR_EL2, DIR_EL3, DIR_EL4, DIR_EL5};
+inline const std::vector<std::string> BUNDLE_EL = {DIR_EL1, DIR_EL2, DIR_EL3, DIR_EL4};
+inline const std::vector<std::string> FULL_BUNDLE_EL = {DIR_EL1, DIR_EL2, DIR_EL3, DIR_EL4, DIR_EL5};
 constexpr const char* ARM_EABI = "armeabi";
 constexpr const char* ARM_EABI_V7A = "armeabi-v7a";
 constexpr const char* ARM64_V8A = "arm64-v8a";
 constexpr const char* ARM64 = "arm64";
 constexpr const char* X86 = "x86";
 constexpr const char* X86_64 = "x86_64";
-const std::map<std::string, std::string> ABI_MAP = {
+inline const std::map<std::string, std::string> ABI_MAP = {
     {ARM_EABI, "arm"},
     {ARM_EABI_V7A, "arm"},
     {ARM64_V8A, "arm64"},
@@ -409,12 +409,12 @@ constexpr const char* SHADER_CACHE_SUBDIR = "/shader_cache/";
 // account constraint
 constexpr const char* CONSTRAINT_APPS_INSTALL = "constraint.bundles.install";
 // allow multi icon bundle
-const std::set<std::string> ALLOW_MULTI_ICON_BUNDLE = {
+inline const std::set<std::string> ALLOW_MULTI_ICON_BUNDLE = {
     "com.ohos.contacts"
 };
 constexpr const char* CALLER_NAME_BMS = "bms";
 // allow singleton change
-const std::set<std::string> SINGLETON_WHITE_LIST = {
+inline const std::set<std::string> SINGLETON_WHITE_LIST = {
     "com.ohos.formrenderservice",
     "com.ohos.sceneboard",
     "com.ohos.callui",
@@ -449,7 +449,7 @@ constexpr const char* PRODUCT_SUFFIX = "/etc/app";
 constexpr const char* DEFAULT_DATA_PRE_BUNDLE_DIR = "/app_list.json";
 constexpr const char* DATA_PRELOAD_APP = "/data/preload/app/";
 
-const std::set<std::string> OTA_NEW_INSTALL_BUNDLE_NAME_LIST = {};
+inline const std::set<std::string> OTA_NEW_INSTALL_BUNDLE_NAME_LIST = {};
 
 constexpr const char* EXT_PROFILE = "ext_profile";
 constexpr const char* ENTERPRISE_MANIFEST = "ohos.bms.param.enterpriseManifest";
@@ -485,7 +485,7 @@ constexpr const char* DELETE_CERT_PREFIX = ".deleteCer";
 constexpr const char* APL_NORMAL = "normal";
 
 // no report for expected errcode
-const std::set<int32_t> EXPECTED_ERROR = {
+inline const std::set<int32_t> EXPECTED_ERROR = {
     // install app in black list
     ERR_APPEXECFWK_INSTALL_APP_IN_BLACK_LIST,
     // private space black list
