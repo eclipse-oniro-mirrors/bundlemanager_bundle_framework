@@ -1299,8 +1299,7 @@ bool BundleMgrHostImpl::ProcessPreload(const Want &want)
         return false;
     }
     APP_LOGD("begin to process preload");
-    int32_t userId = want.GetIntParam("uid", 0) / Constants::BASE_USER_RANGE;
-    auto connectAbilityMgr = GetConnectAbilityMgrFromService(userId);
+    auto connectAbilityMgr = GetConnectAbilityMgrFromService();
     if (connectAbilityMgr == nullptr) {
         APP_LOGE("connectAbilityMgr is nullptr");
         return false;
