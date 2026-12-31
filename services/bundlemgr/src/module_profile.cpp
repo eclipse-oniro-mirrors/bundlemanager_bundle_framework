@@ -202,6 +202,7 @@ struct LaunchService {
     bool runAtLoad = false;
     bool keepAlive = false;
     bool provideIpcService = false;
+    bool activeOnInstall = false;
     std::string type = LAUNCH_SERVICE_TYPE_DAEMON;
 };
 
@@ -551,6 +552,12 @@ void from_json(const nlohmann::json &jsonObject, LaunchService &launchService)
         jsonObjectEnd,
         LAUNCH_SERVICE_PROVIDE_IPC_SERVICE,
         launchService.provideIpcService,
+        false,
+        g_parseResult);
+    BMSJsonUtil::GetBoolValueIfFindKey(jsonObject,
+        jsonObjectEnd,
+        LAUNCH_SERVICE_ACTIVE_ON_INSTALL,
+        launchService.activeOnInstall,
         false,
         g_parseResult);
     BMSJsonUtil::GetStrValueIfFindKey(jsonObject,
@@ -2204,6 +2211,7 @@ void GetLaunchService(std::vector<LaunchService> &launchService,
         tmpLaunchService.runAtLoad = item.runAtLoad;
         tmpLaunchService.keepAlive = item.keepAlive;
         tmpLaunchService.provideIpcService = item.provideIpcService;
+        tmpLaunchService.activeOnInstall = item.activeOnInstall;
         if (!LaunchServiceTypeFromString(item.type, tmpLaunchService.type)) {
             APP_LOGE("invalid launch service type: %{public}s", item.type.c_str());
             continue;
