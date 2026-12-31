@@ -54,7 +54,6 @@ struct InnerExtensionInfo {
     std::vector<std::string> permissions;
     std::vector<std::string> appIdentifierAllowList;
     std::vector<Metadata> metadata;
-    std::vector<SkillUriForAbilityAndExtension> skillUri;
     std::vector<Skill> skills;
     std::vector<std::string> dataGroupIds;
     std::vector<std::string> validDataGroupIds;

@@ -113,7 +113,6 @@ AbilityInfo InnerAbilityInfo::ConvertToAbilityInfo(const InnerAbilityInfo &inner
     abilityInfo.deviceTypes = innerAbilityInfo.deviceTypes;
     abilityInfo.deviceCapabilities = innerAbilityInfo.deviceCapabilities;
     abilityInfo.configChanges = innerAbilityInfo.configChanges;
-    abilityInfo.skillUri = innerAbilityInfo.skillUri;
     abilityInfo.skills = innerAbilityInfo.skills;
     abilityInfo.metadata = innerAbilityInfo.metadata;
     abilityInfo.windowModes = innerAbilityInfo.windowModes;
