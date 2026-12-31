@@ -593,6 +593,7 @@ ErrCode PluginInstaller::ProcessNativeLibrary(
     const std::string &moduleDir,
     const std::string &moduleName,
     const std::string &pluginBundleDir,
+    const std::string &hostBundleName,
     InnerBundleInfo &newInfo)
 {
     std::string cpuAbi;
@@ -615,7 +616,7 @@ ErrCode PluginInstaller::ProcessNativeLibrary(
         auto isSystemApp = newInfo.IsSystemApp();
 
         ExtractModuleFilesParam param;
-        param.hostBundleName = bundleName_;
+        param.hostBundleName = hostBundleName;
         param.bundleNameWithTime = bundleNameWithTime_;
         param.moduleName = moduleName;
         param.bundlePath = bundlePath;
@@ -998,7 +999,7 @@ ErrCode PluginInstaller::ExtractPluginBundles(const std::string &bundlePath, Inn
     result = MkdirIfNotExist(hostBundleName, BundleDirScene::PLUGIN_DIR, moduleDir);
     CHECK_RESULT(result, "check module dir failed %{public}d");
 
-    result = ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    result = ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, hostBundleName, newInfo);
     CHECK_RESULT(result, "ProcessNativeLibrary failed %{public}d");
 
     // dedup so: link the so files recorded in the plugin dedupfiles.json into

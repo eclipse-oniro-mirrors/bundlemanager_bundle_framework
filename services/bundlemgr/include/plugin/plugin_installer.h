@@ -137,7 +137,7 @@ private:
         std::vector<std::string> &bundlePaths, std::string &signatureFilePath);
     ErrCode ProcessNativeLibrary(const std::string &bundlePath,
         const std::string &moduleDir, const std::string &moduleName, const std::string &pluginBundleDir,
-        InnerBundleInfo &newInfo);
+        const std::string &hostBundleName, InnerBundleInfo &newInfo);
     ErrCode VerifyCodeSignatureForNativeFiles(const std::string &bundlePath, const std::string &cpuAbi,
         const std::string &targetSoPath, const std::string &signatureFileDir, bool isPreInstalledBundle) const;
     ErrCode VerifyCodeSignatureForHsp(const std::string &hspPath, const std::string &appIdentifier,

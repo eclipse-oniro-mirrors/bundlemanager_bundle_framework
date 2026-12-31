@@ -13706,8 +13706,10 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0019, Function | MediumTest | L
     std::string moduleDir;
     std::string moduleName;
     std::string pluginBundleDir;
+    std::string hostBundleName = "com.test.host.bundle";
     InnerBundleInfo newInfo;
-    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir,
+        hostBundleName, newInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -13724,12 +13726,14 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0020, Function | MediumTest | L
     std::string moduleDir;
     std::string moduleName = "entry";
     std::string pluginBundleDir;
+    std::string hostBundleName = "com.test.host.bundle";
     InnerBundleInfo newInfo;
 
     InnerModuleInfo innerModuleInfo;
     innerModuleInfo.compressNativeLibs = false;
     newInfo.innerModuleInfos_["entry"] = innerModuleInfo;
-    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir,
+        hostBundleName, newInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -13760,12 +13764,14 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0022, Function | MediumTest | L
     std::string moduleDir;
     std::string moduleName = "entry";
     std::string pluginBundleDir;
+    std::string hostBundleName = "com.test.host.bundle";
     InnerBundleInfo newInfo;
 
     InnerModuleInfo innerModuleInfo;
     innerModuleInfo.compressNativeLibs = true;
     newInfo.innerModuleInfos_["entry"] = innerModuleInfo;
-    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir,
+        hostBundleName, newInfo);
     EXPECT_EQ(ret, ERR_OK);
 }
 
@@ -14432,13 +14438,15 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0062, Function | MediumTest | L
     std::string moduleDir;
     std::string moduleName = "entry";
     std::string pluginBundleDir;
+    std::string hostBundleName = "com.test.host.bundle";
     InnerBundleInfo newInfo;
 
     InnerModuleInfo innerModuleInfo;
     innerModuleInfo.compressNativeLibs = false;
     innerModuleInfo.nativeLibraryPath = "data/app/el1/public/";
     newInfo.innerModuleInfos_["entry"] = innerModuleInfo;
-    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir,
+        hostBundleName, newInfo);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
@@ -14455,6 +14463,7 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0063, Function | MediumTest | L
     std::string moduleDir;
     std::string moduleName = "entry";
     std::string pluginBundleDir;
+    std::string hostBundleName = "com.test.host.bundle";
     InnerBundleInfo newInfo;
 
     InnerModuleInfo innerModuleInfo;
@@ -14462,7 +14471,8 @@ HWTEST_F(BmsBundleInstallerTest, PluginInstaller_0063, Function | MediumTest | L
     innerModuleInfo.nativeLibraryPath = "data/app/el1/public/";
     innerModuleInfo.isLibIsolated = true;
     newInfo.innerModuleInfos_["entry"] = innerModuleInfo;
-    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir, newInfo);
+    auto ret = installer.ProcessNativeLibrary(bundlePath, moduleDir, moduleName, pluginBundleDir,
+        hostBundleName, newInfo);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
 }
 
