@@ -53,7 +53,7 @@ enum IpcCode : std::int16_t {
     PEND_SIGN_AOT = 3024,
     STOP_AOT = 3025,
     DELETE_UNINSTALL_TMP_DIRS = 3026,
-    RENAME_MODULE_DIR = 3027,
+    RENAME_MODULE_INSTALL_DIR = 3027,
     CREATE_BUNDLE_DATA_DIR = 3028,
     CREATE_BUNDLE_DATA_DIR_WITH_VECTOR = 3029,
     REMOVE_BUNDLE_DATA_DIR = 3030,
@@ -107,7 +107,7 @@ extern "C" int FuzzIInstalldService(FuzzedDataProvider &provider)
         IpcCode::PROCESS_BUNDLE_INSTALL_NATIVE, IpcCode::PROCESS_BUNDLE_UNINSTALL_NATIVE,
         IpcCode::EXECUTE_AOT, IpcCode::PEND_SIGN_AOT,
         IpcCode::STOP_AOT, IpcCode::DELETE_UNINSTALL_TMP_DIRS,
-        IpcCode::RENAME_MODULE_DIR, IpcCode::CREATE_BUNDLE_DATA_DIR,
+        IpcCode::RENAME_MODULE_INSTALL_DIR, IpcCode::CREATE_BUNDLE_DATA_DIR,
         IpcCode::CREATE_BUNDLE_DATA_DIR_WITH_VECTOR, IpcCode::REMOVE_BUNDLE_DATA_DIR, IpcCode::REMOVE_MODULE_DATA_DIR,
         IpcCode::REMOVE_DIR,
     };
@@ -190,12 +190,10 @@ extern "C" int FuzzIInstalldService(FuzzedDataProvider &provider)
             OHOS::p_installdService->hostImpl_->DeleteUninstallTmpDirs(dirs);
             break;
         }
-        case IpcCode::RENAME_MODULE_DIR: {
-            std::string oldPath = provider.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-            std::string newPath = provider.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+        case IpcCode::RENAME_MODULE_INSTALL_DIR: {
             std::string bundleName = provider.ConsumeRandomLengthString(STRING_MAX_LENGTH);
-            auto scene = static_cast<BundleDirScene>(provider.ConsumeIntegral<int32_t>());
-            OHOS::p_installdService->hostImpl_->RenameModuleDir(oldPath, newPath, bundleName, scene);
+            std::string moduleName = provider.ConsumeRandomLengthString(STRING_MAX_LENGTH);
+            OHOS::p_installdService->hostImpl_->RenameModuleInstallDir(bundleName, moduleName);
             break;
         }
         case IpcCode::CREATE_BUNDLE_DATA_DIR: {

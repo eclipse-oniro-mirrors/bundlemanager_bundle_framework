@@ -181,8 +181,6 @@ constexpr const char* QUOTA_DEVICE_DATA_PATH = "/data";
 constexpr const char* CACHE_DIR = "cache";
 constexpr const char* BUNDLE_BASE_CODE_DIR = "/data/app/el1/bundle";
 constexpr const char* BASE_SKILL_DIR_PREFIX = "/data/app/el1/bundle/public/skills/";
-constexpr size_t MAX_RENAME_MODULE_DIR_SUB_SEGMENTS = 2;
-constexpr size_t MAX_RENAME_SKILL_DIR_SUB_SEGMENTS = 1;
 constexpr const char* AP_PATH = "ap/";
 constexpr const char* AI_SUFFIX = ".ai";
 constexpr const char* DIFF_SUFFIX = ".diff";
@@ -5973,79 +5971,6 @@ bool InstalldOperator::IsValidPathByMkDirScene(
     }
     return IsValidPathByMkDirSceneNeedBundleName(scene, bundleName, path) ||
            IsValidPathByMkDirSceneNoBundleName(scene, path);
-}
-
-bool InstalldOperator::IsSegmentMatchedBundleName(const std::string &segment, const std::string &bundleName)
-{
-    if (!IsValidBundleName(bundleName)) {
-        LOG_E(BMS_TAG_INSTALLD, "invalid bundleName %{public}s", bundleName.c_str());
-        return false;
-    }
-    return segment == bundleName ||
-           segment == std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + bundleName ||
-           segment == std::string(ServiceConstants::BUNDLE_NEW_CODE_DIR) + bundleName ||
-           segment == std::string(ServiceConstants::BUNDLE_TEMP_CODE_DIR) + bundleName;
-}
-
-bool InstalldOperator::IsValidPathInBundleDir(const std::string &root, const std::string &bundleName,
-    const std::string &path, size_t maxSubSegments)
-{
-    const std::string prefix = root + ServiceConstants::PATH_SEPARATOR;
-    if (!StartsWith(path, prefix)) {
-        return false;
-    }
-    const std::string relative = path.substr(prefix.size());
-    if (relative.empty()) {
-        return false;
-    }
-    size_t start = 0;
-    size_t subSegmentCount = 0;
-    bool isFirstSegment = true;
-    while (start < relative.size()) {
-        const size_t sep = relative.find(ServiceConstants::PATH_SEPARATOR, start);
-        const std::string segment =
-            relative.substr(start, sep == std::string::npos ? std::string::npos : sep - start);
-        if (segment.empty() || segment == "." || !IsFileNameValid(segment)) {
-            return false;
-        }
-        if (isFirstSegment) {
-            if (!IsSegmentMatchedBundleName(segment, bundleName)) {
-                return false;
-            }
-            isFirstSegment = false;
-        } else {
-            ++subSegmentCount;
-        }
-        if (sep == std::string::npos) {
-            break;
-        }
-        start = sep + 1;
-    }
-    return isFirstSegment == false && subSegmentCount <= maxSubSegments;
-}
-
-bool InstalldOperator::IsValidPathByRenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    if (!IsFileNameValid(oldPath) || !IsFileNameValid(newPath)) {
-        LOG_E(BMS_TAG_INSTALLD, "invalid path exist ../ or \\..");
-        return false;
-    }
-
-    switch (scene) {
-        case BundleDirScene::BUNDLE_CODE_DIR:
-            return IsValidPathInBundleDir(Constants::BUNDLE_CODE_DIR, bundleName, oldPath,
-                MAX_RENAME_MODULE_DIR_SUB_SEGMENTS) &&
-                IsValidPathInBundleDir(Constants::BUNDLE_CODE_DIR, bundleName, newPath,
-                    MAX_RENAME_MODULE_DIR_SUB_SEGMENTS);
-        case BundleDirScene::BASE_SKILL_DIR:
-            return IsValidPathInBundleDir(Constants::BASE_SKILL_DIR, bundleName, oldPath,
-                MAX_RENAME_SKILL_DIR_SUB_SEGMENTS) &&
-                IsValidPathInBundleDir(Constants::BASE_SKILL_DIR, bundleName, newPath,
-                    MAX_RENAME_SKILL_DIR_SUB_SEGMENTS);
-        default:
-            return false;
-    }
 }
 
 bool InstalldOperator::IsValidSourcePathByMoveFileScene(

@@ -219,20 +219,6 @@ HWTEST_F(BmsInstalldHostTest, HandleStopAOT_0100, Function | SmallTest | Level1)
 }
 
 /**
- * @tc.number: HandleRenameModuleDir_0100
- * @tc.name: test HandleRenameModuleDir
- * @tc.desc: 1.HandleRenameModuleDir test
- */
-HWTEST_F(BmsInstalldHostTest, HandleRenameModuleDir_0100, Function | SmallTest | Level1)
-{
-    InstalldHost installdHost;
-    MessageParcel data;
-    MessageParcel reply;
-    bool res = installdHost.HandleRenameModuleDir(data, reply);
-    EXPECT_TRUE(res);
-}
-
-/**
  * @tc.number: HandleRenameModuleInstallDir_0100
  * @tc.name: test HandleRenameModuleInstallDir
  * @tc.desc: 1.HandleRenameModuleInstallDir test

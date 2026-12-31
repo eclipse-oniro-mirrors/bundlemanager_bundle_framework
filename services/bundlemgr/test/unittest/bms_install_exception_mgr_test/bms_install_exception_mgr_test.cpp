@@ -451,8 +451,8 @@ HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0017, TestSize.Leve
 
 /**
  * @tc.number: installExceptionMgrTest_0018
- * @tc.name: test InnerProcessRealToOldPath with RenameModuleDir failure
- * @tc.desc: test InnerProcessRealToOldPath when RenameModuleDir fails
+ * @tc.name: test InnerProcessRealToOldPath with semantic rename failure
+ * @tc.desc: test InnerProcessRealToOldPath when semantic rename fails
  */
 HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0018, TestSize.Level1)
 {
@@ -476,7 +476,7 @@ HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0018, TestSize.Leve
 
 /**
  * @tc.number: installExceptionMgrTest_0019
- * @tc.name: test InnerProcessNewToRealPath with not same versionCode and RenameModuleDir success
+ * @tc.name: test InnerProcessNewToRealPath with not same versionCode and semantic rename success
  * @tc.desc: test InnerProcessNewToRealPath when versionCode matches and rename succeeds
  */
 HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0019, TestSize.Level1)
@@ -507,7 +507,7 @@ HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0019, TestSize.Leve
 
 /**
  * @tc.number: installExceptionMgrTest_0020
- * @tc.name: test InnerProcessNewToRealPath with same versionCode and RenameModuleDir failure
+ * @tc.name: test InnerProcessNewToRealPath with same versionCode and semantic rename failure
  * @tc.desc: test InnerProcessNewToRealPath when versionCode matches but rename fails
  */
 HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0020, TestSize.Level1)
@@ -545,8 +545,8 @@ HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0020, TestSize.Leve
 
 /**
  * @tc.number: installExceptionMgrTest_0023
- * @tc.name: test InnerProcessDeleteOldPath with RenameModuleDir failure
- * @tc.desc: test InnerProcessDeleteOldPath when RenameModuleDir fails
+ * @tc.name: test InnerProcessDeleteOldPath with semantic rename failure
+ * @tc.desc: test InnerProcessDeleteOldPath when semantic rename fails
  */
 HWTEST_F(BmsInstallExceptionMgrTest, installExceptionMgrTest_0023, TestSize.Level1)
 {

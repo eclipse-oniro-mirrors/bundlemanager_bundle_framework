@@ -508,21 +508,6 @@ ErrCode InstalldProxy::DeleteUninstallTmpDirs(const std::vector<std::string> &di
     return TransactInstalldCmd(InstalldInterfaceCode::DELETE_UNINSTALL_TMP_DIRS, data, reply, option);
 }
 
-ErrCode InstalldProxy::RenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    MessageParcel data;
-    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(oldPath));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(newPath));
-    INSTALLD_PARCEL_WRITE(data, String16, Str8ToStr16(bundleName));
-    INSTALLD_PARCEL_WRITE(data, Int32, static_cast<int32_t>(scene));
-
-    MessageParcel reply;
-    MessageOption option;
-    return TransactInstalldCmd(InstalldInterfaceCode::RENAME_MODULE_DIR, data, reply, option);
-}
-
 ErrCode InstalldProxy::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
 {
     MessageParcel data;

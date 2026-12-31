@@ -247,17 +247,6 @@ ErrCode InstalldClient::DeleteUninstallTmpDirs(const std::vector<std::string> &d
     return CallService(&IInstalld::DeleteUninstallTmpDirs, dirs);
 }
 
-ErrCode InstalldClient::RenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    if (oldPath.empty() || newPath.empty() || bundleName.empty()) {
-        APP_LOGE("rename path or bundleName is empty");
-        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
-    }
-
-    return CallService(&IInstalld::RenameModuleDir, oldPath, newPath, bundleName, scene);
-}
-
 ErrCode InstalldClient::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
 {
     if (bundleName.empty() || moduleName.empty()) {

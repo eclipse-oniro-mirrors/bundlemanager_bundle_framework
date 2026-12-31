@@ -772,158 +772,6 @@ HWTEST_F(BmsInstalldOperatorTest, IsValidPathByMkDirScene_0300, Function | Small
 }
 
 /**
- * @tc.number: IsValidPathByRenameModuleDir_0100
- * @tc.name: test IsValidPathByRenameModuleDir
- * @tc.desc: test IsValidPathByRenameModuleDir of InstalldOperator
- */
-HWTEST_F(BmsInstalldOperatorTest, IsValidPathByRenameModuleDir_0100, Function | SmallTest | Level0)
-{
-    std::string oldPath = ServiceConstants::RELATIVE_PATH;
-    std::string newPath = TEST_BUNDLE_PATCH;
-    auto ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = TEST_BUNDLE_PATCH;
-    newPath = ServiceConstants::RELATIVE_PATH;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = ServiceConstants::RELATIVE_PATH;
-    newPath = ServiceConstants::RELATIVE_PATH;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-}
-
-/**
- * @tc.number: IsValidPathByRenameModuleDir_0200
- * @tc.name: test IsValidPathByRenameModuleDir
- * @tc.desc: test IsValidPathByRenameModuleDir of InstalldOperator
- */
-HWTEST_F(BmsInstalldOperatorTest, IsValidPathByRenameModuleDir_0200, Function | SmallTest | Level0)
-{
-    std::string oldPath =
-        std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    std::string newPath = TEST_BUNDLE_PATCH;
-    auto ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = TEST_BUNDLE_PATCH;
-    newPath = std::string(ServiceConstants::HAP_COPY_PATH) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = TEST_BUNDLE_PATCH + TEST_STRING;
-    newPath = TEST_BUNDLE_PATCH + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_OTHER_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = TEST_BUNDLE_PATCH;
-    newPath = TEST_BUNDLE_PATCH + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_TRUE(ret);
-}
-
-/**
- * @tc.number: IsValidPathByRenameModuleDir_0300
- * @tc.name: test IsValidPathByRenameModuleDir
- * @tc.desc: test IsValidPathByRenameModuleDir of InstalldOperator
- */
-HWTEST_F(BmsInstalldOperatorTest, IsValidPathByRenameModuleDir_0300, Function | SmallTest | Level0)
-{
-    std::string oldPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    std::string newPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    auto ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BASE_SKILL_DIR);
-    EXPECT_FALSE(ret);
-
-    oldPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    // the segment appended with extra characters after the bundle name must be rejected:
-    // segment level matching replaces the former substring containment rule
-    newPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BASE_SKILL_DIR);
-    EXPECT_FALSE(ret);
-
-    ret =
-        InstalldOperator::IsValidPathByRenameModuleDir(oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::SET_DIR_APL);
-    EXPECT_FALSE(ret);
-}
-
-/**
- * @tc.number: IsValidPathByRenameModuleDir_0400
- * @tc.name: test IsValidPathByRenameModuleDir
- * @tc.desc: test segment level matching of InstalldOperator IsValidPathByRenameModuleDir
- */
-HWTEST_F(BmsInstalldOperatorTest, IsValidPathByRenameModuleDir_0400, Function | SmallTest | Level0)
-{
-    // rename the real dir to the +old- variant must be accepted (segment level match)
-    std::string oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        TEST_BUNDLE_NAME;
-    std::string newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR +
-        std::string(ServiceConstants::BUNDLE_OLD_CODE_DIR) + TEST_BUNDLE_NAME;
-    auto ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_TRUE(ret);
-
-    // a module dir below the bundle dir within the depth limit must be accepted
-    oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING + ServiceConstants::TMP_SUFFIX;
-    newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_TRUE(ret);
-
-    // a path deeper than the segment limit must be rejected
-    oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING + ServiceConstants::PATH_SEPARATOR + TEST_STRING +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    // a first segment belonging to another bundle must be rejected
-    oldPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_OTHER_BUNDLE_NAME;
-    newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    // a sibling root which merely shares the string prefix must be rejected
-    oldPath = "/data/app/el1/bundle/public2/" + TEST_BUNDLE_NAME;
-    newPath = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_FALSE(ret);
-
-    // a skill module dir within the depth limit must be accepted
-    oldPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING + ServiceConstants::SKILL_TEMP_PATH;
-    newPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BASE_SKILL_DIR);
-    EXPECT_TRUE(ret);
-
-    // a skill path deeper than one sub segment must be rejected
-    oldPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING + ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    newPath = BASE_SKILL_DIR + ServiceConstants::PATH_SEPARATOR + TEST_BUNDLE_NAME +
-        ServiceConstants::PATH_SEPARATOR + TEST_STRING;
-    ret = InstalldOperator::IsValidPathByRenameModuleDir(
-        oldPath, newPath, TEST_BUNDLE_NAME, BundleDirScene::BASE_SKILL_DIR);
-    EXPECT_FALSE(ret);
-}
-
-/**
  * @tc.number: IsValidSourcePathByMoveFileScene_0100
  * @tc.name: test IsValidSourcePathByMoveFileScene
  * @tc.desc: test IsValidSourcePathByMoveFileScene of InstalldOperator
@@ -4730,8 +4578,6 @@ HWTEST_F(BmsInstalldOperatorTest, SkillDirScene_0100, Function | SmallTest | Lev
     const std::string skillDir = std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
     EXPECT_TRUE(InstalldOperator::IsValidPathByCreateBundleDirScene(
         BundleDirScene::BASE_SKILL_DIR, bundleName, skillDir));
-    EXPECT_TRUE(InstalldOperator::IsValidPathByRenameModuleDir(
-        skillDir + "/entry_tmp", skillDir + "/entry", bundleName, BundleDirScene::BASE_SKILL_DIR));
     EXPECT_TRUE(InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
         skillDir, bundleName, BundleDirScene::REMOVE_SKILL_BUNDLE_DIR));
     EXPECT_TRUE(InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
@@ -4740,10 +4586,6 @@ HWTEST_F(BmsInstalldOperatorTest, SkillDirScene_0100, Function | SmallTest | Lev
     const std::string codeDir = std::string(Constants::BUNDLE_CODE_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
     EXPECT_FALSE(InstalldOperator::IsValidPathByCreateBundleDirScene(
         BundleDirScene::BASE_SKILL_DIR, bundleName, codeDir));
-    EXPECT_FALSE(InstalldOperator::IsValidPathByRenameModuleDir(
-        codeDir + "/entry_tmp", codeDir + "/entry", bundleName, BundleDirScene::BASE_SKILL_DIR));
-    EXPECT_FALSE(InstalldOperator::IsValidPathByRenameModuleDir(
-        skillDir + "/entry_tmp", codeDir + "/entry", bundleName, BundleDirScene::BASE_SKILL_DIR));
     EXPECT_FALSE(InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
         codeDir, bundleName, BundleDirScene::REMOVE_SKILL_BUNDLE_DIR));
     EXPECT_FALSE(InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
@@ -4758,15 +4600,10 @@ HWTEST_F(BmsInstalldOperatorTest, SkillDirScene_0100, Function | SmallTest | Lev
 HWTEST_F(BmsInstalldOperatorTest, SkillDirScene_0200, Function | SmallTest | Level0)
 {
     const std::string bundleName = "skills.demo.app";
-    const std::string skillDir = std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR + bundleName;
     const std::string otherSkillDir = std::string(Constants::BASE_SKILL_DIR) + ServiceConstants::PATH_SEPARATOR +
         TEST_OTHER_BUNDLE_NAME;
     EXPECT_FALSE(InstalldOperator::IsValidPathByCreateBundleDirScene(
         BundleDirScene::BASE_SKILL_DIR, bundleName, otherSkillDir));
-    EXPECT_FALSE(InstalldOperator::IsValidPathByRenameModuleDir(
-        otherSkillDir + "/entry_tmp", skillDir + "/entry", bundleName, BundleDirScene::BASE_SKILL_DIR));
-    EXPECT_FALSE(InstalldOperator::IsValidPathByRenameModuleDir(
-        skillDir + "/entry_tmp", otherSkillDir + "/entry", bundleName, BundleDirScene::BASE_SKILL_DIR));
     EXPECT_FALSE(InstalldOperator::IsValidPathByRemoveDirSceneNeedBundleNamePartTwo(
         otherSkillDir, bundleName, BundleDirScene::REMOVE_SKILL_BUNDLE_DIR));
 }

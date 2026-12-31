@@ -40,7 +40,6 @@ const std::string HAP_FILE_PATH =
     "/data/app/el1/bundle/public/com.example.test/entry.hap";
 const std::string TEST_PATH = "/data/app/el1/bundle/public/com.example.test/";
 const std::string TEST_PATH_TARGET = "/data/test";
-const std::string OVER_MAX_PATH_SIZE(300, 'x');
 const int32_t INVALID_CODE = -1;
 }; // namespace
 class BmsInstallDaemonHostImplTest : public testing::Test {
@@ -100,21 +99,6 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_, Function | SmallTe
     ASSERT_NE(hostImpl, nullptr);
 
     auto ret = hostImpl->CreateBundleDir(TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR, TEST_PATH);
-    EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
-}
-
-/**
- * @tc.number: InstalldHostImplTest_0300
- * @tc.name: test function of InstallHostImpl
- * @tc.desc: 1. calling RenameModuleDir of hostImpl
- * @tc.require: issueI5T6P3
-*/
-HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_0300, Function | SmallTest | Level0)
-{
-    auto hostImpl = GetInstalldHostImpl();
-    ASSERT_NE(hostImpl, nullptr);
-
-    auto ret = hostImpl->RenameModuleDir(TEST_STRING, TEST_STRING, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
 }
 
@@ -590,41 +574,6 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_2700, Function | Sma
 
     auto ret = hostImpl->CreateBundleDir(TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR, "");
     EXPECT_EQ(ret, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
-}
-
-/**
- * @tc.number: InstalldHostImplTest_3000
- * @tc.name: test function of InstallHostImpl
- * @tc.desc: 1. calling RenameModuleDir of hostImpl
- * @tc.require: issueI5T6P3
- */
-HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_3000, Function | SmallTest | Level0)
-{
-    auto hostImpl = GetInstalldHostImpl();
-    ASSERT_NE(hostImpl, nullptr);
-
-    auto ret = hostImpl->RenameModuleDir("", TEST_STRING, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_NE(ret, ERR_OK);
-    ret = hostImpl->RenameModuleDir(TEST_STRING, "", TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_NE(ret, ERR_OK);
-    ret = hostImpl->RenameModuleDir("", "", TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_NE(ret, ERR_OK);
-}
-
-/**
- * @tc.number: InstalldHostImplTest_3100
- * @tc.name: test function of InstallHostImpl
- * @tc.desc: 1. calling RenameModuleDir of hostImpl
- * @tc.require: issueI5T6P3
-*/
-HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_3100, Function | SmallTest | Level0)
-{
-    auto hostImpl = GetInstalldHostImpl();
-    ASSERT_NE(hostImpl, nullptr);
-
-    auto ret =
-        hostImpl->RenameModuleDir(OVER_MAX_PATH_SIZE, TEST_STRING, TEST_BUNDLE_NAME, BundleDirScene::BUNDLE_CODE_DIR);
-    EXPECT_NE(ret, ERR_OK);
 }
 
 /**

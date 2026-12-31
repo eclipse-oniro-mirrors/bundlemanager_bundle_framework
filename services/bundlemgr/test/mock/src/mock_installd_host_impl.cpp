@@ -279,12 +279,6 @@ ErrCode InstalldHostImpl::ProcessBundleUnInstallNative(const std::string &userId
     return ERR_OK;
 }
 
-ErrCode InstalldHostImpl::RenameModuleDir(
-    const std::string &oldPath, const std::string &newPath, const std::string &bundleName, BundleDirScene scene)
-{
-    return ERR_OK;
-}
-
 ErrCode InstalldHostImpl::RenameModuleInstallDir(const std::string &bundleName, const std::string &moduleName)
 {
     return ERR_OK;
