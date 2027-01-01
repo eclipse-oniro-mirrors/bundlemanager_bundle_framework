@@ -2637,5 +2637,26 @@ ErrCode InstalldProxy::BatchCreateReconcileCache(const std::vector<ReconcileCach
     }
     return ERR_OK;
 }
+
+ErrCode InstalldProxy::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    if (vnode == 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] vnode is 0");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    MessageParcel data;
+    INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(data, (GetDescriptor()));
+    INSTALLD_PARCEL_WRITE(data, Uint64, vnode);
+
+    MessageParcel reply;
+    MessageOption option(MessageOption::TF_SYNC);
+    ErrCode hostRet = TransactInstalldCmd(InstalldInterfaceCode::RESOLVE_VNODE_PATH, data, reply, option);
+    if (hostRet != ERR_OK) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] ResolveVnodePath host failed, errCode: %{public}d", hostRet);
+        return hostRet;
+    }
+    path = Str16ToStr8(reply.ReadString16());
+    return ERR_OK;
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

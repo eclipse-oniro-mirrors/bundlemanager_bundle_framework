@@ -171,6 +171,7 @@ enum class InstalldInterfaceCode : uint32_t {
     MOVE_ABC_FILE_TO_REAL_DIR = 165,
     MOVE_MODULE_SO_FILES_TO_REAL_PATH = 166,
     MOVE_HAP_SO_FILES_TO_REAL_PATH = 167,
+    RESOLVE_VNODE_PATH = 168,
 };
 
 } // namespace AppExecFwk

@@ -1345,6 +1345,20 @@ public:
     {
         return ERR_OK;
     }
+
+    /**
+     * @brief Resolve the absolute file path from a vnode (inode number) reported by
+     *        hiview FS_VERITY_ERROR events. The privileged open_by_handle_at lookup
+     *        runs in the installd process which holds CAP_DAC_READ_SEARCH; the caller
+     *        (bms) does not hold that capability.
+     * @param vnode Indicates the vnode (inode number as a decimal string) to resolve.
+     * @param path Output parameter for the resolved absolute file path.
+     * @return Returns ERR_OK if resolved successfully; returns error code otherwise.
+     */
+    virtual ErrCode ResolveVnodePath(uint64_t vnode, std::string &path)
+    {
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
 };
 
 #define INSTALLD_PARCEL_WRITE_INTERFACE_TOKEN(parcel, token)                        \

@@ -26,6 +26,7 @@
 #if defined(CODE_ENCRYPTION_ENABLE)
 #include "linux/code_decrypt.h"
 #endif
+#include "hitrace_meter.h"
 #include <cerrno>
 #include <chrono>
 #include <cinttypes>
@@ -39,10 +40,11 @@
 #include <functional>
 #include <ftw.h>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <mutex>
-#include <limits>
 #include <unordered_set>
+#include <string>
 #include <regex>
 #include <sstream>
 #include <string.h>
@@ -7845,6 +7847,142 @@ bool InstalldOperator::DecodeReconcileCacheRecord(const std::vector<uint8_t> &pa
         param.userIds[i] = static_cast<int32_t>(userId);
     }
     return cursor == end;
+}
+
+namespace {
+constexpr const char *MOUNT_ANCHOR = "/data/app/el1/bundle/public";
+constexpr const char *DELETED_SUFFIX = " (deleted)";
+constexpr size_t MAX_PATH_LEN = 4096;
+
+struct FidIno32 {
+    uint32_t ino;
+    uint32_t gen;
+};
+} // namespace
+
+// CC-12: extracted from the anonymous namespace above to a class static so the
+// success-path boundary check of ResolveVnodePath can be unit-tested directly.
+// The anonymous-namespace version was unreachable from tests, leaving the
+// CC-6 separator guard (reject sibling-prefixed paths like
+// "/data/app/el1/bundle/public_evil/...") and the accept branch (true
+// sub-path) without regression coverage. See installd_operator.h for details.
+bool InstalldOperator::IsUnderBundleCodeRoot(const std::string &path)
+{
+    const size_t rootLen = strlen(MOUNT_ANCHOR);
+    if (path.size() <= rootLen) {
+        return false;
+    }
+    // CC-6: a bare prefix compare accepts sibling directories that share the
+    // anchor as a string prefix (e.g. "/data/app/el1/bundle/public_evil/...",
+    // "/data/app/el1/bundle/publicXXX"), letting a readlink-resolved path that
+    // does not actually live under the bundle code root pass the only
+    // installd-side boundary check. Although BMS-side ResolveVnodeToBundle
+    // later does an exact codePath + "/" compare that catches this, installd is
+    // a privileged process and must enforce its own directory boundary
+    // (defense in depth, HIST-7). Require the char right after the anchor to
+    // be a path separator so only true sub-paths match.
+    return path.compare(0, rootLen, MOUNT_ANCHOR) == 0 && path[rootLen] == '/';
+}
+
+ErrCode InstalldOperator::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    path.clear();
+    if (vnode > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] vnode %{public}" PRIu64 " is invalid.", vnode);
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+
+    // open_by_handle_at requires a mount fd.
+    int mountFd = open(MOUNT_ANCHOR, O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (mountFd < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] open mount root failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    fdsan_exchange_owner_tag(mountFd, 0, BMS_FDSAN_INSTALLD_TAG);
+
+    // Build a minimal file_handle: the struct file_handle header + sizeof(FidIno32) bytes.
+    constexpr size_t handleBufSize = sizeof(struct file_handle) + sizeof(FidIno32);
+    alignas(struct file_handle) unsigned char handleBuffer[handleBufSize];
+    struct file_handle *handle = reinterpret_cast<struct file_handle *>(handleBuffer);
+    handle->handle_bytes = sizeof(FidIno32);
+    handle->handle_type = 1; // FILEID_INO32_GEN
+    FidIno32 fid = { static_cast<uint32_t>(vnode), 0 };
+    if (memcpy_s(handle->f_handle, sizeof(FidIno32), &fid, sizeof(fid)) != EOK) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] memcpy file handle failed, vnode %{public}" PRIu64, vnode);
+        fdsan_close_with_tag(mountFd, BMS_FDSAN_INSTALLD_TAG);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+
+    int fd = open_by_handle_at(mountFd, handle, O_RDONLY | O_PATH);
+    fdsan_close_with_tag(mountFd, BMS_FDSAN_INSTALLD_TAG);
+    if (fd < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] open_by_handle_at failed, errno: %{public}d", errno);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    fdsan_exchange_owner_tag(fd, 0, BMS_FDSAN_INSTALLD_TAG);
+
+    struct stat fileStat = {};
+    if (fstat(fd, &fileStat) != 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] fstat for vnode failed, errno: %{public}d", errno);
+        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    if (static_cast<uint64_t>(fileStat.st_ino) != vnode) {
+        LOG_E(BMS_TAG_INSTALLD,
+            "[EXEC_FIX] vnode stat inode mismatch, vnode: %{public}" PRIu64 ", actual inode: %{public}" PRIu64,
+            vnode, static_cast<uint64_t>(fileStat.st_ino));
+        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+
+    // Read the absolute path from /proc/self/fd/<fd>
+    char procPath[64] = {0};
+    if (snprintf_s(procPath, sizeof(procPath), sizeof(procPath) - 1, "/proc/self/fd/%d", fd) < 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] snprintf procPath failed, fd: %{public}d, vnode: %{public}" PRIu64,
+            fd, vnode);
+        fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+
+    std::vector<char> pathBuffer(MAX_PATH_LEN, 0);
+    // CC-5: readlink writes at most bufsiz bytes. We pass size()-1, so a
+    // truncated result returns exactly size()-1 bytes and must be detected.
+    // The pre-fix check `len >= pathBuffer.size()` (i.e. >= 4096) was always
+    // false since readlink caps at the bufsiz (4095), so a 4095-byte truncated
+    // path was silently accepted. Align the threshold with the bufsiz, mirroring
+    // installd_operator.cpp:4467 `linkSize >= PATH_MAX - 1` (fail-closed on a
+    // buffer filled to the cap, tolerating a same-length false positive).
+    ssize_t len = readlink(procPath, pathBuffer.data(), static_cast<ssize_t>(pathBuffer.size()) - 1);
+    fdsan_close_with_tag(fd, BMS_FDSAN_INSTALLD_TAG);
+    if (len <= 0 || static_cast<size_t>(len) >= pathBuffer.size() - 1) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] readlink failed or truncated, errno: %{public}d, len: %{public}zd",
+            errno, len);
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    std::string resolved(pathBuffer.data(), static_cast<size_t>(len));
+    if (EndsWith(resolved, DELETED_SUFFIX)) {
+        // resolved path contains userId/bundleName (user content) → must be
+        // {private} per OH-9 (HARD). vnode is an inode number (public).
+        LOG_E(BMS_TAG_INSTALLD,
+            "[EXEC_FIX] vnode resolves to a deleted file, vnode:%{public}" PRIu64 ", path:%{private}s",
+            vnode, resolved.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    if (!IsUnderBundleCodeRoot(resolved)) {
+        // resolved path contains userId/bundleName (user content) → must be
+        // {private} per OH-9 (HARD). vnode is an inode number (public).
+        LOG_E(BMS_TAG_INSTALLD,
+            "[EXEC_FIX] vnode resolves outside the bundle code directory, vnode:%{public}" PRIu64 ", path:%{private}s",
+            vnode, resolved.c_str());
+        return ERR_APPEXECFWK_INSTALLD_RESOLVE_VNODE_FAILED;
+    }
+    path = std::move(resolved);
+    // resolved path is an absolute bundle code path containing userId/bundleName
+    // (user content) → must be {private} per OH-9 (HARD).
+    LOG_I(BMS_TAG_INSTALLD, "[EXEC_FIX] ResolveVnodePath success, vnode:%{public}" PRIu64 ", path:%{private}s",
+        vnode, path.c_str());
+    return ERR_OK;
 }
 }  // namespace AppExecFwk
 }  // namespace OHOS

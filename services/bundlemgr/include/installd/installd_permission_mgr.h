@@ -23,6 +23,15 @@ class InstalldPermissionMgr {
 public:
     static bool VerifyCallingPermission(int32_t uid);
 };
+
+// Test-only injection knobs for the mock installd_permission_mgr.cpp
+// (BUNDLE_FRAMEWORK_RETURN_FALSE build). SetVerifyCallingPermissionResultForTest
+// overrides the mock's deny-all default so a case can drive code past the
+// permission gate; ResetVerifyCallingPermissionResultForTest restores the
+// default. No-op in non-BUNDLE_FRAMEWORK_RETURN_FALSE builds. Mirrors the
+// SetXxxForTest pattern in accesstoken_kit.h mock.
+void SetVerifyCallingPermissionResultForTest(bool result);
+void ResetVerifyCallingPermissionResultForTest();
 } // AppExecFwk
 } // OHOS
 #endif // FOUNDATION_APPEXECFWK_SERVICES_BUNDLEMGR_INCLUDE_INSTALLD_PERMISSION_MGR_H

@@ -22,6 +22,7 @@
 #include "ipc/file_stat.h"
 #include "installd/installd_host_impl.h"
 #include "installd/installd_operator.h"
+#include "installd/installd_permission_mgr.h"
 #include "ipc/hap_module_extract_param.h"
 #include "ipc/installd_proxy.h"
 #include "ipc/extract_module_files_param.h"
@@ -2391,5 +2392,67 @@ HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_9510, Function | Sma
         "/data/service/el1/public/bms/bundle_manager_service/certificates/enterprise/100/not_exist.cer",
         certInfo);
     EXPECT_EQ(res, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_9520
+ * @tc.name: test ResolveVnodePath of hostImpl
+ * @tc.desc: 1. calling ResolveVnodePath without foundation uid
+ *           2. verify permission check fails first with PERMISSION_DENIED
+ */
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_9520, Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    std::string path;
+    ErrCode res = hostImpl->ResolveVnodePath(12345, path);
+    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_9521
+ * @tc.name: test ResolveVnodePath of hostImpl
+ * @tc.desc: 1. calling ResolveVnodePath with vnode 0
+ *           2. verify permission check fails first (BUNDLE_FRAMEWORK_RETURN_FALSE path)
+ */
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_9521, Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    std::string path;
+    ErrCode res = hostImpl->ResolveVnodePath(0, path);
+    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.number: InstalldHostImplTest_9522
+ * @tc.name: CC-25 — ResolveVnodePath vnode==0 reaches PARAM_ERROR after permission pass
+ * @tc.desc: CC-25: the existing InstalldHostImplTest_9521 case calls ResolveVnodePath
+ *           with vnode==0 but the BUNDLE_FRAMEWORK_RETURN_FALSE mock makes
+ *           VerifyCallingPermission return false, so it stops at the permission
+ *           check and never reaches the vnode==0→PARAM_ERROR branch.
+ *           This case uses SetVerifyCallingPermissionResultForTest(true) so the
+ *           permission gate passes, then calls ResolveVnodePath(0, path) and
+ *           verifies it reaches the vnode==0 guard and returns
+ *           ERR_APPEXECFWK_INSTALLD_PARAM_ERROR (not PERMISSION_DENIED). This is
+ *           the missing branch coverage flagged by CC-25. setuid(FOUNDATION_UID)
+ *           is ineffective here because the mock ignores the process uid; the
+ *           injection point is the only way to drive this branch in this target.
+ */
+HWTEST_F(BmsInstallDaemonHostImplTest, InstalldHostImplTest_9522, Function | SmallTest | Level0)
+{
+    auto hostImpl = GetInstalldHostImpl();
+    ASSERT_NE(hostImpl, nullptr);
+    // Pass the permission check so execution reaches the vnode==0 guard.
+    // setuid is ineffective under BUNDLE_FRAMEWORK_RETURN_FALSE (the mock does
+    // not read the uid), so use the test injection point instead.
+    SetVerifyCallingPermissionResultForTest(true);
+    std::string path;
+    ErrCode res = hostImpl->ResolveVnodePath(0, path);
+    // Restore the deny-all default so later tests in this binary see the
+    // historical BUNDLE_FRAMEWORK_RETURN_FALSE behavior.
+    SetVerifyCallingPermissionResultForTest(false);
+    EXPECT_EQ(res, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    EXPECT_TRUE(path.empty());
 }
 } // OHOS

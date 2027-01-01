@@ -1028,6 +1028,20 @@ ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileC
     return ERR_OK;
 }
 
+// ResolveVnodePath is the privileged installd-side path resolution used only by
+// the FS_VERITY_ERROR auto-recover flow (ExecuteRecoverMgr). The 4 test targets
+// that link this mock (bms_cache_file_test / bms_bundle_navigation_test /
+// bms_install_daemon_test / bms_extend_resource_manager_test) never drive that
+// flow, so a no-op stub suffices to satisfy the InstalldHostImpl vtable added
+// when ResolveVnodePath was declared as a non-inline override. The actual
+// vnode-resolution behavior is unit-tested at the InstalldClient layer via the
+// separate mock knobs in mock/src/installd_client.cpp.
+ErrCode InstalldHostImpl::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    path.clear();
+    return ERR_OK;
+}
+
 int32_t GetMockInstalldQueryAllReconcileCacheCallCount()
 {
     return g_queryAllReconcileCacheCallCount;

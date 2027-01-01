@@ -3380,5 +3380,50 @@ HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_MoveHapToInstallDirParam_0
     EXPECT_FALSE(readParam->isFeatureNeedUninstall);
 }
 
+/**
+ * @tc.number: BmsInstalldClientTest_ResolveVnodePath_0100
+ * @tc.name: ResolveVnodePath
+ * @tc.desc: Test ResolveVnodePath returns PARAM_ERROR when vnode is 0 (param check, no proxy needed).
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ResolveVnodePath_0100, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0100 start";
+    ASSERT_NE(installClient_, nullptr);
+    std::string path;
+    ErrCode result = installClient_->ResolveVnodePath(0, path);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_PARAM_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0100 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_ResolveVnodePath_0200
+ * @tc.name: ResolveVnodePath
+ * @tc.desc: Test ResolveVnodePath returns GET_PROXY_ERROR when proxy is unavailable (valid vnode reaches CallService).
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ResolveVnodePath_0200, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0200 start";
+    ASSERT_NE(installClient_, nullptr);
+    std::string path;
+    ErrCode result = installClient_->ResolveVnodePath(12345, path);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_GET_PROXY_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0200 end";
+}
+
+/**
+ * @tc.number: BmsInstalldClientTest_ResolveVnodePath_0300
+ * @tc.name: ResolveVnodePath
+ * @tc.desc: Test ResolveVnodePath with a large vnode still reaches CallService (GET_PROXY_ERROR, not PARAM_ERROR).
+ */
+HWTEST_F(BmsInstalldClientTest, BmsInstalldClientTest_ResolveVnodePath_0300, TestSize.Level1)
+{
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0300 start";
+    ASSERT_NE(installClient_, nullptr);
+    std::string path;
+    ErrCode result = installClient_->ResolveVnodePath(999999999998ULL, path);
+    EXPECT_EQ(result, ERR_APPEXECFWK_INSTALLD_GET_PROXY_ERROR);
+    GTEST_LOG_(INFO) << "BmsInstalldClientTest_ResolveVnodePath_0300 end";
+}
+
 } // namespace AppExecFwk
 } // namespace OHOS

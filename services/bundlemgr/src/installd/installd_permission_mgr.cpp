@@ -30,5 +30,17 @@ bool InstalldPermissionMgr::VerifyCallingPermission(int32_t uid)
         uid, callingUid);
     return false;
 }
+
+// Production no-op stubs for the test injection knobs declared in the header.
+// The real (non-mock) build never calls them; they exist so every target that
+// links this TU (production + non-BUNDLE_FRAMEWORK_RETURN_FALSE tests) resolves
+// the symbol. The mock installd_permission_mgr.cpp provides the real behavior
+// under BUNDLE_FRAMEWORK_RETURN_FALSE.
+void SetVerifyCallingPermissionResultForTest(bool result)
+{
+    (void)result;
+}
+
+void ResetVerifyCallingPermissionResultForTest() {}
 } // AppExecFwk
 } // OHOS

@@ -6341,5 +6341,19 @@ ErrCode InstalldHostImpl::BatchCreateReconcileCache(const std::vector<ReconcileC
     }
     return InstalldOperator::BatchWriteReconcileCache(params, failedCount);
 }
+
+ErrCode InstalldHostImpl::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    HITRACE_METER_NAME_EX(HITRACE_LEVEL_INFO, HITRACE_TAG_APP, __PRETTY_FUNCTION__, nullptr);
+    if (!InstalldPermissionMgr::VerifyCallingPermission(Constants::FOUNDATION_UID)) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] installd permission denied, only used for foundation process");
+        return ERR_APPEXECFWK_INSTALLD_PERMISSION_DENIED;
+    }
+    if (vnode == 0) {
+        LOG_E(BMS_TAG_INSTALLD, "[EXEC_FIX] vnode is 0");
+        return ERR_APPEXECFWK_INSTALLD_PARAM_ERROR;
+    }
+    return InstalldOperator::ResolveVnodePath(vnode, path);
+}
 }  // namespace AppExecFwk
 }  // namespace OHOS

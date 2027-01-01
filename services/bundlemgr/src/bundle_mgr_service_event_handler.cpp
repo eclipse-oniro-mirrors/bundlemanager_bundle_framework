@@ -15,6 +15,7 @@
 
 #include "bundle_mgr_service_event_handler.h"
 #include "rdb_recover_manager.h"
+#include "ffrt.h"
 
 #include <algorithm>
 #include <chrono>
@@ -88,6 +89,9 @@
 #include "user_unlocked_event_subscriber.h"
 #include "xcollie_helper.h"
 #include "xml_util.h"
+#ifdef BMS_FS_VERITY_ENABLE
+#include "fs_verity_event_listener.h"
+#endif
 #ifdef STORAGE_SERVICE_ENABLE
 #include "storage_manager_proxy.h"
 #include "iservice_registry.h"
@@ -476,6 +480,9 @@ void BMSEventHandler::AfterBmsStart()
         RegisterIdleConditionEvent();
     }
     MemoryCompactor::RegisterScreenOffListener();
+#ifdef BMS_FS_VERITY_ENABLE
+    ffrt::submit([] { FsVerityEventListener::RegisterFsVerityListener(); });
+#endif
     LOG_I(BMS_TAG_DEFAULT, "BMSEventHandler AfterBmsStart end");
 }
 

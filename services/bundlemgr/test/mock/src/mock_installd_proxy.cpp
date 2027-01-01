@@ -20,6 +20,8 @@ static OHOS::ErrCode isExistFileCode_ = OHOS::ERR_OK;
 static OHOS::ErrCode isExistDirCode_ = OHOS::ERR_OK;
 static OHOS::ErrCode mkdirCode_ = OHOS::ERR_OK;
 static OHOS::ErrCode pendSignAOT_ = OHOS::ERR_OK;
+static OHOS::ErrCode resolveVnodePathCode_ = OHOS::ERR_OK;
+static std::string resolveVnodePathResult_;
 }
 
 void SetIsExistFileCode(OHOS::ErrCode isExistFileCode)
@@ -40,6 +42,12 @@ void SetMkdirCode(OHOS::ErrCode mkdirCode)
 void SetPendSignAOTCode(OHOS::ErrCode pendSignAOT)
 {
     pendSignAOT_ = pendSignAOT;
+}
+
+void SetResolveVnodePathCode(OHOS::ErrCode resolveVnodePathCode, const std::string &pathResult)
+{
+    resolveVnodePathCode_ = resolveVnodePathCode;
+    resolveVnodePathResult_ = pathResult;
 }
 namespace OHOS {
 namespace AppExecFwk {
@@ -68,6 +76,12 @@ ErrCode MockInstalldProxy::Mkdir(const std::string &dir, const int32_t mode, con
 ErrCode MockInstalldProxy::PendSignAOT(const std::string &anFileName, const std::vector<uint8_t> &signData)
 {
     return pendSignAOT_;
+}
+
+ErrCode MockInstalldProxy::ResolveVnodePath(uint64_t vnode, std::string &path)
+{
+    path = resolveVnodePathResult_;
+    return resolveVnodePathCode_;
 }
 } // AppExecFwk
 } // OHOS

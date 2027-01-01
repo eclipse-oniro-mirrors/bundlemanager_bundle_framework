@@ -458,6 +458,8 @@ private:
     bool HandleMigrateBundleDirsOwner(MessageParcel &data, MessageParcel &reply);
 
     bool HandleLinkDedupedSo(MessageParcel &data, MessageParcel &reply);
+
+    bool HandleResolveVnodePath(MessageParcel &data, MessageParcel &reply);
 };
 }  // namespace AppExecFwk
 }  // namespace OHOS
